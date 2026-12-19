@@ -31,10 +31,18 @@ enum AppWindows {
     }
 }
 
+struct WorkspaceFilter: Equatable {
+    var allFiles = false
+    var showHidden = false
+}
+
 struct FileNode: Identifiable, Hashable {
+    enum OpenAction { case reader, system, finder }
+
     let url: URL
     let isDirectory: Bool
     var children: [FileNode]?
+    var openAction: OpenAction = .reader
     var id: URL { url }
     var name: String { url.lastPathComponent }
 }
@@ -70,32 +78,60 @@ enum WorkspaceFileSearch {
     }
 }
 
-/// Finds the files MD Lite can show under a folder, skipping hidden and generated directories.
+/// Build the file tree once for both browsing and name search.
 enum WorkspaceScanner {
     static let skipped: Set<String> = ["node_modules", ".git", ".build", "build", "dist", "DerivedData", "Pods", ".next",
                                        "target", "vendor", ".venv", "venv", "__pycache__", ".swiftpm", "Carthage"]
-    static let extensions: Set<String> = ["md", "markdown", "mdown", "mkd"]
 
-    static func scan(_ root: URL, limit: Int = 4000) -> [FileNode] {
+    static func scan(_ root: URL, filter: WorkspaceFilter = WorkspaceFilter(), limit: Int = 4000) -> [FileNode] {
         var budget = limit
-        return scan(root, depth: 0, budget: &budget)
+        return scan(root, filter: filter, depth: 0, budget: &budget)
     }
 
-    private static func scan(_ folder: URL, depth: Int, budget: inout Int) -> [FileNode] {
-        guard depth < 10, budget > 0,
-              let items = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey],
-                                                                         options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
+    private static func scan(_ folder: URL, filter: WorkspaceFilter, depth: Int, budget: inout Int) -> [FileNode] {
+        guard depth < 10, budget > 0, !Task.isCancelled else { return [] }
+        var keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]
+        if filter.allFiles { keys.formUnion([.isApplicationKey, .isExecutableKey, .isAliasFileKey]) }
+        var items: [URL]
+        do {
+            items = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),
+                                                               options: filter.showHidden ? [] : [.skipsHiddenFiles])
+        } catch {
+            // An unreadable subtree must not prevent browsing its siblings.
+            NSLog("MD Lite: %@", error.localizedDescription)
+            return []
+        }
+        // Spend the existing scan budget on project files before generated directories.
+        if filter.allFiles { _ = items.partition { skipped.contains($0.lastPathComponent) } }
         var folders: [FileNode] = [], files: [FileNode] = []
         for item in items {
-            guard budget > 0 else { break }
-            let isDirectory = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            if isDirectory {
-                guard !skipped.contains(item.lastPathComponent) else { continue }
-                let children = scan(item, depth: depth + 1, budget: &budget)
-                if !children.isEmpty { folders.append(FileNode(url: item, isDirectory: true, children: children)) }
-            } else if FileTypes.isSupported(item) {
+            guard budget > 0, !Task.isCancelled else { break }
+            let values: URLResourceValues
+            do {
+                values = try item.resourceValues(forKeys: keys)
+            } catch {
+                NSLog("MD Lite: %@", error.localizedDescription)
+                continue
+            }
+            if values.isDirectory == true && values.isPackage != true && values.isSymbolicLink != true {
+                guard filter.allFiles || !skipped.contains(item.lastPathComponent) else { continue }
+                let children = scan(item, filter: filter, depth: depth + 1, budget: &budget)
+                if filter.allFiles || !children.isEmpty {
+                    folders.append(FileNode(url: item, isDirectory: true, children: children))
+                }
+            } else {
+                let action: FileNode.OpenAction
+                if values.isPackage != true && FileTypes.isSupported(item) {
+                    action = .reader
+                } else {
+                    guard filter.allFiles else { continue }
+                    // Document packages also have the directory execute bit. Let their document app open them.
+                    let executable = values.isApplication == true || (values.isDirectory != true && values.isExecutable == true)
+                    let link = values.isSymbolicLink == true || values.isAliasFile == true
+                    action = executable || link ? .finder : .system
+                }
                 budget -= 1
-                files.append(FileNode(url: item, isDirectory: false, children: nil))
+                files.append(FileNode(url: item, isDirectory: false, openAction: action))
             }
         }
         let order: (FileNode, FileNode) -> Bool = { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -137,6 +173,7 @@ final class Workbench: ObservableObject {
     @Published private(set) var workspace: URL?
     @Published private(set) var workspaceTree: [FileNode] = []
     @Published private(set) var isScanningWorkspace = false
+    private var scanTask: Task<Void, Never>?
     /// Focus mode belongs to the window: it hides the sidebar, the other pane and every bar.
     @Published var focusMode = false
     /// A window kept above other apps, for reading while you work somewhere else.
@@ -341,22 +378,21 @@ final class Workbench: ObservableObject {
     func setWorkspace(_ url: URL?) {
         workspace = url
         workspaceTree = []
-        if let url {
-            UserDefaults.standard.set(url.path, forKey: "lastWorkspace")
-            refreshWorkspace()
-        }
+        if let url { UserDefaults.standard.set(url.path, forKey: "lastWorkspace") }
+        refreshWorkspace()
     }
 
     func refreshWorkspace() {
-        guard let root = workspace, !isScanningWorkspace else { return }
+        scanTask?.cancel()
+        guard let root = workspace else { isScanningWorkspace = false; return }
+        let filter = AppPreferences.shared.workspaceFilter
         isScanningWorkspace = true
-        Task.detached(priority: .userInitiated) {
-            let tree = WorkspaceScanner.scan(root)
+        scanTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let tree = WorkspaceScanner.scan(root, filter: filter)
             await MainActor.run { [weak self] in
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 self.isScanningWorkspace = false
-                guard self.workspace == root, tree != self.workspaceTree else { return }
-                self.workspaceTree = tree
+                if tree != self.workspaceTree { self.workspaceTree = tree }
             }
         }
     }

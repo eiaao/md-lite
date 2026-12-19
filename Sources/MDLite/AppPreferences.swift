@@ -20,6 +20,12 @@ final class AppPreferences: ObservableObject {
     @Published var fontSize: Double { didSet { defaults.set(fontSize, forKey: "fontSize") } }
     @Published var textWidth: String { didSet { defaults.set(textWidth, forKey: "textWidth") } }
     @Published var sidebarVisible: Bool { didSet { defaults.set(sidebarVisible, forKey: "sidebarVisible") } }
+    @Published var workspaceFilter: WorkspaceFilter {
+        didSet {
+            defaults.set(workspaceFilter.allFiles, forKey: "workspaceAllFiles")
+            defaults.set(workspaceFilter.showHidden, forKey: "workspaceShowHidden")
+        }
+    }
     @Published var alwaysLoadRemoteImages: Bool { didSet { defaults.set(alwaysLoadRemoteImages, forKey: "alwaysLoadRemoteImages") } }
     /// Check, download and install updates on their own.
     @Published var automaticUpdates: Bool { didSet { defaults.set(automaticUpdates, forKey: "automaticUpdates") } }
@@ -38,6 +44,8 @@ final class AppPreferences: ObservableObject {
         fontSize = defaults.object(forKey: "fontSize") as? Double ?? 17
         textWidth = defaults.string(forKey: "textWidth") ?? "normal"
         sidebarVisible = defaults.object(forKey: "sidebarVisible") as? Bool ?? true
+        workspaceFilter = WorkspaceFilter(allFiles: defaults.bool(forKey: "workspaceAllFiles"),
+                                          showHidden: defaults.bool(forKey: "workspaceShowHidden"))
         alwaysLoadRemoteImages = defaults.bool(forKey: "alwaysLoadRemoteImages")
         automaticUpdates = defaults.object(forKey: "automaticUpdates") as? Bool ?? defaults.object(forKey: "checkForUpdates") as? Bool ?? true
         recent = (defaults.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }

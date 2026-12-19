@@ -13,7 +13,10 @@ enum FolderSearch {
     }
 
     static func files(in nodes: [FileNode]) -> [URL] {
-        nodes.flatMap { $0.isDirectory ? files(in: $0.children ?? []) : [$0.url] }
+        nodes.flatMap { node -> [URL] in
+            if node.isDirectory { return files(in: node.children ?? []) }
+            return node.openAction == .reader ? [node.url] : []
+        }
     }
 
     nonisolated static func search(_ query: String, in files: [URL], limit: Int = 400) -> [Match] {

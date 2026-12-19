@@ -412,13 +412,13 @@ private struct SidebarFiles: View {
 
     var body: some View {
         let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if bench.workspace != nil {
+        if let folder = bench.workspace {
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(palette.label)
                 TextField(store.t("Buscar archivos o rutas…"), text: $query)
                     .textFieldStyle(.plain)
                     .onSubmit {
-                        if let first = matches.first { DocumentRouter.shared.open(first.file.url, from: store) }
+                        if let first = matches.first { first.file.open(from: store) }
                     }
                     .onExitCommand { query = "" }
                 if !query.isEmpty {
@@ -436,6 +436,9 @@ private struct SidebarFiles: View {
             .padding(.horizontal, 12).padding(.top, 8)
             .onChange(of: query) { _, value in matches = WorkspaceFileSearch.matches(value, in: bench.workspaceTree) }
             .onChange(of: bench.workspaceTree) { _, tree in matches = WorkspaceFileSearch.matches(query, in: tree) }
+
+            WorkspaceHeader(folder: folder, store: store, bench: bench, palette: palette)
+                .padding(.horizontal, 12)
         }
 
         // Keep the tree mounted so clearing the filter restores expansion and scroll position.
@@ -444,7 +447,7 @@ private struct SidebarFiles: View {
                 WorkspaceSection(store: store, bench: bench, palette: palette, indent: indent)
                 FavoritesSection(store: store, bench: bench, palette: palette)
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, 12).padding(.top, bench.workspace == nil ? 10 : 0).padding(.bottom, 10)
         }
         .opacity(filtering ? 0 : 1)
         .allowsHitTesting(!filtering)
@@ -465,7 +468,7 @@ private struct SidebarFiles: View {
                                                  palette: palette, inset: 0, folder: hit.folder)
                             }
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .padding(.horizontal, 12).padding(.bottom, 8)
                     }
                     .id(query)
                 }
@@ -474,7 +477,55 @@ private struct SidebarFiles: View {
     }
 }
 
-/// Working folder: every Markdown file under it, as a collapsible tree.
+/// The filter remains available while typing or scrolling through a long list.
+private struct WorkspaceHeader: View {
+    let folder: URL
+    @ObservedObject var store: ReaderStore
+    @ObservedObject var bench: Workbench
+    let palette: SidebarPalette
+    @ObservedObject private var prefs = AppPreferences.shared
+
+    var body: some View {
+        let active = prefs.workspaceFilter.allFiles || prefs.workspaceFilter.showHidden
+        HStack(spacing: 6) {
+            Image(systemName: "folder").font(.system(size: 10.5))
+            Text(folder.lastPathComponent.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(1.1).lineLimit(1)
+            Spacer(minLength: 0)
+            Menu {
+                Picker(store.t("Filtrar archivos"), selection: $prefs.workspaceFilter.allFiles) {
+                    Text(store.t("Archivos compatibles")).tag(false)
+                    Text(store.t("Todos los archivos")).tag(true)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+                Toggle(store.t("Mostrar archivos ocultos"), isOn: $prefs.workspaceFilter.showHidden)
+            } label: {
+                Image(systemName: active ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 12))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .tint(active ? store.accentColor : palette.label)
+            .help(store.t("Filtrar archivos"))
+            .accessibilityLabel(store.t("Filtrar archivos"))
+            Button { bench.refreshWorkspace() } label: { Image(systemName: "arrow.clockwise").font(.system(size: 10)) }
+                .buttonStyle(.plain).help(store.t("Actualizar carpeta"))
+            Button { bench.setWorkspace(nil) } label: { Image(systemName: "xmark").font(.system(size: 10)) }
+                .buttonStyle(.plain).help(store.t("Cerrar carpeta"))
+        }
+        .foregroundStyle(palette.label).padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
+        .help(folder.path)
+        .contextMenu {
+            Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+            Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(folder) }
+            Button(store.t("Actualizar carpeta")) { bench.refreshWorkspace() }
+            Button(store.t("Cerrar carpeta")) { bench.setWorkspace(nil) }
+        }
+    }
+}
+
 struct WorkspaceSection: View {
     @ObservedObject var store: ReaderStore
     @ObservedObject var bench: Workbench
@@ -483,30 +534,13 @@ struct WorkspaceSection: View {
 
     var body: some View {
 
-        if let folder = bench.workspace {
+        if bench.workspace != nil {
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Image(systemName: "folder").font(.system(size: 10.5))
-                    Text(folder.lastPathComponent.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(1.1).lineLimit(1)
-                    Spacer()
-                    Button { bench.refreshWorkspace() } label: { Image(systemName: "arrow.clockwise").font(.system(size: 10)) }
-                        .buttonStyle(.plain).help(store.t("Actualizar carpeta"))
-                    Button { bench.setWorkspace(nil) } label: { Image(systemName: "xmark").font(.system(size: 10)) }
-                        .buttonStyle(.plain).help(store.t("Cerrar carpeta"))
-                }
-                .foregroundStyle(palette.label).padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
-                .help(folder.path)
-                .contextMenu {
-                    Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-                    Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(folder) }
-                    Button(store.t("Actualizar carpeta")) { bench.refreshWorkspace() }
-                    Button(store.t("Cerrar carpeta")) { bench.setWorkspace(nil) }
-                }
                 if bench.workspaceTree.isEmpty {
                     if bench.isScanningWorkspace {
                         ProgressView().controlSize(.small).padding(8)
                     } else {
-                        Text(store.t("Sin archivos Markdown")).font(.system(size: 11.5)).foregroundStyle(palette.faint).padding(8)
+                        Text(store.t("No hay archivos visibles.")).font(.system(size: 11.5)).foregroundStyle(palette.faint).padding(8)
                     }
                 }
                 ForEach(bench.workspaceTree) { node in WorkspaceNodeRow(store: store, bench: bench, node: node, depth: 0, palette: palette, indent: indent) }
@@ -548,7 +582,8 @@ private struct WorkspaceNodeRow: View {
         self.indent = indent
         self.palette = palette
         let current = store.fileURL?.standardizedFileURL.path ?? ""
-        _expanded = State(initialValue: depth == 0 || current.hasPrefix(node.url.standardizedFileURL.path + "/"))
+        let expandRoot = depth == 0 && !WorkspaceScanner.skipped.contains(node.name)
+        _expanded = State(initialValue: expandRoot || current.hasPrefix(node.url.standardizedFileURL.path + "/"))
     }
 
     var body: some View {
@@ -558,6 +593,7 @@ private struct WorkspaceNodeRow: View {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0)).foregroundStyle(palette.faint).frame(width: 10)
+                        .opacity(node.children?.isEmpty == true ? 0 : 1)
                     Image(systemName: expanded ? "folder" : "folder.fill").font(.system(size: 11)).foregroundStyle(palette.label)
                     Text(node.name).lineLimit(1)
                     Spacer(minLength: 0)
@@ -586,6 +622,24 @@ private struct WorkspaceNodeRow: View {
     }
 }
 
+private extension FileNode {
+    @MainActor func open(from store: ReaderStore, newTab: Bool = false) {
+        switch openAction {
+        case .reader:
+            DocumentRouter.shared.open(url, from: store, newTab: newTab)
+        case .system:
+            let workspace = NSWorkspace.shared
+            guard let app = workspace.urlForApplication(toOpen: url), app != Bundle.main.bundleURL,
+                  workspace.open(url) else {
+                workspace.activateFileViewerSelecting([url])
+                return
+            }
+        case .finder:
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+}
+
 private struct WorkspaceFileRow: View {
     @ObservedObject var store: ReaderStore
     let bench: Workbench
@@ -596,13 +650,13 @@ private struct WorkspaceFileRow: View {
 
     var body: some View {
         let selected = store.fileURL?.standardizedFileURL == node.url.standardizedFileURL
-        let kind = FileTypes.kind(of: node.url) ?? .text
-        Button {
-            DocumentRouter.shared.open(node.url, from: store, newTab: NSEvent.modifierFlags.contains(.command))
+        let kind = FileTypes.kind(of: node.url)
+        let row = Button {
+            node.open(from: store, newTab: NSEvent.modifierFlags.contains(.command))
         } label: {
             HStack(spacing: 6) {
                 if folder == nil { Spacer().frame(width: 10) }
-                Image(systemName: kind.symbol).font(.system(size: 11)).foregroundStyle(selected ? store.accentColor : palette.label)
+                Image(systemName: kind?.symbol ?? "doc").font(.system(size: 11)).foregroundStyle(selected ? store.accentColor : palette.label)
                 if let folder {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(node.name).lineLimit(1).truncationMode(.middle)
@@ -611,7 +665,7 @@ private struct WorkspaceFileRow: View {
                         }
                     }
                 } else {
-                    Text(kind.isMarkdown ? node.url.deletingPathExtension().lastPathComponent : node.name).lineLimit(1)
+                    Text(kind == .markdown ? node.url.deletingPathExtension().lastPathComponent : node.name).lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 if AppPreferences.shared.isFavorite(node.url) {
@@ -623,9 +677,23 @@ private struct WorkspaceFileRow: View {
             .padding(.leading, inset + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
         }
         .buttonStyle(SidebarRowStyle(palette: palette, selected: selected, accent: store.accentColor))
-        .help(node.url.path + "\n" + store.t("⌘-clic para abrir en una pestaña nueva"))
-        .onDrag { NSItemProvider(object: node.url as NSURL) }
-        .contextMenu { FileMenu(url: node.url, store: store, bench: bench) }
+
+        if node.openAction == .reader {
+            row.help(node.url.path + "\n" + store.t("⌘-clic para abrir en una pestaña nueva"))
+                .onDrag { NSItemProvider(object: node.url as NSURL) }
+                .contextMenu { FileMenu(url: node.url, store: store, bench: bench) }
+        } else {
+            let title = store.t(node.openAction == .system ? "Abrir con la aplicación predeterminada" : "Mostrar en Finder")
+            row.help(node.url.path + "\n" + title)
+                .contextMenu {
+                    if node.openAction == .system { Button(title) { node.open(from: store) } }
+                    Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
+                    Button(store.t("Copiar ruta")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(node.url.path, forType: .string)
+                    }
+                }
+        }
     }
 }
 

@@ -36,12 +36,7 @@ struct QuickOpenView: View {
         func add(_ url: URL) { if seen.insert(url.standardizedFileURL.path).inserted { list.append(url) } }
         prefs.recent.forEach(add)
         prefs.favorites.forEach(add)
-        func walk(_ nodes: [FileNode]) {
-            for node in nodes {
-                if node.isDirectory { walk(node.children ?? []) } else { add(node.url) }
-            }
-        }
-        walk(bench.workspaceTree)
+        FolderSearch.files(in: bench.workspaceTree).forEach(add)
         return list
     }
 
