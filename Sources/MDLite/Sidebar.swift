@@ -466,7 +466,7 @@ private struct SidebarFiles: View {
                             ForEach(matches) { hit in
                                 WorkspaceFileRow(store: store, bench: bench, node: hit.file,
                                                  palette: palette, inset: 0, folder: hit.folder,
-                                                 git: bench.gitStatus?.state(of: hit.file.url, isDirectory: false))
+                                                 git: bench.gitStatus?.state(of: hit.file.url))
                             }
                         }
                         .padding(.horizontal, 12).padding(.bottom, 8)
@@ -582,7 +582,7 @@ struct WorkspaceSection: View {
                         } else {
                             WorkspaceFileRow(store: store, bench: bench, node: row.node, palette: palette,
                                              inset: inset, folder: nil,
-                                             git: bench.gitStatus?.state(of: row.node.url, isDirectory: false))
+                                             git: bench.gitStatus?.state(of: row.node.url))
                         }
                     }
                 }
@@ -609,7 +609,7 @@ struct WorkspaceSection: View {
     private func folderButton(_ row: Row, inset: CGFloat) -> some View {
         let node = row.node
         let expanded = row.expanded
-        let git = bench.gitStatus?.state(of: node.url, isDirectory: true)
+        let git = bench.gitStatus?.state(of: node.url)
         let changed = bench.gitStatus?.containsChanges(node.url) == true
         return Button { withAnimation(.snappy(duration: 0.18)) { expansion[node.url] = !expanded } } label: {
             HStack(spacing: 6) {

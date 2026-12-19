@@ -12,42 +12,61 @@ final class GitStatusTests: XCTestCase {
                       "!! docs/dist/", "UU docs/merge.md", " D docs/gone.md", "MM docs/both.md", ""].joined(separator: "\0")
         let git = GitStatus.parse(output, prefix: "docs/", base: base)
 
-        XCTAssertEqual(git.state(of: url("a/b/f.md"), isDirectory: false), .modified)
-        XCTAssertEqual(git.state(of: url("kept.md"), isDirectory: false), .modified)
-        XCTAssertNil(git.state(of: url("keep.md"), isDirectory: false), "the original path of a rename is not a record")
-        XCTAssertEqual(git.state(of: url("staged.md"), isDirectory: false), .added)
-        XCTAssertEqual(git.state(of: url("merge.md"), isDirectory: false), .conflicted)
-        XCTAssertEqual(git.state(of: url("both.md"), isDirectory: false), .modified)
-        XCTAssertNil(git.state(of: url("gone.md"), isDirectory: false))
-        XCTAssertNil(git.state(of: url("a/b/clean.md"), isDirectory: false))
+        XCTAssertEqual(git.state(of: url("a/b/f.md")), .modified)
+        XCTAssertEqual(git.state(of: url("kept.md")), .modified)
+        XCTAssertNil(git.state(of: url("keep.md")), "the original path of a rename is not a record")
+        XCTAssertEqual(git.state(of: url("staged.md")), .added)
+        XCTAssertEqual(git.state(of: url("merge.md")), .conflicted)
+        XCTAssertEqual(git.state(of: url("both.md")), .modified)
+        XCTAssertNil(git.state(of: url("gone.md")))
+        XCTAssertNil(git.state(of: url("a/b/clean.md")))
 
         // Untracked and ignored folders cover everything inside them.
-        XCTAssertEqual(git.state(of: url("newdir"), isDirectory: true), .untracked)
-        XCTAssertEqual(git.state(of: url("newdir/deep/n.md"), isDirectory: false), .untracked)
-        XCTAssertEqual(git.state(of: url("dist"), isDirectory: true), .ignored)
-        XCTAssertEqual(git.state(of: url("dist/app/o.md"), isDirectory: false), .ignored)
-        XCTAssertNil(git.state(of: url("a"), isDirectory: true))
+        XCTAssertEqual(git.state(of: url("newdir")), .untracked)
+        XCTAssertEqual(git.state(of: url("newdir/deep/n.md")), .untracked)
+        XCTAssertEqual(git.state(of: url("dist")), .ignored)
+        XCTAssertEqual(git.state(of: url("dist/app/o.md")), .ignored)
+        XCTAssertNil(git.state(of: url("a")))
 
         XCTAssertEqual(git.dirtyFolders, ["a", "a/b", "newdir"])
         XCTAssertTrue(git.containsChanges(url("a")))
         XCTAssertFalse(git.containsChanges(url("dist")))
-        XCTAssertNil(git.state(of: URL(fileURLWithPath: "/repo/other.md"), isDirectory: false))
+        XCTAssertNil(git.state(of: URL(fileURLWithPath: "/repo/other.md")))
     }
 
     func testRepositoryRootHasNoPrefixAndCleanTreeHasNoEntries() {
         let git = GitStatus.parse("?? notes.md\0", prefix: "", base: base)
-        XCTAssertEqual(git.state(of: url("notes.md"), isDirectory: false), .untracked)
+        XCTAssertEqual(git.state(of: url("notes.md")), .untracked)
         XCTAssertTrue(git.dirtyFolders.isEmpty)
         XCTAssertTrue(GitStatus.parse("", prefix: "", base: base).entries.isEmpty)
+    }
+
+    func testWorktreeRenameConsumesOriginalPath() {
+        // `git add -N` plus a move reports the rename in the second column, followed by a one-letter original path.
+        let git = GitStatus.parse(" R docs/b.md\0a\0 M docs/next.md\0", prefix: "docs/", base: base)
+        XCTAssertEqual(git.state(of: url("b.md")), .modified)
+        XCTAssertEqual(git.state(of: url("next.md")), .modified)
+        XCTAssertEqual(git.entries.count, 2)
+    }
+
+    func testPackagesShownAsFilesUseTheirFolderRecord() {
+        let git = GitStatus.parse("?? docs/Report.pages/\0", prefix: "docs/", base: base)
+        XCTAssertEqual(git.state(of: url("Report.pages")), .untracked)
+    }
+
+    func testFoldersInsideAnUntrackedFolderShowChanges() {
+        let git = GitStatus.parse("?? docs/Snippets/\0", prefix: "docs/", base: base)
+        XCTAssertTrue(git.containsChanges(url("Snippets/Parsing")))
+        XCTAssertFalse(GitStatus.parse("!! docs/dist/\0", prefix: "docs/", base: base).containsChanges(url("dist/app")))
     }
 
     func testWorkingFolderThatIsItselfUntrackedOrIgnored() {
         // Run inside an untracked `docs/`, git reports only the folder itself.
         let untracked = GitStatus.parse("?? docs/\0", prefix: "docs/", base: base)
-        XCTAssertEqual(untracked.state(of: url("notes.md"), isDirectory: false), .untracked)
-        XCTAssertEqual(untracked.state(of: url("a/b.md"), isDirectory: false), .untracked)
+        XCTAssertEqual(untracked.state(of: url("notes.md")), .untracked)
+        XCTAssertEqual(untracked.state(of: url("a/b.md")), .untracked)
         let ignored = GitStatus.parse("!! docs/\0", prefix: "docs/", base: base)
-        XCTAssertEqual(ignored.state(of: url("a"), isDirectory: true), .ignored)
+        XCTAssertEqual(ignored.state(of: url("a")), .ignored)
     }
 
     func testLoadsRealRepositoryAndSkipsPlainFolders() throws {
@@ -72,9 +91,16 @@ final class GitStatusTests: XCTestCase {
         try "b".write(to: repo.appendingPathComponent("sub/tracked.md"), atomically: true, encoding: .utf8)
         try "c".write(to: repo.appendingPathComponent("sub/new.md"), atomically: true, encoding: .utf8)
 
-        let sub = repo.appendingPathComponent("sub")
-        let status = try XCTUnwrap(GitStatus.load(at: sub))
-        XCTAssertEqual(status.state(of: sub.appendingPathComponent("tracked.md"), isDirectory: false), .modified)
-        XCTAssertEqual(status.state(of: sub.appendingPathComponent("new.md"), isDirectory: false), .untracked)
+        // A user setting must not hide untracked files.
+        try git("config", "status.showUntrackedFiles", "no")
+
+        // Open the folder through a symlink, as the tree lists children under their real path.
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: repo)
+        let status = try XCTUnwrap(GitStatus.load(at: link.appendingPathComponent("sub")))
+        let listed = try FileManager.default.contentsOfDirectory(at: link.appendingPathComponent("sub"), includingPropertiesForKeys: nil)
+        let byName = Dictionary(uniqueKeysWithValues: listed.map { ($0.lastPathComponent, $0) })
+        XCTAssertEqual(status.state(of: try XCTUnwrap(byName["tracked.md"])), .modified)
+        XCTAssertEqual(status.state(of: try XCTUnwrap(byName["new.md"])), .untracked)
     }
 }

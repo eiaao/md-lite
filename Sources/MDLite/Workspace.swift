@@ -194,7 +194,9 @@ final class Workbench: ObservableObject {
     /// Nil outside a Git repository.
     @Published private(set) var gitStatus: GitStatus?
     private var scanTask: Task<Void, Never>?
-    private var gitTask: Task<Void, Never>?
+    /// One git run at a time per window; requests made meanwhile are merged into one more run.
+    private var gitRunning = false
+    private var gitPending = false
     /// Focus mode belongs to the window: it hides the sidebar, the other pane and every bar.
     @Published var focusMode = false
     /// A window kept above other apps, for reading while you work somewhere else.
@@ -406,31 +408,36 @@ final class Workbench: ObservableObject {
 
     func refreshWorkspace() {
         scanTask?.cancel()
-        gitTask?.cancel()
         guard let root = workspace else { isScanningWorkspace = false; return }
         let filter = AppPreferences.shared.workspaceFilter
         isScanningWorkspace = true
         scanTask = Task.detached(priority: .userInitiated) { [weak self] in
             let tree = WorkspaceScanner.scan(root, filter: filter)
-            let git = GitStatus.load(at: root)
             await MainActor.run { [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 self.isScanningWorkspace = false
                 if tree != self.workspaceTree { self.workspaceTree = tree }
-                if git != self.gitStatus { self.gitStatus = git }
+                self.refreshGitStatus()
             }
         }
     }
 
-    /// After a save the tree is unchanged; only the Git state needs a new look.
+    /// Runs after every scan and after saves. A run started before a save is followed by another,
+    /// so the state shown is never older than the last request.
     func refreshGitStatus() {
-        guard let root = workspace, !isScanningWorkspace else { return }
-        gitTask?.cancel()
-        gitTask = Task.detached(priority: .utility) { [weak self] in
+        guard let root = workspace else { return }
+        guard !gitRunning else { gitPending = true; return }
+        gitRunning = true
+        Task.detached(priority: .utility) { [weak self] in
             let git = GitStatus.load(at: root)
             await MainActor.run { [weak self] in
-                guard let self, !Task.isCancelled, self.workspace == root else { return }
-                if git != self.gitStatus { self.gitStatus = git }
+                guard let self else { return }
+                self.gitRunning = false
+                if self.workspace == root, git != self.gitStatus { self.gitStatus = git }
+                if self.gitPending {
+                    self.gitPending = false
+                    self.refreshGitStatus()
+                }
             }
         }
     }

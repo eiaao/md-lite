@@ -699,6 +699,8 @@ final class ReaderStore: ObservableObject {
         panel.nameFieldStringValue = (fileURL.map { $0.deletingPathExtension().lastPathComponent } ?? (remoteURL != nil ? title : suggestedName)) + "." + ext
         guard panel.runModal() == .OK, let url = panel.url else { return false }
         guard write(to: url) else { return false }
+        // The file may be new to the working folder, and the tree only lists what a scan found.
+        workbench?.refreshWorkspace()
         isPastedDocument = false
         isNewNote = false
         localKind = FileTypes.kind(of: url, source: source)

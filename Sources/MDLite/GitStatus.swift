@@ -31,7 +31,7 @@ enum GitFileState: Equatable {
         case ("!", "!"): self = .ignored
         case ("U", _), (_, "U"), ("A", "A"), ("D", "D"): self = .conflicted
         case ("A", _), ("C", _): self = .added
-        case ("M", _), ("R", _), ("T", _), (_, "M"), (_, "T"): self = .modified
+        case ("M", _), ("R", _), ("T", _), (_, "M"), (_, "R"), (_, "C"), (_, "T"): self = .modified
         default: return nil
         }
     }
@@ -54,8 +54,8 @@ struct GitStatus: Equatable {
         var fields = output.split(separator: "\0").makeIterator()
         while let field = fields.next() {
             let x = field[field.startIndex], y = field[field.index(after: field.startIndex)]
-            // A rename or copy is followed by a field holding the original path.
-            if x == "R" || x == "C" { _ = fields.next() }
+            // A rename or copy, staged or in the work tree, is followed by a field holding the original path.
+            if "RC".contains(x) || "RC".contains(y) { _ = fields.next() }
             guard let state = GitFileState(x: x, y: y) else { continue }
             let path = String(field.dropFirst(3).dropFirst(prefix.count))
             entries[path] = state
@@ -77,9 +77,10 @@ struct GitStatus: Equatable {
 
     /// The item's own state, or the state of the nearest untracked or ignored folder around it.
     /// When the working folder itself is untracked or ignored, git reports it under the empty key.
-    func state(of url: URL, isDirectory: Bool) -> GitFileState? {
+    /// Packages are rows without children in the tree but folders to git, so both spellings are looked up.
+    func state(of url: URL) -> GitFileState? {
         guard var path = relative(url) else { return nil }
-        if let own = entries[isDirectory ? path + "/" : path] { return own }
+        if let own = entries[path] ?? entries[path + "/"] { return own }
         while !path.isEmpty {
             path = (path as NSString).deletingLastPathComponent
             if let enclosing = entries[path.isEmpty ? "" : path + "/"] { return enclosing }
@@ -87,8 +88,12 @@ struct GitStatus: Equatable {
         return nil
     }
 
+    /// Git reports an untracked folder once, so the folders inside it count as changed through their own state.
     func containsChanges(_ folder: URL) -> Bool {
-        relative(folder).map(dirtyFolders.contains) ?? false
+        guard let path = relative(folder) else { return false }
+        if dirtyFolders.contains(path) { return true }
+        if let state = state(of: folder) { return state != .ignored }
+        return false
     }
 
     /// Without the command line tools, /usr/bin/git is a stub that asks to install them on every call,
@@ -98,10 +103,14 @@ struct GitStatus: Equatable {
     /// Nil when the folder is not inside a Git repository, so the tree looks as it does without Git.
     static func load(at folder: URL) -> GitStatus? {
         guard gitAvailable else { return nil }
-        let path = folder.standardizedFileURL.path
+        // The tree lists children under their real path, so a working folder reached through a symlink is resolved first.
+        let path = folder.resolvingSymlinksInPath().standardizedFileURL.path
         do {
             guard let prefix = try run("/usr/bin/git", ["-C", path, "rev-parse", "--show-prefix"]) else { return nil }
-            guard let output = try run("/usr/bin/git", ["-C", path, "status", "--porcelain=v1", "-z", "--ignored", "--", "."]) else {
+            guard let output = try run("/usr/bin/git", ["-C", path, "status", "--porcelain=v1", "-z", "--ignored",
+                                                       // Pinned so a user's status.showUntrackedFiles cannot hide untracked files;
+                                                       // edits inside a submodule belong to that repository.
+                                                       "--untracked-files=normal", "--ignore-submodules=dirty", "--", "."]) else {
                 NSLog("MD Lite: git status failed in %@", path)
                 return nil
             }
