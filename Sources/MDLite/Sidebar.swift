@@ -45,6 +45,7 @@ struct Sidebar: View {
     @ObservedObject var prefs = AppPreferences.shared
     @Environment(\.openWindow) private var openSettingsWindow
     @AppStorage("recentExpanded") private var recentExpanded = false
+    @FocusState private var focusedAction: String?
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: SidebarPalette { SidebarPalette(scheme: colorScheme) }
@@ -52,42 +53,15 @@ struct Sidebar: View {
     var body: some View {
 
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 7) {
+            HStack(spacing: 0) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable().interpolation(.high).frame(width: 22, height: 22)
-                Text("MD Lite").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.strong)
-                Spacer()
-                Button { AppWindows.showSettings(openSettingsWindow) } label: {
-                    Image(systemName: "gearshape").frame(width: 24, height: 24).contentShape(Rectangle())
+                ViewThatFits(in: .horizontal) {
+                    Text("MD Lite").fontWeight(.semibold).foregroundStyle(palette.strong).padding(.leading, 5)
+                    Color.clear.frame(width: 0, height: 0)
                 }
-                .buttonStyle(.plain)
-                .help(store.t("Ajustes") + " · ⌘,")
-                .accessibilityLabel(store.t("Ajustes"))
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-
-            // One click opens a file; the arrow offers the other places a document can come from.
-            HStack(spacing: 0) {
-                Button(action: store.openPanel) {
-                    HStack(spacing: 9) {
-                        Image(systemName: "plus").font(.system(size: 12, weight: .medium))
-                        ViewThatFits(in: .horizontal) {
-                            Text(store.t("Abrir documento"))
-                            Text(store.t("Abrir"))
-                        }
-                        .font(.system(size: 12.5, weight: .medium))
-                        Spacer(minLength: 4)
-                        ViewThatFits(in: .horizontal) {
-                            Text("⌘O").font(.system(size: 10.5)).foregroundStyle(palette.faint)
-                            Color.clear.frame(width: 0, height: 0)
-                        }
-                    }
-                    .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(store.t("Abrir un archivo de este Mac") + " · ⌘O")
-                Rectangle().fill(palette.cardBorder).frame(width: 1, height: 18)
+                Spacer(minLength: 2)
+                headerAction("Abrir documento", symbol: "folder", keys: "⌘O", action: store.openPanel)
                 Menu {
                     Button { store.openPanel() } label: {
                         Label(store.t("Archivo de este Mac…"), systemImage: "doc")
@@ -100,25 +74,23 @@ struct Sidebar: View {
                         Label(store.t("Carpeta de trabajo…"), systemImage: "folder")
                     }
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-                        .frame(width: 30, height: 30).contentShape(Rectangle())
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                        .frame(width: 18, height: 26).contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
-                .tint(palette.label)
+                .focused($focusedAction, equals: "Más formas de abrir")
+                .tint(focusedAction == "Más formas de abrir" ? store.accentColor : palette.text)
                 .fixedSize()
-                .padding(.horizontal, 4)
                 .help(store.t("Abrir desde un archivo, un enlace o una carpeta"))
                 .accessibilityLabel(store.t("Más formas de abrir"))
+                headerAction("Nueva nota", symbol: "square.and.pencil", keys: "⌘N", action: store.newNote)
+                headerAction("Pegar", symbol: "doc.on.clipboard", keys: "⇧⌘V", action: store.presentPasteEditor)
+                headerAction("Ajustes", symbol: "gearshape", keys: "⌘,") { AppWindows.showSettings(openSettingsWindow) }
             }
-            .foregroundStyle(palette.strong)
-            .sidebarCard(palette)
-            .padding(.horizontal, 12)
-
-            HStack(spacing: 8) {
-                smallAction(store.t("Nueva nota"), symbol: "square.and.pencil", keys: "⌘N", action: store.newNote)
-                smallAction(store.t("Pegar"), symbol: "doc.on.clipboard", keys: "⇧⌘V", action: store.presentPasteEditor)
-            }.padding(.horizontal, 12).padding(.top, 8)
+            .focusEffectDisabled()
+            .font(.system(size: 13))
+            .padding(.horizontal, 10).padding(.top, 6)
 
             GeometryReader { region in
                 // Even with both lists open, the project tree keeps its own scroll area.
@@ -190,20 +162,16 @@ struct Sidebar: View {
         .overlay(alignment: .top) { Rectangle().fill(palette.rail).frame(height: 1) }
     }
 
-    private func smallAction(_ title: String, symbol: String, keys: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            ViewThatFits(in: .horizontal) {
-                Label(title, systemImage: symbol)
-                Text(title)
-                Image(systemName: symbol)
-            }
-            .font(.system(size: 12.5)).lineLimit(1)
-            .frame(maxWidth: .infinity)
-            .foregroundStyle(palette.strong)
-            .padding(.horizontal, 8).padding(.vertical, 9)
-            .sidebarCard(palette).contentShape(Rectangle())
+    private func headerAction(_ key: String, symbol: String, keys: String, action: @escaping () -> Void) -> some View {
+        let title = store.t(key)
+        return Button(action: action) {
+            Image(systemName: symbol)
+                .foregroundStyle(focusedAction == key ? store.accentColor : palette.text)
+                .frame(width: 26, height: 26).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help("\(title) · \(keys)").accessibilityLabel(title)
+        .focused($focusedAction, equals: key)
+        .buttonStyle(SidebarRowStyle(palette: palette))
+        .help("\(title) · \(keys)").accessibilityLabel(title)
     }
 }
 
