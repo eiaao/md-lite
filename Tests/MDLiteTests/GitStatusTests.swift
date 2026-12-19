@@ -60,6 +60,18 @@ final class GitStatusTests: XCTestCase {
         XCTAssertFalse(GitStatus.parse("!! docs/dist/\0", prefix: "docs/", base: base).containsChanges(url("dist/app")))
     }
 
+    func testIntentToAddCountsAsAdded() {
+        let git = GitStatus.parse(" A docs/note.md\0", prefix: "docs/", base: base)
+        XCTAssertEqual(git.state(of: url("note.md")), .added)
+    }
+
+    func testTrackedPackageWithInnerChangesIsModified() {
+        // A package is a file row in the tree, but git reports the file changed inside it.
+        let git = GitStatus.parse(" M docs/Report.pages/index.xml\0", prefix: "docs/", base: base)
+        XCTAssertEqual(git.fileRowState(of: url("Report.pages")), .modified)
+        XCTAssertEqual(git.fileRowState(of: url("other.md")), nil)
+    }
+
     func testWorkingFolderThatIsItselfUntrackedOrIgnored() {
         // Run inside an untracked `docs/`, git reports only the folder itself.
         let untracked = GitStatus.parse("?? docs/\0", prefix: "docs/", base: base)

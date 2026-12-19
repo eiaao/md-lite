@@ -433,10 +433,12 @@ final class Workbench: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.gitRunning = false
-                if self.workspace == root, git != self.gitStatus { self.gitStatus = git }
+                // A request made during this run means the result may predate a save; show the next one instead.
                 if self.gitPending {
                     self.gitPending = false
                     self.refreshGitStatus()
+                } else if self.workspace == root, git != self.gitStatus {
+                    self.gitStatus = git
                 }
             }
         }

@@ -30,7 +30,7 @@ enum GitFileState: Equatable {
         case ("?", "?"): self = .untracked
         case ("!", "!"): self = .ignored
         case ("U", _), (_, "U"), ("A", "A"), ("D", "D"): self = .conflicted
-        case ("A", _), ("C", _): self = .added
+        case ("A", _), ("C", _), (_, "A"): self = .added
         case ("M", _), ("R", _), ("T", _), (_, "M"), (_, "R"), (_, "C"), (_, "T"): self = .modified
         default: return nil
         }
@@ -86,6 +86,11 @@ struct GitStatus: Equatable {
             if let enclosing = entries[path.isEmpty ? "" : path + "/"] { return enclosing }
         }
         return nil
+    }
+
+    /// Packages are file rows that cannot be opened, so a change inside one is shown on the row itself.
+    func fileRowState(of url: URL) -> GitFileState? {
+        state(of: url) ?? (relative(url).map(dirtyFolders.contains) == true ? .modified : nil)
     }
 
     /// Git reports an untracked folder once, so the folders inside it count as changed through their own state.

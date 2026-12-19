@@ -277,7 +277,10 @@ struct FileMenu: View {
         Button(store.t("Abrir a la derecha")) { bench.place(url: url, side: .right) }
         Divider()
         Button(store.t("Guardar una copia como…")) {
-            if let copy = DocumentActions.saveCopy(of: url, prefs: prefs) { DocumentRouter.shared.open(copy, from: store, newTab: true) }
+            if let copy = DocumentActions.saveCopy(of: url, prefs: prefs) {
+                bench.refreshWorkspace()
+                DocumentRouter.shared.open(copy, from: store, newTab: true)
+            }
         }
         Button(store.t("Duplicar")) {
             if let open = openStore { open.duplicateDocument(); return }
@@ -466,7 +469,7 @@ private struct SidebarFiles: View {
                             ForEach(matches) { hit in
                                 WorkspaceFileRow(store: store, bench: bench, node: hit.file,
                                                  palette: palette, inset: 0, folder: hit.folder,
-                                                 git: bench.gitStatus?.state(of: hit.file.url))
+                                                 git: bench.gitStatus?.fileRowState(of: hit.file.url))
                             }
                         }
                         .padding(.horizontal, 12).padding(.bottom, 8)
@@ -582,7 +585,7 @@ struct WorkspaceSection: View {
                         } else {
                             WorkspaceFileRow(store: store, bench: bench, node: row.node, palette: palette,
                                              inset: inset, folder: nil,
-                                             git: bench.gitStatus?.state(of: row.node.url))
+                                             git: bench.gitStatus?.fileRowState(of: row.node.url))
                         }
                     }
                 }
