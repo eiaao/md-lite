@@ -433,12 +433,12 @@ final class Workbench: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 self.gitRunning = false
-                // A request made during this run means the result may predate a save; show the next one instead.
+                // Shown even when a request is waiting: dropping it would leave the tree unmarked
+                // for as long as saves keep arriving faster than git answers.
+                if self.workspace == root, git != self.gitStatus { self.gitStatus = git }
                 if self.gitPending {
                     self.gitPending = false
                     self.refreshGitStatus()
-                } else if self.workspace == root, git != self.gitStatus {
-                    self.gitStatus = git
                 }
             }
         }
