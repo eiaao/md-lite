@@ -39,6 +39,37 @@ struct FileNode: Identifiable, Hashable {
     var name: String { url.lastPathComponent }
 }
 
+/// Search the scanned tree only. Keep file-name matches first and preserve tree order within each group.
+enum WorkspaceFileSearch {
+    struct Match: Identifiable {
+        let file: FileNode
+        let folder: String
+        var id: URL { file.url }
+    }
+
+    static func matches(_ query: String, in tree: [FileNode]) -> [Match] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { return [] }
+        var names: [Match] = []
+        var paths: [Match] = []
+        func walk(_ nodes: [FileNode], folder: String) {
+            for node in nodes {
+                let name = node.name
+                let relative = folder.isEmpty ? name : folder + "/" + name
+                if node.isDirectory {
+                    walk(node.children ?? [], folder: relative)
+                } else if name.localizedStandardContains(needle) {
+                    names.append(Match(file: node, folder: folder))
+                } else if !folder.isEmpty && relative.localizedStandardContains(needle) {
+                    paths.append(Match(file: node, folder: folder))
+                }
+            }
+        }
+        walk(tree, folder: "")
+        return names + paths
+    }
+}
+
 /// Finds the files MD Lite can show under a folder, skipping hidden and generated directories.
 enum WorkspaceScanner {
     static let skipped: Set<String> = ["node_modules", ".git", ".build", "build", "dist", "DerivedData", "Pods", ".next",

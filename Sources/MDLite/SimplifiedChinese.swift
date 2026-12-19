@@ -100,6 +100,8 @@ extension ReaderLanguage {
         "Todavía no hay versiones anteriores. MD Lite guarda una antes de cada guardado, cada pocos minutos.": "暂无历史版本。MD Lite 会在保存前保留一份旧版本，间隔至少几分钟。",
         "Restaurar esta versión": "恢复此版本",
         "Igual al documento actual.": "与当前文档相同。",
+        "Buscar archivos o rutas…": "搜索文件名或路径…",
+        "Limpiar búsqueda": "清空搜索",
         "Buscar en la carpeta": "搜索文件夹",
         "Buscar en la carpeta…": "在文件夹中搜索…",
         "Escribe al menos dos letras.": "请至少输入两个字符。",

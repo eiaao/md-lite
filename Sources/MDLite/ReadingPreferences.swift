@@ -126,6 +126,8 @@ enum ReaderLanguage {
         "Todavía no hay versiones anteriores. MD Lite guarda una antes de cada guardado, cada pocos minutos.": "No earlier versions yet. MD Lite keeps one before a save, every few minutes.",
         "Restaurar esta versión": "Restore This Version",
         "Igual al documento actual.": "Same as the current document.",
+        "Buscar archivos o rutas…": "Search files or paths…",
+        "Limpiar búsqueda": "Clear search",
         "Buscar en la carpeta": "Search the folder",
         "Buscar en la carpeta…": "Search in Folder…",
         "Escribe al menos dos letras.": "Type at least two letters.",

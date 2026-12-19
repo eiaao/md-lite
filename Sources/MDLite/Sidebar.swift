@@ -124,14 +124,9 @@ struct Sidebar: View {
                 // Even with both lists open, the project tree keeps its own scroll area.
                 let listHeight = floor(region.size.height / 4)
                 VStack(alignment: .leading, spacing: 0) {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
-                            WorkspaceSection(store: store, bench: bench, palette: palette,
-                                             indent: min(14, floor(region.size.width / 18)))
-                            FavoritesSection(store: store, bench: bench, palette: palette)
-                        }
-                        .padding(.horizontal, 12).padding(.vertical, 10)
-                    }
+                    SidebarFiles(store: store, bench: bench, palette: palette,
+                                 indent: min(14, floor(region.size.width / 18)))
+                        .id(bench.workspace)
                     if store.remoteURL != nil || store.isLoadingRemote { remoteSource }
                     if store.kind.isMarkdown {
                         BacklinksSection(store: store, bench: bench, palette: palette, maxHeight: listHeight)
@@ -439,6 +434,78 @@ struct FavoritesSection: View {
     }
 }
 
+private struct SidebarFiles: View {
+    @ObservedObject var store: ReaderStore
+    @ObservedObject var bench: Workbench
+    let palette: SidebarPalette
+    let indent: CGFloat
+    @State private var query = ""
+    @State private var matches: [WorkspaceFileSearch.Match] = []
+
+    var body: some View {
+        let filtering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if bench.workspace != nil {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(palette.label)
+                TextField(store.t("Buscar archivos o rutas…"), text: $query)
+                    .textFieldStyle(.plain)
+                    .onSubmit {
+                        if let first = matches.first { DocumentRouter.shared.open(first.file.url, from: store) }
+                    }
+                    .onExitCommand { query = "" }
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(palette.label)
+                    }
+                    .buttonStyle(.plain)
+                    .help(store.t("Limpiar búsqueda"))
+                    .accessibilityLabel(store.t("Limpiar búsqueda"))
+                }
+            }
+            .font(.system(size: 12.5))
+            .padding(.horizontal, 9).frame(height: 30)
+            .sidebarCard(palette, radius: 8)
+            .padding(.horizontal, 12).padding(.top, 8)
+            .onChange(of: query) { _, value in matches = WorkspaceFileSearch.matches(value, in: bench.workspaceTree) }
+            .onChange(of: bench.workspaceTree) { _, tree in matches = WorkspaceFileSearch.matches(query, in: tree) }
+        }
+
+        // Keep the tree mounted so clearing the filter restores expansion and scroll position.
+        ScrollView {
+            VStack(alignment: .leading, spacing: 2) {
+                WorkspaceSection(store: store, bench: bench, palette: palette, indent: indent)
+                FavoritesSection(store: store, bench: bench, palette: palette)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 10)
+        }
+        .opacity(filtering ? 0 : 1)
+        .allowsHitTesting(!filtering)
+        .accessibilityHidden(filtering)
+        .overlay(alignment: .top) {
+            if filtering {
+                if matches.isEmpty {
+                    if bench.isScanningWorkspace {
+                        ProgressView().controlSize(.small).padding()
+                    } else {
+                        Text(store.t("Nada coincide.")).font(.system(size: 12)).foregroundStyle(palette.label).padding()
+                    }
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            ForEach(matches) { hit in
+                                WorkspaceFileRow(store: store, bench: bench, node: hit.file,
+                                                 palette: palette, inset: 0, folder: hit.folder)
+                            }
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                    }
+                    .id(query)
+                }
+            }
+        }
+    }
+}
+
 /// Working folder: every Markdown file under it, as a collapsible tree.
 struct WorkspaceSection: View {
     @ObservedObject var store: ReaderStore
@@ -545,31 +612,52 @@ private struct WorkspaceNodeRow: View {
                 ForEach(children) { child in WorkspaceNodeRow(store: store, bench: bench, node: child, depth: depth + 1, palette: palette, indent: indent) }
             }
         } else {
-            let selected = store.fileURL?.standardizedFileURL == node.url.standardizedFileURL
-            Button {
-                if NSEvent.modifierFlags.contains(.command) { DocumentRouter.shared.open(node.url, from: store, newTab: true) }
-                else { DocumentRouter.shared.open(node.url, from: store) }
-            } label: {
-                HStack(spacing: 6) {
-                    Spacer().frame(width: 10)
-                    let kind = FileTypes.kind(of: node.url) ?? .text
-                    Image(systemName: kind.symbol).font(.system(size: 11)).foregroundStyle(selected ? store.accentColor : palette.label)
-                    // Markdown reads as titles; other files keep their extension so schema.sql and schema.md differ.
-                    Text(kind.isMarkdown ? node.url.deletingPathExtension().lastPathComponent : node.url.lastPathComponent).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if AppPreferences.shared.isFavorite(node.url) {
-                        Image(systemName: "star.fill").font(.system(size: 8.5)).foregroundStyle(Color.yellow.opacity(0.9))
-                    }
-                    TagDots(url: node.url)
-                }
-                .font(.system(size: 12.5, weight: selected ? .medium : .regular))
-                .padding(.leading, CGFloat(depth) * indent + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
-            }
-            .buttonStyle(SidebarRowStyle(palette: palette, selected: selected, accent: store.accentColor))
-            .help(node.url.path + "\n" + store.t("⌘-clic para abrir en una pestaña nueva"))
-            .onDrag { NSItemProvider(object: node.url as NSURL) }
-            .contextMenu { FileMenu(url: node.url, store: store, bench: bench) }
+            WorkspaceFileRow(store: store, bench: bench, node: node, palette: palette,
+                             inset: CGFloat(depth) * indent, folder: nil)
         }
+    }
+}
+
+private struct WorkspaceFileRow: View {
+    @ObservedObject var store: ReaderStore
+    let bench: Workbench
+    let node: FileNode
+    let palette: SidebarPalette
+    let inset: CGFloat
+    let folder: String?
+
+    var body: some View {
+        let selected = store.fileURL?.standardizedFileURL == node.url.standardizedFileURL
+        let kind = FileTypes.kind(of: node.url) ?? .text
+        Button {
+            DocumentRouter.shared.open(node.url, from: store, newTab: NSEvent.modifierFlags.contains(.command))
+        } label: {
+            HStack(spacing: 6) {
+                if folder == nil { Spacer().frame(width: 10) }
+                Image(systemName: kind.symbol).font(.system(size: 11)).foregroundStyle(selected ? store.accentColor : palette.label)
+                if let folder {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(node.name).lineLimit(1).truncationMode(.middle)
+                        if !folder.isEmpty {
+                            Text(folder).font(.system(size: 11)).foregroundStyle(palette.label).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                } else {
+                    Text(kind.isMarkdown ? node.url.deletingPathExtension().lastPathComponent : node.name).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                if AppPreferences.shared.isFavorite(node.url) {
+                    Image(systemName: "star.fill").font(.system(size: 8.5)).foregroundStyle(Color.yellow.opacity(0.9))
+                }
+                TagDots(url: node.url)
+            }
+            .font(.system(size: 12.5, weight: selected ? .medium : .regular))
+            .padding(.leading, inset + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
+        }
+        .buttonStyle(SidebarRowStyle(palette: palette, selected: selected, accent: store.accentColor))
+        .help(node.url.path + "\n" + store.t("⌘-clic para abrir en una pestaña nueva"))
+        .onDrag { NSItemProvider(object: node.url as NSURL) }
+        .contextMenu { FileMenu(url: node.url, store: store, bench: bench) }
     }
 }
 
