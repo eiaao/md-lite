@@ -76,14 +76,15 @@ struct GitStatus: Equatable {
     }
 
     /// The item's own state, or the state of the nearest untracked or ignored folder around it.
+    /// When the working folder itself is untracked or ignored, git reports it under the empty key.
     func state(of url: URL, isDirectory: Bool) -> GitFileState? {
         guard var path = relative(url) else { return nil }
         if let own = entries[isDirectory ? path + "/" : path] { return own }
-        while true {
+        while !path.isEmpty {
             path = (path as NSString).deletingLastPathComponent
-            if path.isEmpty { return nil }
-            if let enclosing = entries[path + "/"] { return enclosing }
+            if let enclosing = entries[path.isEmpty ? "" : path + "/"] { return enclosing }
         }
+        return nil
     }
 
     func containsChanges(_ folder: URL) -> Bool {

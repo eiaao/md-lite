@@ -41,6 +41,15 @@ final class GitStatusTests: XCTestCase {
         XCTAssertTrue(GitStatus.parse("", prefix: "", base: base).entries.isEmpty)
     }
 
+    func testWorkingFolderThatIsItselfUntrackedOrIgnored() {
+        // Run inside an untracked `docs/`, git reports only the folder itself.
+        let untracked = GitStatus.parse("?? docs/\0", prefix: "docs/", base: base)
+        XCTAssertEqual(untracked.state(of: url("notes.md"), isDirectory: false), .untracked)
+        XCTAssertEqual(untracked.state(of: url("a/b.md"), isDirectory: false), .untracked)
+        let ignored = GitStatus.parse("!! docs/\0", prefix: "docs/", base: base)
+        XCTAssertEqual(ignored.state(of: url("a"), isDirectory: true), .ignored)
+    }
+
     func testLoadsRealRepositoryAndSkipsPlainFolders() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
