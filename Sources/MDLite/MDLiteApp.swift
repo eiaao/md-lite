@@ -386,15 +386,6 @@ struct DocumentColumn: View {
                 }.disabled(store.fontSize >= 28).help(store.t("Aumentar texto") + " · ⌘+")
                     .accessibilityLabel(store.t("Aumentar texto"))
             }.buttonStyle(.plain).padding(.horizontal, 2).padding(.vertical, 2).chromeGlass(cornerRadius: 16)
-            Link(destination: URL(string: "https://github.com/glozahn/md-lite")!) {
-                Image(systemName: "star.fill").font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(store.accentColor).frame(width: 26, height: 28)
-            }
-            .buttonStyle(.plain)
-            .padding(2)
-            .chromeGlass(cornerRadius: 16)
-            .help(store.t("Dejar una estrella en GitHub"))
-            .accessibilityLabel(store.t("Dejar una estrella en GitHub"))
             // Only ever opens: the click that closes the popover is swallowed by the dismissal,
             // so a toggle here would leave the button doing nothing every other time.
             Button { store.showQuickSettings = true } label: {

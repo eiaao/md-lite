@@ -18,7 +18,6 @@ extension ReaderLanguage {
         "Acerca de MD Lite": "关于 MD Lite",
         "Un lector Markdown nativo y ligero para macOS.": "轻量的 macOS 原生 Markdown 阅读器。",
         "Visitar GitHub y dejar una estrella": "访问 GitHub 并给项目加星",
-        "Dejar una estrella en GitHub": "在 GitHub 上给项目加星",
         "Asociar archivos Markdown": "设为 Markdown 默认应用",
         "No se pudo asociar Markdown": "无法设置 Markdown 默认应用",
         "Pegar y leer": "粘贴并阅读",

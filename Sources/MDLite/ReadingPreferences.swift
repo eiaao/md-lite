@@ -44,7 +44,6 @@ enum ReaderLanguage {
         "Acerca de MD Lite": "About MD Lite",
         "Un lector Markdown nativo y ligero para macOS.": "A lightweight native Markdown reader for macOS.",
         "Visitar GitHub y dejar una estrella": "Visit GitHub and leave a star",
-        "Dejar una estrella en GitHub": "Leave a star on GitHub",
         "Asociar archivos Markdown": "Set as Markdown app",
         "No se pudo asociar Markdown": "Unable to associate Markdown",
         "Pegar y leer": "Paste and Read",
