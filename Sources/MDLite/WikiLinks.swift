@@ -109,6 +109,8 @@ struct BacklinksSection: View {
     @ObservedObject var store: ReaderStore
     @ObservedObject var bench: Workbench
     let palette: SidebarPalette
+    let maxHeight: CGFloat
+    @AppStorage("backlinksExpanded") private var expanded = false
     @State private var mentions: [WikiLinks.Mention] = []
 
     /// The working folder, plus the notes next to this one when it lives elsewhere.
@@ -127,27 +129,23 @@ struct BacklinksSection: View {
         // A stack, not a Group: a Group with nothing in it would never start the task below.
         VStack(alignment: .leading, spacing: 2) {
             if !mentions.isEmpty {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrow.uturn.backward").font(.system(size: 10.5))
-                    Text(store.t("MENCIONADO EN")).font(.system(size: 10.5, weight: .semibold)).tracking(1.2)
-                    Spacer()
-                    Text("\(mentions.count)").font(.system(size: 10.5)).foregroundStyle(palette.faint)
-                }
-                .foregroundStyle(palette.label).padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
-                ForEach(mentions) { mention in
-                    Button { open(mention) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "doc.text").font(.system(size: 11)).foregroundStyle(palette.label)
-                                Text(mention.file.deletingPathExtension().lastPathComponent).font(.system(size: 12.5)).lineLimit(1)
+                SidebarDisclosure(title: store.t("MENCIONADO EN"), icon: "arrow.uturn.backward",
+                                  count: mentions.count, palette: palette, maxHeight: maxHeight, expanded: $expanded) {
+                    ForEach(mentions) { mention in
+                        Button { open(mention) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "doc.text").font(.system(size: 11)).foregroundStyle(palette.label)
+                                    Text(mention.file.deletingPathExtension().lastPathComponent).font(.system(size: 12.5)).lineLimit(1)
+                                }
+                                Text(mention.text).font(.system(size: 11)).foregroundStyle(palette.label).lineLimit(2)
                             }
-                            Text(mention.text).font(.system(size: 11)).foregroundStyle(palette.label).lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
+                        .buttonStyle(SidebarRowStyle(palette: palette))
+                        .help(mention.file.path)
                     }
-                    .buttonStyle(SidebarRowStyle(palette: palette))
-                    .help(mention.file.path)
                 }
             }
         }

@@ -385,7 +385,11 @@ final class MDTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         resizing += 1
         defer { resizing -= 1 }
-        super.setFrameSize(newSize)
+        // AppKit can carry a tab's previous width into an autoresize. The clip view
+        // owns the wrapping width, while TextKit still determines the document height.
+        var size = newSize
+        if let clip = superview as? NSClipView { size.width = clip.bounds.width }
+        super.setFrameSize(size)
         updateInsets()
     }
 

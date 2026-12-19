@@ -44,7 +44,7 @@ struct Sidebar: View {
     @ObservedObject var bench: Workbench
     @ObservedObject var prefs = AppPreferences.shared
     @Environment(\.openWindow) private var openSettingsWindow
-    @State private var hoveringRecent = false
+    @AppStorage("recentExpanded") private var recentExpanded = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var palette: SidebarPalette { SidebarPalette(scheme: colorScheme) }
@@ -64,16 +64,23 @@ struct Sidebar: View {
                 .help(store.t("Ajustes") + " · ⌘,")
                 .accessibilityLabel(store.t("Ajustes"))
             }
-            .padding(.leading, 78).padding(.trailing, 14).padding(.vertical, 8)
+            .padding(.horizontal, 14).padding(.vertical, 8)
 
             // One click opens a file; the arrow offers the other places a document can come from.
             HStack(spacing: 0) {
                 Button(action: store.openPanel) {
                     HStack(spacing: 9) {
                         Image(systemName: "plus").font(.system(size: 12, weight: .medium))
-                        Text(store.t("Abrir documento")).font(.system(size: 12.5, weight: .medium))
+                        ViewThatFits(in: .horizontal) {
+                            Text(store.t("Abrir documento"))
+                            Text(store.t("Abrir"))
+                        }
+                        .font(.system(size: 12.5, weight: .medium))
                         Spacer(minLength: 4)
-                        Text("⌘O").font(.system(size: 10.5)).foregroundStyle(palette.faint)
+                        ViewThatFits(in: .horizontal) {
+                            Text("⌘O").font(.system(size: 10.5)).foregroundStyle(palette.faint)
+                            Color.clear.frame(width: 0, height: 0)
+                        }
                     }
                     .padding(.leading, 12).padding(.trailing, 8).padding(.vertical, 10)
                     .contentShape(Rectangle())
@@ -113,63 +120,59 @@ struct Sidebar: View {
                 smallAction(store.t("Pegar"), symbol: "doc.on.clipboard", keys: "⇧⌘V", action: store.presentPasteEditor)
             }.padding(.horizontal, 12).padding(.top, 8)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    WorkspaceSection(store: store, bench: bench, palette: palette)
-                    FavoritesSection(store: store, bench: bench, palette: palette)
-                    if store.kind.isMarkdown {
-                        BacklinksSection(store: store, bench: bench, palette: palette)
+            GeometryReader { region in
+                // Even with both lists open, the project tree keeps its own scroll area.
+                let listHeight = floor(region.size.height / 4)
+                VStack(alignment: .leading, spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            WorkspaceSection(store: store, bench: bench, palette: palette,
+                                             indent: min(14, floor(region.size.width / 18)))
+                            FavoritesSection(store: store, bench: bench, palette: palette)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 10)
                     }
-                    recentSection
+                    if store.remoteURL != nil || store.isLoadingRemote { remoteSource }
+                    if store.kind.isMarkdown {
+                        BacklinksSection(store: store, bench: bench, palette: palette, maxHeight: listHeight)
+                    }
+                    recentSection(maxHeight: listHeight)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 10)
             }
-            if store.remoteURL != nil || store.isLoadingRemote { remoteSource }
         }
         .foregroundStyle(palette.text)
     }
 
-    @ViewBuilder private var recentSection: some View {
-        let recent = Array(prefs.recent.prefix(5))
+    @ViewBuilder private func recentSection(maxHeight: CGFloat) -> some View {
+        let recent = prefs.recent
         if !recent.isEmpty {
-            HStack(spacing: 6) {
-                Image(systemName: "clock").font(.system(size: 10.5))
-                Text(store.t("RECIENTES")).font(.system(size: 10.5, weight: .semibold)).tracking(1.2)
-                Spacer()
-                // Quiet until you point at the list, like the other section controls.
-                Button { withAnimation(.snappy(duration: 0.2)) { prefs.clearRecent() } } label: {
-                    Image(systemName: "trash").font(.system(size: 10.5)).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .opacity(hoveringRecent ? 1 : 0.45)
-                .help(store.t("Vaciar la lista de recientes"))
-                .accessibilityLabel(store.t("Vaciar la lista de recientes"))
-            }
-            .foregroundStyle(palette.label).padding(.horizontal, 8).padding(.top, 18).padding(.bottom, 4)
-            .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hoveringRecent = inside } }
-            ForEach(recent, id: \.self) { url in
-                let duplicate = recent.filter { $0.lastPathComponent == url.lastPathComponent }.count > 1
-                Button { DocumentRouter.shared.open(url, from: store) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: (FileTypes.kind(of: url) ?? .text).symbol).font(.system(size: 12)).foregroundStyle(palette.label)
-                        Text(url.lastPathComponent).lineLimit(1)
-                        if duplicate {
-                            Text(url.deletingLastPathComponent().lastPathComponent).foregroundStyle(palette.faint).lineLimit(1)
+            SidebarDisclosure(title: store.t("RECIENTES"), icon: "clock", count: recent.count,
+                              palette: palette, maxHeight: maxHeight, expanded: $recentExpanded,
+                              clear: (store.t("Vaciar la lista de recientes"), prefs.clearRecent)) {
+                ForEach(recent, id: \.self) { url in
+                    let duplicate = recent.filter { $0.lastPathComponent == url.lastPathComponent }.count > 1
+                    Button { DocumentRouter.shared.open(url, from: store) } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: (FileTypes.kind(of: url) ?? .text).symbol).font(.system(size: 12)).foregroundStyle(palette.label)
+                            Text(url.lastPathComponent).lineLimit(1)
+                            if duplicate {
+                                Text(url.deletingLastPathComponent().lastPathComponent).foregroundStyle(palette.faint).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            TagDots(url: url)
                         }
-                        Spacer(minLength: 0)
-                        TagDots(url: url)
+                        .font(.system(size: 12.5))
+                        .padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
                     }
-                    .font(.system(size: 12.5))
-                    .padding(.horizontal, 8).padding(.vertical, 6).contentShape(Rectangle())
-                }
-                .buttonStyle(SidebarRowStyle(palette: palette))
-                .help(url.path)
-                .onDrag { NSItemProvider(object: url as NSURL) }
-                .contextMenu {
-                    FileMenu(url: url, store: store, bench: bench)
-                    Divider()
-                    Button(store.t("Quitar de recientes")) { withAnimation(.snappy(duration: 0.2)) { prefs.removeRecent(url) } }
-                    Button(store.t("Vaciar la lista de recientes")) { withAnimation(.snappy(duration: 0.2)) { prefs.clearRecent() } }
+                    .buttonStyle(SidebarRowStyle(palette: palette))
+                    .help(url.path)
+                    .onDrag { NSItemProvider(object: url as NSURL) }
+                    .contextMenu {
+                        FileMenu(url: url, store: store, bench: bench)
+                        Divider()
+                        Button(store.t("Quitar de recientes")) { withAnimation(.snappy(duration: 0.2)) { prefs.removeRecent(url) } }
+                        Button(store.t("Vaciar la lista de recientes")) { withAnimation(.snappy(duration: 0.2)) { prefs.clearRecent() } }
+                    }
                 }
             }
         }
@@ -194,16 +197,72 @@ struct Sidebar: View {
 
     private func smallAction(_ title: String, symbol: String, keys: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 12))
-                Text(title).font(.system(size: 12.5)).lineLimit(1)
-                Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                Label(title, systemImage: symbol)
+                Text(title)
+                Image(systemName: symbol)
             }
+            .font(.system(size: 12.5)).lineLimit(1)
+            .frame(maxWidth: .infinity)
             .foregroundStyle(palette.strong)
-            .padding(.horizontal, 11).padding(.vertical, 9)
+            .padding(.horizontal, 8).padding(.vertical, 9)
             .sidebarCard(palette).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help("\(title) · \(keys)")
+        .buttonStyle(.plain).help("\(title) · \(keys)").accessibilityLabel(title)
+    }
+}
+
+/// The disclosure button stays outside the list so scrolling never hides it.
+struct SidebarDisclosure<Content: View>: View {
+    let title: String
+    let icon: String
+    let count: Int
+    let palette: SidebarPalette
+    let maxHeight: CGFloat
+    @Binding var expanded: Bool
+    var clear: (label: String, action: () -> Void)?
+    @ViewBuilder var content: () -> Content
+    @State private var contentHeight: CGFloat?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.snappy(duration: 0.18)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(expanded ? 90 : 0))
+                        Image(systemName: icon)
+                        Text(title).fontWeight(.medium).lineLimit(1)
+                        Spacer(minLength: 0)
+                        Text(String(count)).monospacedDigit().foregroundStyle(palette.label)
+                    }
+                    .frame(height: 32).contentShape(Rectangle())
+                }
+                .accessibilityValue(Text(AppPreferences.shared.t(expanded ? "Expandido" : "Contraído")))
+                if expanded, let clear {
+                    Button(action: clear.action) {
+                        Image(systemName: "trash").frame(width: 22, height: 26).contentShape(Rectangle())
+                    }
+                    .help(clear.label).accessibilityLabel(clear.label)
+                }
+            }
+            .buttonStyle(.plain).font(.system(size: 11.5))
+            .padding(.horizontal, 14)
+
+            if expanded {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2, content: content)
+                        .padding(.horizontal, 12).padding(.bottom, 6)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                }
+                .frame(height: min(contentHeight ?? maxHeight, maxHeight))
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -385,6 +444,7 @@ struct WorkspaceSection: View {
     @ObservedObject var store: ReaderStore
     @ObservedObject var bench: Workbench
     let palette: SidebarPalette
+    let indent: CGFloat
 
     var body: some View {
 
@@ -414,14 +474,18 @@ struct WorkspaceSection: View {
                         Text(store.t("Sin archivos Markdown")).font(.system(size: 11.5)).foregroundStyle(palette.faint).padding(8)
                     }
                 }
-                ForEach(bench.workspaceTree) { node in WorkspaceNodeRow(store: store, bench: bench, node: node, depth: 0, palette: palette) }
+                ForEach(bench.workspaceTree) { node in WorkspaceNodeRow(store: store, bench: bench, node: node, depth: 0, palette: palette, indent: indent) }
             }
             .padding(.bottom, 6)
         } else {
             Button { bench.openWorkspacePanel() } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "folder.badge.plus").font(.system(size: 12))
-                    Text(store.t("Abrir carpeta de trabajo")).font(.system(size: 12))
+                    ViewThatFits(in: .horizontal) {
+                        Text(store.t("Abrir carpeta de trabajo"))
+                        Text(store.t("Abrir carpeta"))
+                    }
+                    .font(.system(size: 12)).lineLimit(1)
                     Spacer()
                     Text("⇧⌘O").font(.system(size: 10)).foregroundStyle(palette.faint)
                 }
@@ -438,13 +502,15 @@ private struct WorkspaceNodeRow: View {
     let node: FileNode
     let depth: Int
     let palette: SidebarPalette
+    let indent: CGFloat
     @State private var expanded: Bool
 
-    init(store: ReaderStore, bench: Workbench, node: FileNode, depth: Int, palette: SidebarPalette) {
+    init(store: ReaderStore, bench: Workbench, node: FileNode, depth: Int, palette: SidebarPalette, indent: CGFloat) {
         self.store = store
         self.bench = bench
         self.node = node
         self.depth = depth
+        self.indent = indent
         self.palette = palette
         let current = store.fileURL?.standardizedFileURL.path ?? ""
         _expanded = State(initialValue: depth == 0 || current.hasPrefix(node.url.standardizedFileURL.path + "/"))
@@ -463,7 +529,7 @@ private struct WorkspaceNodeRow: View {
                     TagDots(url: node.url)
                 }
                 .font(.system(size: 12.5))
-                .padding(.leading, CGFloat(depth) * 14 + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
+                .padding(.leading, CGFloat(depth) * indent + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
             }
             .buttonStyle(SidebarRowStyle(palette: palette))
             .contextMenu {
@@ -476,7 +542,7 @@ private struct WorkspaceNodeRow: View {
                 }
             }
             if expanded, let children = node.children {
-                ForEach(children) { child in WorkspaceNodeRow(store: store, bench: bench, node: child, depth: depth + 1, palette: palette) }
+                ForEach(children) { child in WorkspaceNodeRow(store: store, bench: bench, node: child, depth: depth + 1, palette: palette, indent: indent) }
             }
         } else {
             let selected = store.fileURL?.standardizedFileURL == node.url.standardizedFileURL
@@ -497,7 +563,7 @@ private struct WorkspaceNodeRow: View {
                     TagDots(url: node.url)
                 }
                 .font(.system(size: 12.5, weight: selected ? .medium : .regular))
-                .padding(.leading, CGFloat(depth) * 14 + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
+                .padding(.leading, CGFloat(depth) * indent + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
             }
             .buttonStyle(SidebarRowStyle(palette: palette, selected: selected, accent: store.accentColor))
             .help(node.url.path + "\n" + store.t("⌘-clic para abrir en una pestaña nueva"))

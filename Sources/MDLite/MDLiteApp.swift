@@ -8,29 +8,42 @@ struct WorkbenchView: View {
     @ObservedObject private var prefs = AppPreferences.shared
     @Environment(\.colorScheme) private var colorScheme
 
+    private static let defaultSidebarWidth = 262.0
+    @AppStorage("sidebarWidth") private var preferredSidebarWidth = defaultSidebarWidth
+    @GestureState private var sidebarDrag: CGFloat = 0
+    @State private var hoveringDivider = false
+
     private var focused: ReaderStore { bench.focusedStore }
     private var showSidebar: Bool { prefs.sidebarVisible && !bench.focusMode }
 
     var body: some View {
 
-        HStack(spacing: 0) {
-            if showSidebar {
-                Sidebar(store: focused, bench: bench)
-                    .frame(width: 262)
-                    .background { sidebarBackground }
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
-            GeometryReader { geometry in
-                HStack(spacing: 0) {
-                    // One ForEach for both layouts keeps each pane's identity, so its text view is never rebuilt.
-                    let panes = bench.focusMode ? [bench.focusedPane] : bench.panes
-                    ForEach(Array(panes.enumerated()), id: \.element.id) { index, pane in
-                        if index > 0 { PaneDivider(bench: bench, width: geometry.size.width) }
-                        PaneColumn(pane: pane, bench: bench, showsSidebarToggle: index == 0 && !bench.focusMode, showSidebar: showSidebar)
-                            .frame(width: panes.count == 2 ? paneWidth(index, total: geometry.size.width) : nil)
-                    }
+        GeometryReader { window in
+            let start = fittedWidth(preferredSidebarWidth, in: window.size.width)
+            let width = fittedWidth(start + sidebarDrag, in: window.size.width)
+            HStack(spacing: 0) {
+                if showSidebar {
+                    Sidebar(store: focused, bench: bench)
+                        .frame(width: width)
+                        .background { sidebarBackground }
+                        .overlay(alignment: .trailing) {
+                            sidebarDivider(start: start, windowWidth: window.size.width)
+                        }
+                        .zIndex(1)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
                 }
-                .coordinateSpace(name: "panes")
+                GeometryReader { geometry in
+                    HStack(spacing: 0) {
+                        // One ForEach for both layouts keeps each pane's identity, so its text view is never rebuilt.
+                        let panes = bench.focusMode ? [bench.focusedPane] : bench.panes
+                        ForEach(Array(panes.enumerated()), id: \.element.id) { index, pane in
+                            if index > 0 { PaneDivider(bench: bench, width: geometry.size.width) }
+                            PaneColumn(pane: pane, bench: bench, showsSidebarToggle: index == 0 && !bench.focusMode, showSidebar: showSidebar)
+                                .frame(width: panes.count == 2 ? paneWidth(index, total: geometry.size.width) : nil)
+                        }
+                    }
+                    .coordinateSpace(name: "panes")
+                }
             }
         }
         .animation(.snappy(duration: 0.24), value: showSidebar)
@@ -65,6 +78,36 @@ struct WorkbenchView: View {
             Button("") { bench.cycleTab(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
         }
         .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
+    }
+
+    // Leave room for the sidebar controls and at least half the window for reading.
+    // Fitting a smaller window does not change the saved preference.
+    private func fittedWidth(_ proposed: CGFloat, in windowWidth: CGFloat) -> CGFloat {
+        max(172, min(proposed.rounded(), floor(windowWidth / 2)))
+    }
+
+    private func sidebarDivider(start: CGFloat, windowWidth: CGFloat) -> some View {
+        let hint = prefs.t("Arrastra para ajustar el ancho de la barra lateral. Haz doble clic para restablecerlo.")
+        return Color.clear
+            .frame(width: 10)
+            .overlay { Rectangle().fill(hoveringDivider || sidebarDrag != 0 ? prefs.accentColor : .clear).frame(width: 2) }
+            .contentShape(Rectangle())
+            .onHover { inside in
+                guard hoveringDivider != inside else { return }
+                hoveringDivider = inside
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .onDisappear {
+                if hoveringDivider { NSCursor.pop(); hoveringDivider = false }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .updating($sidebarDrag) { value, drag, _ in drag = value.translation.width }
+                .onEnded { value in
+                    preferredSidebarWidth = fittedWidth(start + value.translation.width, in: windowWidth)
+                })
+            .onTapGesture(count: 2) { preferredSidebarWidth = Self.defaultSidebarWidth }
+            .help(hint)
+            .offset(x: 5)
     }
 
     private var sidebarBackground: some View {
