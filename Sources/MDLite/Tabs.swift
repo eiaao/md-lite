@@ -76,7 +76,7 @@ extension Workbench {
         }
         var isFolder: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
-            setWorkspace(url)
+            DocumentRouter.shared.openFolder(url, in: self)
             return
         }
         if let existing = allStores.first(where: { $0.fileURL?.standardizedFileURL == url.standardizedFileURL }) {

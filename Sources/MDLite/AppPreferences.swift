@@ -30,6 +30,8 @@ final class AppPreferences: ObservableObject {
     /// Check, download and install updates on their own.
     @Published var automaticUpdates: Bool { didSet { defaults.set(automaticUpdates, forKey: "automaticUpdates") } }
     @Published private(set) var recent: [URL]
+    /// Working folders, newest first. Each keeps the tabs it had when it was last left (see Session).
+    @Published private(set) var recentFolders: [URL]
     @Published private(set) var favorites: [URL]
     /// Bumped when a Finder tag changes so rows showing tags refresh.
     @Published private(set) var tagVersion = 0
@@ -49,6 +51,7 @@ final class AppPreferences: ObservableObject {
         alwaysLoadRemoteImages = defaults.bool(forKey: "alwaysLoadRemoteImages")
         automaticUpdates = defaults.object(forKey: "automaticUpdates") as? Bool ?? defaults.object(forKey: "checkForUpdates") as? Bool ?? true
         recent = (defaults.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }
+        recentFolders = (defaults.stringArray(forKey: "recentFolders") ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) }
         favorites = (defaults.stringArray(forKey: "favoriteFiles") ?? []).map { URL(fileURLWithPath: $0) }
         localeObserver = NotificationCenter.default.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.systemLanguage = ReaderLanguage.resolve("system") }
@@ -80,10 +83,14 @@ final class AppPreferences: ObservableObject {
         DispatchQueue.main.async { NSApp?.windows.forEach { $0.appearance = requested } }
     }
 
+    /// `list` with `url` moved to the front, compared by path so "/a" and "/a/" are one entry.
+    static func pushing(_ url: URL, onto list: [URL], limit: Int) -> [URL] {
+        let path = url.standardizedFileURL.path
+        return Array(([url] + list.filter { $0.standardizedFileURL.path != path }).prefix(limit))
+    }
+
     func addRecent(_ url: URL) {
-        var list = recent.filter { $0 != url }
-        list.insert(url, at: 0)
-        recent = Array(list.prefix(12))
+        recent = Self.pushing(url, onto: recent, limit: 12)
         defaults.set(recent.map(\.path), forKey: "recentFiles")
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
     }
@@ -97,6 +104,21 @@ final class AppPreferences: ObservableObject {
         recent = []
         defaults.set([String](), forKey: "recentFiles")
         NSDocumentController.shared.clearRecentDocuments(nil)
+    }
+
+    func addRecentFolder(_ url: URL) {
+        recentFolders = Self.pushing(url, onto: recentFolders, limit: 10)
+        defaults.set(recentFolders.map(\.path), forKey: "recentFolders")
+    }
+
+    func removeRecentFolder(_ url: URL) {
+        recentFolders.removeAll { $0.standardizedFileURL.path == url.standardizedFileURL.path }
+        defaults.set(recentFolders.map(\.path), forKey: "recentFolders")
+    }
+
+    func clearRecentFolders() {
+        recentFolders = []
+        defaults.set([String](), forKey: "recentFolders")
     }
 
     // MARK: Favorites and Finder tags

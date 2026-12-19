@@ -113,7 +113,7 @@ struct AppCommands: Commands {
                     openWindow(value: DocumentTarget())
                 }
             }.keyboardShortcut("t")
-            Button(t("Nueva ventana")) { openWindow(value: DocumentTarget(workspace: bench?.workspace)) }.keyboardShortcut("n", modifiers: [.command, .shift])
+            Button(t("Nueva ventana")) { openWindow(value: DocumentTarget(workspace: bench?.workspace, reopensFolderTabs: false)) }.keyboardShortcut("n", modifiers: [.command, .shift])
             Button(t("Nueva nota")) {
                 guard let bench = bench ?? DocumentRouter.shared.keyBench else { return }
                 let target = bench.focusedStore.canReuseForNewDocument ? bench.focusedStore : bench.newTab()
@@ -136,6 +136,10 @@ struct AppCommands: Commands {
                     Button(url.lastPathComponent) { DocumentRouter.shared.open(url, from: store) }
                 }
             }
+            Menu(t("Abrir carpeta reciente")) {
+                RecentFolderItems(prefs: prefs, bench: target)
+            }
+            .disabled(prefs.recentFolders.isEmpty)
             Divider()
             Button(t("Pegar y leer")) { store?.readClipboard() }.keyboardShortcut("v", modifiers: [.command, .shift]).disabled(store == nil)
             Button(t("Pegar Markdown…")) { store?.presentPasteEditor() }.disabled(store == nil)

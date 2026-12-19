@@ -73,6 +73,13 @@ struct Sidebar: View {
                     Button { store.openWorkspacePanel() } label: {
                         Label(store.t("Carpeta de trabajo…"), systemImage: "folder")
                     }
+                    if !prefs.recentFolders.isEmpty {
+                        Menu {
+                            RecentFolderItems(prefs: prefs, bench: bench)
+                        } label: {
+                            Label(store.t("Carpetas recientes"), systemImage: "clock")
+                        }
+                    }
                 } label: {
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                         .frame(width: 18, height: 26).contentShape(Rectangle())
@@ -516,7 +523,7 @@ private struct WorkspaceHeader: View {
             .accessibilityLabel(store.t("Filtrar archivos"))
             Button { bench.refreshWorkspace() } label: { Image(systemName: "arrow.clockwise").font(.system(size: 10)) }
                 .buttonStyle(.plain).help(store.t("Actualizar carpeta"))
-            Button { bench.setWorkspace(nil) } label: { Image(systemName: "xmark").font(.system(size: 10)) }
+            Button { bench.switchFolder(to: nil) } label: { Image(systemName: "xmark").font(.system(size: 10)) }
                 .buttonStyle(.plain).help(store.t("Cerrar carpeta"))
         }
         .foregroundStyle(palette.label).padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
@@ -525,7 +532,7 @@ private struct WorkspaceHeader: View {
             Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
             Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(folder) }
             Button(store.t("Actualizar carpeta")) { bench.refreshWorkspace() }
-            Button(store.t("Cerrar carpeta")) { bench.setWorkspace(nil) }
+            Button(store.t("Cerrar carpeta")) { bench.switchFolder(to: nil) }
         }
     }
 }
@@ -636,7 +643,7 @@ struct WorkspaceSection: View {
         .contextMenu {
             Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
             Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(node.url) }
-            Button(store.t("Usar como carpeta de trabajo")) { bench.setWorkspace(node.url) }
+            Button(store.t("Usar como carpeta de trabajo")) { DocumentRouter.shared.openFolder(node.url, in: bench) }
             Button(store.t("Copiar ruta")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(node.url.path, forType: .string)

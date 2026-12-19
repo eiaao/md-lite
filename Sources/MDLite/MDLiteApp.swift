@@ -934,24 +934,35 @@ private struct EmptyTabView: View {
                     }
                     .buttonStyle(.link)
                 }
+                let folders = Array(prefs.recentFolders.filter { $0.standardizedFileURL.path != bench.workspace?.standardizedFileURL.path }.prefix(5))
+                if !folders.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(store.t("CARPETAS RECIENTES")).font(.system(size: 10.5, weight: .semibold)).tracking(1.2)
+                            Spacer()
+                            Text(store.t("⌘-clic: en una ventana nueva")).font(.system(size: 10.5))
+                        }
+                        .foregroundStyle(.tertiary).padding(.horizontal, 10).padding(.bottom, 4)
+                        ForEach(folders, id: \.self) { url in
+                            recentRow(url, symbol: "folder", title: url.lastPathComponent) {
+                                DocumentRouter.shared.openFolder(url, in: bench, newWindow: NSEvent.modifierFlags.contains(.command))
+                            }
+                            .contextMenu {
+                                Button(store.t("Abrir en una ventana nueva")) { DocumentRouter.shared.openFolder(url, in: bench, newWindow: true) }
+                                Button(store.t("Quitar de la lista")) { prefs.removeRecentFolder(url) }
+                            }
+                        }
+                    }
+                }
                 let recent = Array(prefs.recent.prefix(6))
                 if !recent.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(store.t("RECIENTES")).font(.system(size: 10.5, weight: .semibold)).tracking(1.2).foregroundStyle(.tertiary)
                             .padding(.horizontal, 10).padding(.bottom, 4)
                         ForEach(recent, id: \.self) { url in
-                            Button { DocumentRouter.shared.open(url, from: store) } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "doc.text").foregroundStyle(.secondary)
-                                    Text(url.deletingPathExtension().lastPathComponent).font(.system(size: 13, weight: .medium)).lineLimit(1)
-                                    Text(url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
-                                        .font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
-                                    Spacer(minLength: 0)
-                                }
-                                .padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+                            recentRow(url, symbol: "doc.text", title: url.deletingPathExtension().lastPathComponent) {
+                                DocumentRouter.shared.open(url, from: store)
                             }
-                            .buttonStyle(RecentRowStyle())
-                            .help(url.path)
                         }
                     }
                 }
@@ -960,6 +971,21 @@ private struct EmptyTabView: View {
             .padding(40)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    private func recentRow(_ url: URL, symbol: String, title: String, open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol).foregroundStyle(.secondary)
+                Text(title).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                Text(url.deletingLastPathComponent().path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                    .font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8).contentShape(Rectangle())
+        }
+        .buttonStyle(RecentRowStyle())
+        .help(url.path)
     }
 
     private func action(_ title: String, _ symbol: String, _ keys: String, run: @escaping () -> Void) -> some View {

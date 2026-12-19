@@ -599,7 +599,6 @@ final class ReaderStore: ObservableObject {
     // MARK: Workspace
 
     func openWorkspacePanel() { workbench?.openWorkspacePanel() }
-    func setWorkspace(_ url: URL?) { workbench?.setWorkspace(url) }
 
     // MARK: Rendering
 

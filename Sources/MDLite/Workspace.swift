@@ -7,6 +7,9 @@ struct DocumentTarget: Codable, Hashable {
     var id = UUID()
     var url: URL?
     var workspace: URL?
+    /// Bring back the tabs the folder had when it was last left. Off for New Window, which only
+    /// shares the folder of the window it came from.
+    var reopensFolderTabs = true
 }
 
 /// Secondary windows (Settings, About). SwiftUI opens them, but leaves them behind the
@@ -217,10 +220,16 @@ final class Workbench: ObservableObject {
         panes = [pane]
         focusedPaneID = pane.id
         first.workbench = self
-        if let folder = target.workspace, FileManager.default.fileExists(atPath: folder.path) { setWorkspace(folder) }
-        if adopted == nil, let url = target.url { first.open(url, quiet: true) }
+        let fresh = adopted == nil && target.url == nil
         // At launch, windows come back with the tabs they had when MD Lite quit.
-        if adopted == nil, target.url == nil, let saved = Session.nextWindow() { restore(saved) }
+        let launchState = fresh ? Session.nextWindow() : nil
+        if let folder = target.workspace, FileManager.default.fileExists(atPath: folder.path) {
+            let tabs = fresh && launchState == nil && target.reopensFolderTabs ? Session.tabs(for: folder) : nil
+            setWorkspace(folder)
+            if let tabs { restoreTabs(tabs) }
+        }
+        if adopted == nil, let url = target.url { first.open(url, quiet: true) }
+        if let launchState { restore(launchState) }
     }
 
     var focusedPane: Pane { panes.first { $0.id == focusedPaneID } ?? panes[0] }
@@ -235,7 +244,9 @@ final class Workbench: ObservableObject {
         window.level = floating ? .floating : .normal
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.allStores.forEach { $0.preserveUnsavedWork() }
+                guard let self else { return }
+                self.allStores.forEach { $0.preserveUnsavedWork() }
+                Session.rememberFolders(of: [self])
                 Session.scheduleSave()
             }
         })
@@ -395,14 +406,38 @@ final class Workbench: ObservableObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.prompt = focusedStore.t("Abrir carpeta")
-        if panel.runModal() == .OK, let url = panel.url { setWorkspace(url) }
+        if panel.runModal() == .OK, let url = panel.url { DocumentRouter.shared.openFolder(url, in: self) }
     }
 
-    func setWorkspace(_ url: URL?) {
+    /// Changes the folder the way an editor switches projects: the tabs are kept under the folder
+    /// being left and closed, then the tabs the new folder had come back. A window without a folder
+    /// keeps its tabs; they belong to the new folder from now on. Cancelling a save prompt leaves
+    /// the window as it was.
+    func switchFolder(to url: URL?) {
+        let leaving = workspace != nil
+        if leaving {
+            Session.rememberFolders(of: [self])
+            for store in allStores where store.isDirty {
+                focus(store)
+                guard store.confirmDiscard() else { return }
+            }
+            let blank = makeStore()
+            panes = [Pane(blank)]
+            focusedPaneID = panes[0].id
+        }
+        let tabs = leaving ? url.flatMap(Session.tabs(for:)) : nil
+        setWorkspace(url)
+        if let tabs { restoreTabs(tabs) }
+    }
+
+    private func setWorkspace(_ url: URL?) {
         workspace = url
         workspaceTree = []
         gitStatus = nil
-        if let url { UserDefaults.standard.set(url.path, forKey: "lastWorkspace") }
+        if let url {
+            UserDefaults.standard.set(url.path, forKey: "lastWorkspace")
+            AppPreferences.shared.addRecentFolder(url)
+        }
         refreshWorkspace()
     }
 
@@ -517,7 +552,7 @@ final class DocumentRouter {
     func open(_ url: URL, from source: ReaderStore? = nil, newTab: Bool = false) {
         var isFolder: ObjCBool = false
         if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
-            (source?.workbench ?? keyBench)?.setWorkspace(url)
+            openFolder(url, in: source?.workbench)
             return
         }
         if let existing = all.first(where: { $0.fileURL?.standardizedFileURL == url.standardizedFileURL }), let bench = existing.workbench {
@@ -530,6 +565,31 @@ final class DocumentRouter {
             return
         }
         bench.open(url, in: source.flatMap { bench.pane(of: $0) }, newTab: newTab)
+    }
+
+    /// Opens a working folder like an editor opens a project: a window already showing it comes to
+    /// the front; otherwise it replaces the folder of `bench` (or of the front window), or opens in
+    /// a window of its own.
+    func openFolder(_ url: URL, in bench: Workbench? = nil, newWindow: Bool = false) {
+        let prefs = AppPreferences.shared
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            prefs.removeRecentFolder(url)
+            let alert = NSAlert()
+            alert.messageText = String(format: prefs.t("La carpeta “%@” ya no existe."), url.lastPathComponent)
+            alert.informativeText = prefs.t("Se ha quitado de las carpetas recientes.")
+            alert.runModal()
+            return
+        }
+        let path = url.standardizedFileURL.path
+        if let owner = workbenches.first(where: { $0.workspace?.standardizedFileURL.path == path }) {
+            owner.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        if !newWindow, let bench = bench ?? keyBench {
+            bench.switchFolder(to: url)
+        } else {
+            openWindow?(DocumentTarget(workspace: url))
+        }
     }
 
     func newTab(from store: ReaderStore?) {
@@ -582,6 +642,11 @@ extension Workbench {
         if let folder = saved.workspace, FileManager.default.fileExists(atPath: folder) {
             setWorkspace(URL(fileURLWithPath: folder, isDirectory: true))
         }
+        restoreTabs(saved)
+    }
+
+    /// Replaces the panes and tabs with `saved`'s. Leaves the window as it is when none of them can be opened.
+    func restoreTabs(_ saved: Session.WindowState) {
         var restored: [Pane] = []
         for savedPane in saved.panes {
             var stores: [ReaderStore] = []

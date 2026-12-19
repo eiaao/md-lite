@@ -70,8 +70,40 @@ enum Session {
 
     static func save() {
         saveWork?.cancel()
-        let windows = DocumentRouter.shared.workbenches.compactMap(state(of:))
+        let benches = DocumentRouter.shared.workbenches
+        let windows = benches.compactMap(state(of:))
         if let data = try? JSONEncoder().encode(windows) { UserDefaults.standard.set(data, forKey: key) }
+        rememberFolders(of: benches)
+    }
+
+    // MARK: Tabs of each working folder
+
+    private static let foldersKey = "folderSessions"
+
+    /// The tabs `folder` had when a window last left it. Only folders in the recent list answer,
+    /// so a folder removed from the list opens clean next time.
+    static func tabs(for folder: URL) -> WindowState? {
+        let path = folder.standardizedFileURL.path
+        guard AppPreferences.shared.recentFolders.contains(where: { $0.standardizedFileURL.path == path }) else { return nil }
+        return storedFolders()[path]
+    }
+
+    /// Records the tabs of every window in `benches` that has a working folder, and forgets
+    /// folders that left the recent list.
+    static func rememberFolders(of benches: [Workbench]) {
+        var stored = storedFolders()
+        for bench in benches {
+            guard let folder = bench.workspace, let state = state(of: bench) else { continue }
+            stored[folder.standardizedFileURL.path] = state
+        }
+        let kept = Set(AppPreferences.shared.recentFolders.map(\.standardizedFileURL.path))
+        stored = stored.filter { kept.contains($0.key) }
+        if let data = try? JSONEncoder().encode(stored) { UserDefaults.standard.set(data, forKey: foldersKey) }
+    }
+
+    private static func storedFolders() -> [String: WindowState] {
+        guard let data = UserDefaults.standard.data(forKey: foldersKey) else { return [:] }
+        return (try? JSONDecoder().decode([String: WindowState].self, from: data)) ?? [:]
     }
 
     static func scheduleSave() {
