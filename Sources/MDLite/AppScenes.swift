@@ -21,7 +21,7 @@ struct MDLiteApp: App {
         .handlesExternalEvents(matching: ["*"])
         .commands { AppCommands(prefs: prefs) }
 
-        Window("About MD Lite", id: "about") {
+        Window(Text(prefs.t("Acerca de MD Lite")), id: "about") {
             AboutView(prefs: prefs)
                 .frame(width: 420, height: 390)
                 .preferredColorScheme(prefs.colorScheme)

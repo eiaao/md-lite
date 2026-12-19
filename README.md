@@ -1,4 +1,10 @@
-# MD Lite
+# MD Lite CN
+
+这是基于 [MD Lite 0.4.2](https://github.com/glozahn/md-lite/tree/v0.4.2) 的 macOS 分支，支持简体中文、英语和西班牙语。在「设置 → 语言」中切换，默认跟随系统。
+
+左栏保留文件树、收藏、反向链接和最近文件。点击工具栏右侧的列表按钮可查看文档大纲。网址仍可打开，RSS 和 Atom 作为普通文本读取。
+
+本分支生成独立的 **MD Lite CN.app**，使用单独的偏好设置、草稿和版本历史目录。更新检查指向本仓库。原版的下载链接和截图仅供参考，构建本分支请看[源码构建](#build-from-source)。
 
 <img src="docs/brand/md-lite-mark.svg" alt="MD Lite logo" width="180">
 
@@ -8,9 +14,9 @@ A lightweight, native Markdown reader and editor for macOS. Built with SwiftUI, 
 
 [![Latest release](https://img.shields.io/github/v/release/glozahn/md-lite?style=flat-square&color=167c87&label=download)](https://github.com/glozahn/md-lite/releases/latest) [![Build status](https://img.shields.io/github/actions/workflow/status/glozahn/md-lite/swift.yml?style=flat-square&label=tests)](https://github.com/glozahn/md-lite/actions/workflows/swift.yml) [![MIT license](https://img.shields.io/github/license/glozahn/md-lite?style=flat-square&color=167c87)](LICENSE) ![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-111820?style=flat-square)
 
-[Download MD Lite](https://github.com/glozahn/md-lite/releases/latest) · [Build from source](#build-from-source) · [Shortcuts](#shortcuts) · [Contribute](#contributing)
+[Download upstream MD Lite](https://github.com/glozahn/md-lite/releases/latest) · [Build from source](#build-from-source) · [Shortcuts](#shortcuts) · [Contribute](#contributing)
 
-## Three ways to look at a document
+## Four ways to look at a document
 
 | Mode | Shortcut | What it is |
 | --- | :---: | --- |
@@ -51,8 +57,7 @@ Working folders list these files too, each with its own icon, and Finder offers 
 
 ## From the web, and to the terminal
 
-- **Open Link** (**⌥⌘O**), pasting a link, or dragging one from your browser reads a document from the web: a README on GitHub, a gist, or any Markdown or text file. GitHub pages are swapped for their raw files, images and links keep working, and the sidebar shows the site instead of *Local reading*. Web documents are read-only; *Save a Copy* keeps one.
-- **Feeds** — an RSS or Atom link opens as a document: each entry with its date, a plain-text summary and its link.
+- **Open Link** (**⌥⌘O**), pasting a link, or dragging one from your browser reads a document from the web: a README on GitHub, a gist, or any Markdown or text file. GitHub pages are swapped for their raw files, images and links keep working, and the sidebar shows the source site. Web documents are read-only; *Save a Copy* keeps one.
 - **Open in Terminal** (**⌃⌘T**) opens the document's folder in your terminal (Terminal, iTerm, Warp, Ghostty…, chosen in Settings).
 - **Run** (**⇧⌘R**) runs a `.sh` file, and shell code blocks get a ▶︎ next to *Copy*. MD Lite always asks first and shows the command; the output streams into a panel under the document. Nothing from the web can be run.
 
@@ -85,13 +90,13 @@ Right-click a tab or any file in the sidebar to open it in a new tab or pane, sa
 
 ## A calm navigator
 
-The sidebar outlines the document as a collapsible tree, follows you while you scroll, filters long outlines, and jumps with **⌥⌘↑** / **⌥⌘↓**. Hide it with **⌃⌘S** (or **⌘\\**), or press **⇧⌘F** for focus mode, which hides everything but the text until you press it again (or Esc). Choose a narrow, normal, wide, or full text column in Reading Preferences.
+Open the outline in the top-right toolbar to browse, fold, or filter headings. Jump between headings with **⌥⌘↑** / **⌥⌘↓**. Hide the file sidebar with **⌃⌘S** (or **⌘\\**), or press **⇧⌘F** for focus mode, which hides everything but the text until you press it again (or Esc). Choose a narrow, normal, wide, or full text column in Reading Preferences.
 
 ## Updates
 
 MD Lite keeps itself up to date. It checks GitHub Releases, downloads the disk image in the background, and only installs it after checking the download against its published SHA-256 and confirming that it is signed by the same developer and notarized by Apple. A discreet button in the footer restarts into the new version and reopens your documents; if you ignore it, the update lands when you quit. Turn it off in Settings, and read what changed at any time with *Help ▸ What's New*.
 
-## Screenshots
+## Upstream screenshots
 
 ![Tabs, the outline and a document in light appearance](docs/screenshots/light.png)
 
@@ -103,7 +108,7 @@ MD Lite keeps itself up to date. It checks GitHub Releases, downloads the disk i
 
 ![MD Lite for Linux in split view, dark appearance](docs/screenshots/linux-editor.png)
 
-## Download
+## Download the upstream app
 
 Requires **macOS 14 Sonoma or later**, on Apple silicon or Intel.
 
@@ -183,11 +188,11 @@ Press **⌘/** inside the app to see them all.
 Use Xcode 26 or later. The package targets macOS 14 and uses Swift 5.9 or later.
 
 ```sh
-git clone https://github.com/glozahn/md-lite.git
+git clone -b codex/reading-layout https://github.com/eiaao/md-lite.git
 cd md-lite
 swift test
 ./scripts/build-app.sh
-open "dist/MD Lite.app"
+open "dist/MD Lite CN.app"
 ```
 
 The Windows and Linux app builds with Node 22 and Rust:

@@ -4,7 +4,7 @@
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleDisplayName</key><string>MD Lite Quick Look</string>
 <key>CFBundleExecutable</key><string>MDLiteQuickLook</string>
-<key>CFBundleIdentifier</key><string>org.mdlite.reader.quicklook</string>
+<key>CFBundleIdentifier</key><string>io.github.eiaao.mdlite.quicklook</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundleName</key><string>MDLiteQuickLook</string>
 <key>CFBundlePackageType</key><string>XPC!</string>

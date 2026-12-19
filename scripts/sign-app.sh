@@ -3,7 +3,7 @@
 # `--deep` is not used: it would re-sign the extension without its entitlements.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-APP="${1:-dist/MD Lite.app}"
+APP="${1:-dist/MD Lite CN.app}"
 APPEX="$APP/Contents/PlugIns/MDLiteQuickLook.appex"
 if [ -n "${MDLITE_SIGNING_IDENTITY:-}" ]; then
     FLAGS=(--force --options runtime --timestamp --sign "$MDLITE_SIGNING_IDENTITY")

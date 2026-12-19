@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 extension UTType {
     /// A tab being dragged inside MD Lite (payload: the tab's UUID).
-    static let mdliteTab = UTType(exportedAs: "org.mdlite.tab")
+    static let mdliteTab = UTType(exportedAs: "io.github.eiaao.mdlite.tab")
 }
 
 enum DropZone: Equatable { case left, center, right }

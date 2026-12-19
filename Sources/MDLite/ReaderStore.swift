@@ -42,7 +42,6 @@ final class ReaderStore: ObservableObject {
     @Published var fileURL: URL?
     /// A document read from the web. Read-only; "Save a Copy" keeps it.
     @Published private(set) var remoteURL: URL?
-    @Published private(set) var isFeed = false
     @Published private(set) var isLoadingRemote = false
     @Published var isPastedDocument = false
     @Published var isNewNote = false
@@ -156,13 +155,12 @@ final class ReaderStore: ObservableObject {
 
     var title: String {
         if let fileURL { return fileURL.deletingPathExtension().lastPathComponent }
-        if isFeed, let name = rendered.outline.first?.title { return name }
         if let remoteURL {
             let name = remoteURL.deletingPathExtension().lastPathComponent
-            return isFeed || name.isEmpty || name == "/" || name == "raw" ? (remoteURL.host ?? "Web") : name
+            return name.isEmpty || name == "/" || name == "raw" ? (remoteURL.host ?? t("Web")) : name
         }
         // While a link downloads, the tab and window already name the site, not the page underneath.
-        if let loading = loadingURL { return loading.host ?? "Web" }
+        if let loading = loadingURL { return loading.host ?? t("Web") }
         if isNewNote { return t("Nueva nota") }
         if isBlank { return t("Nueva pestaña") }
         if isChangelog { return t("Novedades") }
@@ -173,7 +171,7 @@ final class ReaderStore: ObservableObject {
     /// What kind of file this tab shows. Notes, pasted text and the welcome page are Markdown.
     var kind: DocumentKind {
         if let fileURL { return FileTypes.kind(of: fileURL) ?? .text }
-        if let remoteURL, !isFeed { return FileTypes.kind(of: remoteURL) ?? .markdown }
+        if let remoteURL { return FileTypes.kind(of: remoteURL) ?? .markdown }
         return .markdown
     }
     /// Logs and web pages are only read.
@@ -228,7 +226,7 @@ final class ReaderStore: ObservableObject {
         if prefs.alwaysLoadRemoteImages, !remoteImagesAllowed { remoteImagesAllowed = true; loadRemoteImages() }
         if isWelcome, !isBlank, !isDirty, welcomeLanguage != prefs.resolvedLanguage {
             welcomeLanguage = prefs.resolvedLanguage
-            replaceSource(prefs.resolvedLanguage == "es" ? welcomeMarkdown : welcomeMarkdownEnglish)
+            replaceSource(localizedWelcome)
             return
         }
         if currentRenderKey != renderKey { renderNow() }
@@ -245,7 +243,7 @@ final class ReaderStore: ObservableObject {
         guard isDirty else { return }
         if fileURL != nil { _ = save(); return }
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MD Lite/Recovered", isDirectory: true)
+            .appendingPathComponent("MD Lite CN/Recovered", isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let url = folder.appendingPathComponent("\(suggestedName) \(stamp).md")
@@ -302,7 +300,6 @@ final class ReaderStore: ObservableObject {
             isNewNote = false
             fileURL = url
             remoteURL = nil
-            isFeed = false
             lastWritten = text
             if !prefs.alwaysLoadRemoteImages { remoteImagesAllowed = false }
             // The live Markdown editor means nothing for code; logs are only read.
@@ -344,8 +341,15 @@ final class ReaderStore: ObservableObject {
         reloadWork?.cancel()
         fileURL = nil
         remoteURL = nil
-        isFeed = false
         lastWritten = nil
+    }
+
+    private var localizedWelcome: String {
+        switch prefs.resolvedLanguage {
+        case "zh-Hans": return welcomeMarkdownChinese
+        case "es": return welcomeMarkdown
+        default: return welcomeMarkdownEnglish
+        }
     }
 
     func welcome() {
@@ -355,7 +359,7 @@ final class ReaderStore: ObservableObject {
         isNewNote = false
         mode = .read
         welcomeLanguage = prefs.resolvedLanguage
-        replaceSource(prefs.resolvedLanguage == "es" ? welcomeMarkdown : welcomeMarkdownEnglish)
+        replaceSource(localizedWelcome)
         scrollRequest = ScrollRequest(id: scrollRequest.id + 1, target: .top)
     }
 
@@ -472,7 +476,7 @@ final class ReaderStore: ObservableObject {
     func promptForLink() {
         let alert = NSAlert()
         alert.messageText = t("Abrir enlace")
-        alert.informativeText = t("Un archivo Markdown o de texto en la web, un README de GitHub, un gist o un feed RSS.")
+        alert.informativeText = t("Un archivo Markdown o de texto en la web, un README de GitHub o un gist.")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
         field.placeholderString = "https://github.com/owner/repo"
         if let link = NSPasteboard.general.string(forType: .string).flatMap(WebSources.link(in:)) { field.stringValue = link.absoluteString }
@@ -490,7 +494,7 @@ final class ReaderStore: ObservableObject {
         DocumentRouter.shared.openRemote(url, from: self)
     }
 
-    /// Reads a document from the web: Markdown or any text file behind the link, or a feed.
+    /// Reads a document from the web: Markdown or any text file behind the link.
     func openRemote(_ url: URL) {
         guard WebSources.isWeb(url) else { return }
         guard remoteURL == url || confirmDiscard() else { return }
@@ -504,7 +508,6 @@ final class ReaderStore: ObservableObject {
                 isPastedDocument = false
                 isNewNote = false
                 remoteURL = page.source
-                isFeed = page.isFeed
                 if !prefs.alwaysLoadRemoteImages { remoteImagesAllowed = false }
                 if mode == .edit { mode = .read }
                 replaceSource(page.text)
@@ -602,11 +605,29 @@ final class ReaderStore: ObservableObject {
         renderer.math = { tex, display in MathRenderer.shared.result(for: tex, display: display, dark: dark, size: mathSize) }
         rendered = kind.isMarkdown ? renderer.render(source) : renderer.render(file: source, kind: kind)
         renderVersion += 1
-        wordCount = source.split(whereSeparator: { $0.isWhitespace }).count
+        wordCount = resolvedLanguage == "zh-Hans" ? chineseReadingCount : source.split(whereSeparator: { $0.isWhitespace }).count
         lineCount = source.isEmpty ? 0 : source.reduce(into: 1) { if $1 == "\n" { $0 += 1 } }
         let slides = kind.isMarkdown && source.contains("\n---") && Slides.split(source).count > 1
         if hasSlides != slides { hasSlides = slides }
         if remoteImagesAllowed { loadRemoteImages() }
+    }
+
+    /// Count Han characters individually and each run of letters or digits as one word.
+    private var chineseReadingCount: Int {
+        var count = 0
+        var inWord = false
+        for scalar in source.unicodeScalars {
+            if scalar.properties.isIdeographic {
+                count += 1
+                inWord = false
+            } else if CharacterSet.alphanumerics.contains(scalar) {
+                if !inWord { count += 1 }
+                inWord = true
+            } else {
+                inWord = false
+            }
+        }
+        return count
     }
 
     /// Kept for callers that still rebuild explicitly.
@@ -659,7 +680,7 @@ final class ReaderStore: ObservableObject {
     @discardableResult
     func saveAs() -> Bool {
         let panel = NSSavePanel()
-        let original = fileURL ?? (isFeed ? nil : remoteURL)
+        let original = fileURL ?? remoteURL
         let ext = kind.isMarkdown ? "md" : (original?.pathExtension.isEmpty == false ? original!.pathExtension : "txt")
         panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .plainText]
         panel.nameFieldStringValue = (fileURL.map { $0.deletingPathExtension().lastPathComponent } ?? (remoteURL != nil ? title : suggestedName)) + "." + ext
@@ -669,7 +690,6 @@ final class ReaderStore: ObservableObject {
         isNewNote = false
         fileURL = url
         remoteURL = nil
-        isFeed = false
         prefs.addRecent(url)
         watch(url)
         renderNow()
@@ -1005,4 +1025,50 @@ SwiftUI on the surface. TextKit in every line. No accounts, no services, no dist
 ---
 
 **Open by nature.** Open source under the MIT license.
+"""
+
+private let welcomeMarkdownChinese = """
+# 欢迎使用 MD Lite
+
+按 **⇧⌘O** 打开项目文件夹，在左侧文件树中选一篇文档开始阅读。也可以按 **⌘O** 打开文件，或直接把文件拖到窗口里。
+
+> [!TIP]
+> 点击工具栏右侧的**文档大纲**，按章节跳转。按 **⌘E** 切换阅读与编辑，按 **⌘/** 查看快捷键。
+
+## 选择视图
+
+| 模式 | 快捷键 | 用途 |
+| --- | :---: | --- |
+| 阅读 | ⌘1 | 查看排版后的文档 |
+| 编辑 | ⌘2 | 在正文中直接修改内容 |
+| 源码 | ⌘3 | 查看和编辑 Markdown 原文 |
+| 分屏 | ⌘4 | 对照源码与阅读效果 |
+
+## 浏览项目
+
+- **⌥⌘P** 按文件名快速打开文档。
+- **⌥⇧⌘F** 在当前文件夹中搜索内容。
+- **⌘F** 查找当前文档中的文字。
+- **⌘T** 新建标签页，按住 **⌘** 点击文件可在新标签页打开。
+- **⇧⌘F** 进入专注模式，按 **Esc** 退出。
+
+## 编辑与保存
+
+新笔记按 **⌘S** 选择保存位置。已有的本地文件会自动保存。按 **⌘Z** 撤销，按 **⇧⌘Z** 重做。
+
+- [x] 打开欢迎文档
+- [ ] 点击方框试试任务列表
+
+### 代码与图表
+
+~~~swift
+let title = "我的第一篇笔记"
+~~~
+
+~~~mermaid
+flowchart LR
+    A[打开项目] --> B[选择文档] --> C[阅读]
+~~~
+
+更多用法请参考 [Markdown 指南](https://www.markdownguide.org/basic-syntax/) 和 [GFM 规范](https://github.github.com/gfm/)。
 """

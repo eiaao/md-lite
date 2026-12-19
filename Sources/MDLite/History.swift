@@ -15,7 +15,7 @@ enum History {
 
     private static var root: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MD Lite/History", isDirectory: true)
+            .appendingPathComponent("MD Lite CN/History", isDirectory: true)
     }
 
     static func folder(for file: URL) -> URL {

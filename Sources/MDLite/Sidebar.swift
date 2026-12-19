@@ -18,7 +18,6 @@ struct SidebarPalette {
     var faint: Color { pick(Self.rgb(0xA3A8B0), Self.rgb(0x5F656E)) }
     var hover: Color { pick(Self.rgb(0x141E3C, 0.05), Color.white.opacity(0.05)) }
     var rail: Color { pick(Self.rgb(0x141E3C, 0.1), Color.white.opacity(0.1)) }
-    var live: Color { Self.rgb(0x34C759) }
     var shadow: Color { pick(Self.rgb(0x141E3C, 0.06), .clear) }
     func active(_ accent: Color) -> Color { accent.opacity(scheme == .dark ? 0.22 : 0.13) }
 }
@@ -53,19 +52,19 @@ struct Sidebar: View {
     var body: some View {
 
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: 7) {
                 Image(nsImage: NSApp.applicationIconImage)
-                    .resizable().interpolation(.high).frame(width: 42, height: 42)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("MD Lite").font(.system(size: 16, weight: .semibold)).foregroundStyle(palette.strong)
-                    Text(store.t("Un pequeño espacio para\nleer, escribir, programar")).font(.system(size: 11.5)).foregroundStyle(palette.label)
-                        .lineSpacing(1).fixedSize(horizontal: false, vertical: true)
+                    .resizable().interpolation(.high).frame(width: 22, height: 22)
+                Text("MD Lite").font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.strong)
+                Spacer()
+                Button { AppWindows.showSettings(openSettingsWindow) } label: {
+                    Image(systemName: "gearshape").frame(width: 24, height: 24).contentShape(Rectangle())
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(.plain)
+                .help(store.t("Ajustes") + " · ⌘,")
+                .accessibilityLabel(store.t("Ajustes"))
             }
-            .padding(12)
-            .sidebarCard(palette, radius: 14)
-            .padding(.top, 12).padding(.horizontal, 12).padding(.bottom, 10)
+            .padding(.leading, 78).padding(.trailing, 14).padding(.vertical, 8)
 
             // One click opens a file; the arrow offers the other places a document can come from.
             HStack(spacing: 0) {
@@ -114,23 +113,18 @@ struct Sidebar: View {
                 smallAction(store.t("Pegar"), symbol: "doc.on.clipboard", keys: "⇧⌘V", action: store.presentPasteEditor)
             }.padding(.horizontal, 12).padding(.top, 8)
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        WorkspaceSection(store: store, bench: bench, palette: palette)
-                        FavoritesSection(store: store, bench: bench, palette: palette)
-                        // Code and data have no headings to follow.
-                        if store.kind.isMarkdown {
-                            OutlineNavigator(store: store, palette: palette, proxy: proxy).padding(.top, 8)
-                            BacklinksSection(store: store, bench: bench, palette: palette)
-                        }
-                        recentSection
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    WorkspaceSection(store: store, bench: bench, palette: palette)
+                    FavoritesSection(store: store, bench: bench, palette: palette)
+                    if store.kind.isMarkdown {
+                        BacklinksSection(store: store, bench: bench, palette: palette)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
+                    recentSection
                 }
+                .padding(.horizontal, 12).padding(.vertical, 10)
             }
-            if prefs.defaultApp.isDefault == false { defaultAppCard }
-            footer
+            if store.remoteURL != nil || store.isLoadingRemote { remoteSource }
         }
         .foregroundStyle(palette.text)
     }
@@ -181,25 +175,8 @@ struct Sidebar: View {
         }
     }
 
-    private var defaultAppCard: some View {
-        Button { store.showDefaultAppGuide = true } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Image(systemName: "doc.badge.arrow.up").foregroundStyle(store.accentColor)
-                    Text(store.t("Abre tus .md con MD Lite")).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(palette.strong)
-                }
-                Text(store.t("Doble clic en Finder y se abren aquí.")).font(.system(size: 10.5)).foregroundStyle(palette.label)
-                Text(store.t("Ver cómo →")).font(.system(size: 10.5, weight: .medium)).foregroundStyle(store.accentColor)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12).sidebarCard(palette, radius: 12).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).padding(.horizontal, 12).padding(.bottom, 10)
-    }
-
-    private var footer: some View {
+    private var remoteSource: some View {
         HStack(spacing: 8) {
-            // Where the text in front comes from: this Mac, or a site on the web.
             if let remote = store.remoteURL {
                 Image(systemName: store.isLoadingRemote ? "arrow.triangle.2.circlepath" : "globe")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(store.accentColor)
@@ -208,24 +185,10 @@ struct Sidebar: View {
             } else if store.isLoadingRemote {
                 ProgressView().controlSize(.mini)
                 Text(store.t("Cargando…")).font(.system(size: 12))
-            } else {
-                Circle().fill(palette.live).frame(width: 7, height: 7)
-                    .overlay { Circle().stroke(palette.live.opacity(0.2), lineWidth: 3) }
-                Text(store.t("Lectura local")).font(.system(size: 12))
             }
             Spacer()
-            Button { AppWindows.showSettings(openSettingsWindow) } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "gearshape").font(.system(size: 12))
-                    Text(store.t("Ajustes")).font(.system(size: 12))
-                }
-                .foregroundStyle(palette.text)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(store.t("Ajustes") + " · ⌘,")
         }
-        .padding(.horizontal, 18).padding(.vertical, 14)
+        .padding(.horizontal, 16).padding(.vertical, 8)
         .overlay(alignment: .top) { Rectangle().fill(palette.rail).frame(height: 1) }
     }
 
@@ -547,10 +510,18 @@ private struct WorkspaceNodeRow: View {
 /// "On this page" navigator: collapsible heading tree with a reading rail and scroll tracking.
 struct OutlineNavigator: View {
     @ObservedObject var store: ReaderStore
-    let palette: SidebarPalette
-    let proxy: ScrollViewProxy
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var contentHeight: CGFloat = 360
+
     var body: some View {
-        OutlineList(store: store, tracker: store.tracker, palette: palette, proxy: proxy)
+        ScrollViewReader { proxy in
+            ScrollView {
+                OutlineList(store: store, tracker: store.tracker, palette: SidebarPalette(scheme: colorScheme), proxy: proxy)
+                    .padding(10)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .frame(width: 288, height: min(contentHeight, 360))
+        }
     }
 }
 
@@ -559,6 +530,7 @@ private struct OutlineList: View {
     @ObservedObject var tracker: ReadingTracker
     let palette: SidebarPalette
     let proxy: ScrollViewProxy
+    @Environment(\.dismiss) private var dismiss
     @State private var followWork: DispatchWorkItem?
     @State private var collapsed = Set<Int>()
     @State private var filter = ""
@@ -665,6 +637,10 @@ private struct OutlineList: View {
                 }
             }
         }
+        .onAppear {
+            if let id = activeVisible { proxy.scrollTo(id, anchor: .center) }
+        }
+        .onDisappear { followWork?.cancel() }
         .onChange(of: store.contentVersion) { _, _ in collapsed = []; filter = "" }
         .onChange(of: tracker.currentHeading) { _, _ in
             // Follow the reader only once scrolling pauses; scrolling the sidebar mid-gesture stutters.
@@ -712,7 +688,10 @@ private struct OutlineList: View {
                 .fill(active ? palette.active(store.accentColor) : (hovered == item.id ? palette.hover : .clear))
         }
         .contentShape(Rectangle())
-        .onTapGesture { store.navigate(item) }
+        .onTapGesture {
+            store.navigate(item)
+            dismiss()
+        }
         .onHover { inside in hovered = inside ? item.id : (hovered == item.id ? nil : hovered) }
         // Only long titles need a tooltip; each one is a tracking area AppKit refreshes on every change.
         .help(item.title.count > 32 ? item.title : "")

@@ -32,7 +32,7 @@ final class Updater: ObservableObject {
 
     private var stagingFolder: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MD Lite/Updates", isDirectory: true)
+            .appendingPathComponent("MD Lite CN/Updates", isDirectory: true)
     }
 
     /// Where the running app lives, when we are allowed to replace it.

@@ -4,15 +4,27 @@ import AppKit
 /// App-owned text updates immediately; native macOS dialogs follow the OS language.
 enum ReaderLanguage {
     static func resolve(_ selection: String, preferred: [String] = Locale.preferredLanguages) -> String {
-        if ["en", "es"].contains(selection) { return selection }
-        return preferred.first(where: {
-            let code = $0.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first
-            return code == "en" || code == "es"
-        }).map { $0.lowercased().hasPrefix("es") ? "es" : "en" } ?? "en"
+        let candidates = selection == "system" ? preferred : [selection]
+        for identifier in candidates {
+            let language = Locale.Language(identifier: identifier)
+            switch language.languageCode?.identifier {
+            case "en": return "en"
+            case "es": return "es"
+            case "zh" where language.script?.identifier == "Hans": return "zh-Hans"
+            default: continue
+            }
+        }
+        return "en"
     }
+
     static func text(_ key: String, language: String) -> String {
-        language == "es" ? key : english[key] ?? key
+        switch language {
+        case "es": return key
+        case "zh-Hans": return simplifiedChinese[key] ?? english[key] ?? key
+        default: return english[key] ?? key
+        }
     }
+
     static let english: [String: String] = [
         "Texto pegado": "Pasted Text",
         "Pegar Markdown": "Paste Markdown",
@@ -29,7 +41,6 @@ enum ReaderLanguage {
         "No se pudo guardar": "Unable to save",
         "Suelta un Markdown aquí": "Drop a Markdown file here",
         "o crea una nota nueva": "or create a new note",
-        "Lectura local": "Local reading",
         "Acerca de MD Lite": "About MD Lite",
         "Un lector Markdown nativo y ligero para macOS.": "A lightweight native Markdown reader for macOS.",
         "Visitar GitHub y dejar una estrella": "Visit GitHub and leave a star",
@@ -42,7 +53,6 @@ enum ReaderLanguage {
         "Cancelar": "Cancel",
         "Este texto es temporal y no se guarda al cerrar la app.": "This text is temporary and is not saved when you close the app.",
         "Preferencias": "Preferences",
-
         "Abrir Markdown…": "Open Markdown…",
         "Abrir reciente": "Open Recent",
         "Buscar en el documento": "Find in Document",
@@ -89,7 +99,6 @@ enum ReaderLanguage {
         "Elige un archivo de texto UTF-8 de hasta 5 MB.": "Choose a UTF-8 text file no larger than 5 MB.",
         "Imagen": "Image",
         "abrir imagen": "open image",
-
         "Nueva ventana": "New Window",
         "o elige qué abrir en esta pestaña.": "or choose what to open in this tab.",
         "Cerrar panel": "Close Pane",
@@ -102,7 +111,7 @@ enum ReaderLanguage {
         "líneas": "lines",
         "Abrir enlace…": "Open Link…",
         "Abrir enlace": "Open Link",
-        "Un archivo Markdown o de texto en la web, un README de GitHub, un gist o un feed RSS.": "A Markdown or text file on the web, a GitHub README, a gist, or an RSS feed.",
+        "Un archivo Markdown o de texto en la web, un README de GitHub o un gist.": "A Markdown or text file on the web, a GitHub README, or a Gist.",
         "Escribe un enlace que empiece con https://": "Enter a link that starts with https://",
         "El servidor respondió %d.": "The server answered %d.",
         "El enlace no lleva a un archivo de texto.": "The link does not lead to a text file.",
@@ -233,13 +242,11 @@ enum ReaderLanguage {
         "Sin archivos Markdown": "No Markdown files",
         "⌘-clic para abrir en una pestaña nueva": "⌘-click to open in a new tab",
         "Un pequeño espacio para leer, escribir, programar": "A little space to read, write, code",
-        "Un pequeño espacio para\nleer, escribir, programar": "A little space to\nread, write, code",
         "Ajustes": "Settings",
         "Ajustes…": "Settings…",
         "Bienvenida": "Welcome",
         "Tamaño del texto": "Text Size",
         "%d imágenes remotas bloqueadas para proteger tu privacidad.": "%d remote images blocked to protect your privacy.",
-        "Abre tus .md con MD Lite": "Open your .md files with MD Lite",
         "Abre tus archivos .md con MD Lite": "Open your .md files with MD Lite",
         "Abrir": "Open",
         "Abrir enlace en el editor": "Open link in the editor",
@@ -279,7 +286,6 @@ enum ReaderLanguage {
         "Código en línea": "Inline Code",
         "Descargar": "Download",
         "Deshacer": "Undo",
-        "Doble clic en Finder y se abren aquí.": "Double-click in Finder to open them here.",
         "EDITOR": "EDITOR",
         "Edición": "Editing",
         "Editor": "Editor",
@@ -343,7 +349,6 @@ enum ReaderLanguage {
         "Título siguiente": "Next Heading",
         "Usar MD Lite": "Use MD Lite",
         "Usar MD Lite para abrir .md…": "Use MD Lite for .md Files…",
-        "Ver cómo →": "See how →",
         "Ver novedades": "What’s New",
         "Vista": "View",
         "Volver a cargar": "Reload",
@@ -355,6 +360,9 @@ enum ReaderLanguage {
         "texto": "text",
         "¿Descartar tus cambios y volver a cargar el archivo?": "Discard your changes and reload the file?",
         "¿Guardar los cambios de “%@”?": "Save changes to “%@”?",
+        "General": "General",
+        "clic": "click",
+        "Versión %@ · Licencia MIT": "Version %@ · MIT License",
     ]
 }
 

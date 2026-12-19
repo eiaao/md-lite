@@ -109,7 +109,7 @@ struct DocumentColumn: View {
     let showSidebar: Bool
     @StateObject private var drop = DropTracker()
     @State private var showPath = false
-    @State private var barWidth: CGFloat = 1200
+    @State private var showOutline = false
     @Namespace private var modeNamespace
     @Environment(\.colorScheme) private var colorScheme
 
@@ -229,8 +229,26 @@ struct DocumentColumn: View {
         }
     }
 
-    /// One bar per pane: the document's title, or its tabs once there are several, then the controls.
+    /// Keep the whole toolbar reachable in narrow windows and side-by-side panes.
     private var toolbar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                navigation
+                actions(compact: false)
+            }
+            VStack(spacing: 6) {
+                navigation
+                ScrollView(.horizontal, showsIndicators: false) {
+                    actions(compact: true)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.leading, showsSidebarToggle ? 16 : 10).padding(.trailing, 12).padding(.top, 10)
+        .frame(minHeight: 52, alignment: .bottom)
+    }
+
+    private var navigation: some View {
         HStack(spacing: 8) {
             if showsSidebarToggle {
                 if !showSidebar { Spacer().frame(width: 62) }
@@ -250,8 +268,16 @@ struct DocumentColumn: View {
                     .chromeGlass(cornerRadius: 16)
                 Spacer(minLength: 8)
             }
+        }
+    }
+
+    private func actions(compact: Bool) -> some View {
+        HStack(spacing: 8) {
             if !store.isBlank {
-                if !store.kind.isReadOnly { modeSwitcher.chromeGlass(cornerRadius: 16) }
+                if !store.kind.isReadOnly {
+                    modeButtons(labels: !compact && !showTabRow, currentLabel: !compact)
+                        .chromeGlass(cornerRadius: 16)
+                }
                 HStack(spacing: 0) {
                     if store.isShellScript {
                         toolButton("play.fill", label: store.t("Ejecutar") + " · ⇧⌘R") { store.runScript() }
@@ -261,28 +287,32 @@ struct DocumentColumn: View {
                     }
                     toolButton("arrow.up.left.and.arrow.down.right", label: store.t("Modo enfoque") + " · ⇧⌘F") { store.toggleFocus() }
                     toolButton("magnifyingglass", label: store.t("Buscar · ⌘F")) { store.find(.showFindInterface) }
+                    if store.kind.isMarkdown {
+                        toolButton("list.bullet.indent", label: store.t("EN ESTA PÁGINA")) { showOutline = true }
+                            .popover(isPresented: $showOutline, arrowEdge: .top) {
+                                OutlineNavigator(store: store)
+                                    .onDisappear { showOutline = false }
+                            }
+                    }
                 }
                 .padding(2)
                 .chromeGlass(cornerRadius: 16)
             }
             if isLastPane { globalControls }
         }
-        .padding(.leading, showsSidebarToggle ? 16 : 10).padding(.trailing, 12).padding(.top, 10)
-        .frame(height: 52, alignment: .bottom)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
     }
 
     /// File name; hover shows the full path, a click shows where it lives.
     private var titleButton: some View {
         Button { showPath = true } label: {
             HStack(spacing: 7) {
-                Image(systemName: store.isNewNote ? "square.and.pencil" : store.kind.symbol).foregroundStyle(.tertiary)
+                Image(systemName: store.isNewNote ? "square.and.pencil" : store.kind.symbol).foregroundStyle(Color.primary.opacity(0.55))
                 Text(store.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
                 if store.isDirty {
                     Circle().fill(store.accentColor).frame(width: 6, height: 6)
                 } else {
                     Text("." + (store.fileURL?.pathExtension.isEmpty == false ? store.fileURL!.pathExtension : "md"))
-                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+                        .font(.system(size: 10, design: .monospaced)).foregroundStyle(Color.primary.opacity(0.55))
                 }
             }
             .padding(.horizontal, 6).padding(.vertical, 4)
@@ -339,19 +369,7 @@ struct DocumentColumn: View {
             .accessibilityLabel(store.t("Preferencias"))
     }
 
-    /// Next to tabs the modes shrink to icons (the current one keeps its name while there is room).
-    @ViewBuilder private var modeSwitcher: some View {
-        if showTabRow {
-            modeButtons(labels: false, currentLabel: barWidth >= 980)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                modeButtons(labels: true)
-                modeButtons(labels: false)
-            }
-        }
-    }
-
-    private func modeButtons(labels: Bool, currentLabel: Bool = true) -> some View {
+    private func modeButtons(labels: Bool, currentLabel: Bool) -> some View {
         HStack(spacing: 2) {
             modeButton(.read, symbol: "book", label: store.t("Lectura"), keys: "⌘1", showLabel: labels, currentLabel: currentLabel)
             if store.kind.isMarkdown && !store.isReadOnly {
@@ -370,7 +388,7 @@ struct DocumentColumn: View {
                 Image(systemName: symbol).font(.system(size: 11.5, weight: .medium))
                 if showLabel || (selected && currentLabel) { Text(label).font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize() }
             }
-            .foregroundStyle(selected ? store.accentColor : Color.secondary)
+            .foregroundStyle(selected ? store.accentColor : Color.primary.opacity(0.72))
             .padding(.horizontal, 10).frame(height: 26)
             .background {
                 if selected {
@@ -389,7 +407,7 @@ struct DocumentColumn: View {
 
     private func toolButton(_ symbol: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(active ? store.accentColor : Color.secondary)
+            Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(active ? store.accentColor : Color.primary.opacity(0.72))
                 .frame(width: 28, height: 28).background(active ? store.accentColor.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(label).accessibilityLabel(label)
@@ -628,9 +646,15 @@ enum SettingsControls {
 
     @MainActor
     static func language(_ prefs: AppPreferences) -> some View {
-        picker(prefs, selection: Binding(get: { prefs.language }, set: { prefs.language = $0 }), width: 168, options: [
-            ("system", prefs.t("Sistema")), ("en", "English"), ("es", "Español")
-        ])
+        Picker(prefs.t("Idioma"), selection: Binding(get: { prefs.language }, set: { prefs.language = $0 })) {
+            Text(prefs.t("Sistema")).tag("system")
+            Text("简体中文").tag("zh-Hans")
+            Text("English").tag("en")
+            Text("Español").tag("es")
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .frame(width: 168)
     }
 
     @MainActor
@@ -686,7 +710,7 @@ struct AboutView: View {
             VStack(spacing: 5) {
                 Text("MD Lite").font(.system(size: 24, weight: .semibold))
                 Text(prefs.t("Un pequeño espacio para leer, escribir, programar")).foregroundStyle(.secondary)
-                Text("Version \(UpdateChecker.currentVersion) · MIT License").font(.caption).foregroundStyle(.tertiary)
+                Text(String(format: prefs.t("Versión %@ · Licencia MIT"), UpdateChecker.currentVersion)).font(.caption).foregroundStyle(.tertiary)
             }
             Text(prefs.t("Un lector Markdown nativo y ligero para macOS."))
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)

@@ -4,7 +4,7 @@ import AppKit
 /// (or once a day when the user enables automatic checks).
 @MainActor
 enum UpdateChecker {
-    static let repository = "glozahn/md-lite"
+    static let repository = "eiaao/md-lite"
     private static var checking = false
 
     struct Release {

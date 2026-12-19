@@ -21,7 +21,7 @@ final class WebSourcesTests: XCTestCase {
         XCTAssertNil(WebSources.link(in: "just words"))
     }
 
-    func testRSSBecomesMarkdown() throws {
+    func testRSSRemainsPlainXML() throws {
         let rss = """
         <?xml version="1.0"?><rss version="2.0"><channel><title>Release notes</title>
         <description>What changed</description>
@@ -31,29 +31,22 @@ final class WebSourcesTests: XCTestCase {
         <item><title>Version 1</title><link>https://example.com/1</link></item>
         </channel></rss>
         """
-        let markdown = try XCTUnwrap(FeedReader.markdown(from: Data(rss.utf8), source: URL(string: "https://example.com/feed")!))
-        XCTAssertTrue(markdown.hasPrefix("# Release notes"))
-        XCTAssertTrue(markdown.contains("## [Version 2 & more](https://example.com/2)"))
-        XCTAssertTrue(markdown.contains("## [Version 1](https://example.com/1)"))
-        XCTAssertTrue(markdown.contains("New tabs and \\[links\\]."))
-        XCTAssertFalse(markdown.contains("<script"))
-        let rendered = MarkdownRenderer().render(markdown)
-        XCTAssertEqual(rendered.outline.map(\.title), ["Release notes", "Version 2 & more", "Version 1"])
+        let url = try XCTUnwrap(URL(string: "https://example.com/feed"))
+        let page = try WebSources.page(from: Data(rss.utf8), source: url)
+        XCTAssertEqual(page.source, url)
+        XCTAssertEqual(page.text, rss)
     }
 
-    func testAtomBecomesMarkdown() throws {
+    func testAtomRemainsPlainXML() throws {
         let atom = """
         <?xml version="1.0" encoding="utf-8"?><feed xmlns="http://www.w3.org/2005/Atom"><title>Blog</title>
         <entry><title>Hello</title><link rel="alternate" href="https://blog.example/hello"/>
         <updated>2026-10-01T09:00:00Z</updated><summary>First post</summary></entry></feed>
         """
-        let markdown = try XCTUnwrap(FeedReader.markdown(from: Data(atom.utf8), source: URL(string: "https://blog.example/atom")!))
-        XCTAssertTrue(markdown.contains("## [Hello](https://blog.example/hello)"))
-        XCTAssertTrue(markdown.contains("First post"))
-        XCTAssertTrue(markdown.contains("2026"))
-        XCTAssertFalse(markdown.contains("T09:00:00Z"))
-        XCTAssertFalse(FeedReader.readableDate("Tue, 07 Oct 2026 10:00:00 GMT").contains("GMT"))
-        XCTAssertEqual(FeedReader.readableDate("someday"), "someday")
+        let url = try XCTUnwrap(URL(string: "https://blog.example/atom"))
+        let page = try WebSources.page(from: Data(atom.utf8), source: url)
+        XCTAssertEqual(page.source, url)
+        XCTAssertEqual(page.text, atom)
     }
 }
 

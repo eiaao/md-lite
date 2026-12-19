@@ -15,7 +15,7 @@ export MDLITE_SIGNING_IDENTITY ASC_KEY_ID ASC_ISSUER_ID ASC_API_KEY_PATH
 
 KEY_PATH="${ASC_API_KEY_PATH:-$HOME/.app-store-connect/AuthKey_${ASC_KEY_ID}.p8}"
 DMG="${1:-$(ls -t dist/MD-Lite-*.dmg | head -1)}"
-APP="dist/MD Lite.app"
+APP="dist/MD Lite CN.app"
 
 if [ ! -f "$KEY_PATH" ]; then
     echo "App Store Connect key not found: $KEY_PATH" >&2

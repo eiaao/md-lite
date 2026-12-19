@@ -6,7 +6,7 @@ ARCH_FLAGS=()
 for arch in ${MDLITE_ARCH:-arm64 x86_64}; do ARCH_FLAGS+=(--arch "$arch"); done
 swift build -c release -Xswiftc -Osize "${ARCH_FLAGS[@]}"
 BIN_DIR="$(swift build -c release -Xswiftc -Osize "${ARCH_FLAGS[@]}" --show-bin-path)"
-APP="dist/MD Lite.app"
+APP="dist/MD Lite CN.app"
 APPEX="$APP/Contents/PlugIns/MDLiteQuickLook.appex"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
