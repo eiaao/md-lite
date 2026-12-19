@@ -40,6 +40,7 @@ final class ReaderStore: ObservableObject {
     /// Markdown source of the open document. Not published: the editor owns typing.
     private(set) var source = welcomeMarkdown
     @Published var fileURL: URL?
+    private var localKind: DocumentKind = .text
     /// A document read from the web. Read-only; "Save a Copy" keeps it.
     @Published private(set) var remoteURL: URL?
     @Published private(set) var isLoadingRemote = false
@@ -170,7 +171,7 @@ final class ReaderStore: ObservableObject {
     var outline: [OutlineItem] { rendered.outline }
     /// What kind of file this tab shows. Notes, pasted text and the welcome page are Markdown.
     var kind: DocumentKind {
-        if let fileURL { return FileTypes.kind(of: fileURL) ?? .text }
+        if fileURL != nil { return localKind }
         if let remoteURL { return FileTypes.kind(of: remoteURL) ?? .markdown }
         return .markdown
     }
@@ -282,11 +283,19 @@ final class ReaderStore: ObservableObject {
 
     func openPanel() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = FileTypes.contentTypes
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return }
-        for url in panel.urls { DocumentRouter.shared.open(url, from: self) }
+        for url in panel.urls { openLocalItem(url) }
+    }
+
+    private func openLocalItem(_ url: URL) {
+        do {
+            let values = try url.resourceValues(forKeys: FileNode.resourceKeys)
+            try FileNode.file(url, values: values).open(from: self)
+        } catch {
+            self.error = errorMessage(error)
+        }
     }
 
     /// Opens `url` in this tab. `quiet` skips the error alert (restored tabs whose file moved).
@@ -298,6 +307,7 @@ final class ReaderStore: ObservableObject {
             reloadWork?.cancel()
             isPastedDocument = false
             isNewNote = false
+            localKind = FileTypes.kind(of: url, source: text)
             fileURL = url
             remoteURL = nil
             lastWritten = text
@@ -330,7 +340,9 @@ final class ReaderStore: ObservableObject {
             return text
         }
         guard size <= 5_000_000 else { throw ReaderError.tooLarge }
-        return try String(contentsOf: url, encoding: .utf8)
+        let data = try Data(contentsOf: url)
+        guard let text = FileTypes.decodeText(data) else { throw ReaderError.invalidText }
+        return text
     }
 
     private static let logTail = 2_000_000
@@ -445,8 +457,8 @@ final class ReaderStore: ObservableObject {
 
     let runner = ScriptRunner()
 
-    /// A shell script saved on this Mac.
-    var isShellScript: Bool { fileURL != nil && kind == .code(language: "shell") }
+    /// Syntax inferred from text alone never enables script execution.
+    var isShellScript: Bool { fileURL.map { FileTypes.kind(of: $0) == .code(language: "shell") } ?? false }
 
     /// Runs this .sh file with the interpreter its first line asks for.
     func runScript() {
@@ -464,6 +476,7 @@ final class ReaderStore: ObservableObject {
     func runCode(_ code: String, language: String?) {
         guard remoteURL == nil else { return }
         if isShellScript { runScript(); return }
+        guard kind.isMarkdown else { return }
         let folder = TerminalLauncher.folder(for: self)
         let title = (language ?? "shell") + " · " + self.title
         guard ScriptRunner.confirm(code, title: title, folder: folder, prefs: prefs) else { return }
@@ -597,7 +610,7 @@ final class ReaderStore: ObservableObject {
         let renderer = MarkdownRenderer(size: fontSize, baseURL: (fileURL ?? remoteURL)?.deletingLastPathComponent(), accent: accentNSColor, language: resolvedLanguage)
         renderer.dark = isDark
         renderer.maxImageWidth = min(columnWidth, 1200)
-        renderer.allowsRunning = remoteURL == nil
+        renderer.allowsRunning = remoteURL == nil && (kind.isMarkdown || isShellScript)
         renderer.remoteImage = { [weak self] url in self?.cachedRemoteImage(url) }
         let dark = isDark
         renderer.mermaid = { code in MermaidRenderer.shared.result(for: code, dark: dark) }
@@ -688,6 +701,7 @@ final class ReaderStore: ObservableObject {
         guard write(to: url) else { return false }
         isPastedDocument = false
         isNewNote = false
+        localKind = FileTypes.kind(of: url, source: source)
         fileURL = url
         remoteURL = nil
         prefs.addRecent(url)
@@ -740,6 +754,7 @@ final class ReaderStore: ObservableObject {
             lastWritten = updated
             let top = currentHeading
             let following = kind == .log && followsEnd
+            localKind = FileTypes.kind(of: url, source: updated)
             source = updated
             contentVersion += 1
             didReplaceDocument = false
@@ -845,8 +860,8 @@ final class ReaderStore: ObservableObject {
             if let item = outline.first(where: { $0.anchor == anchor || GFM.slug($0.title) == anchor }) { navigate(item) }
             return true
         }
-        if url.isFileURL, FileTypes.isSupported(url) {
-            DispatchQueue.main.async { DocumentRouter.shared.open(url, from: self) }
+        if url.isFileURL {
+            DispatchQueue.main.async { self.openLocalItem(url) }
             return true
         }
         // A link from a web document to another Markdown file stays in MD Lite.
@@ -919,7 +934,7 @@ final class ReaderStore: ObservableObject {
 }
 
 private enum ReaderError: LocalizedError {
-    case tooLarge
+    case tooLarge, invalidText
     var errorDescription: String? { "Elige un archivo de texto UTF-8 de hasta 5 MB." }
 }
 

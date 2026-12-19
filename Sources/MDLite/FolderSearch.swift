@@ -24,8 +24,16 @@ enum FolderSearch {
         guard needle.count >= 2 else { return [] }
         var matches: [Match] = []
         for file in files {
-            guard let size = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_000_000,
-                  let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            let text: String
+            do {
+                guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_000_000,
+                      let decoded = FileTypes.decodeText(try Data(contentsOf: file)) else { continue }
+                text = decoded
+            } catch {
+                // A file may have moved since the project scan. Continue searching the remaining files.
+                NSLog("MD Lite: %@", error.localizedDescription)
+                continue
+            }
             var offset = 0
             var number = 0
             text.enumerateLines { line, stop in

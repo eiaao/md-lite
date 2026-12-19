@@ -1,5 +1,4 @@
 import Foundation
-import UniformTypeIdentifiers
 
 /// How a file is shown. Markdown is rendered; everything else is shown as it is, styled for its kind.
 enum DocumentKind: Equatable {
@@ -102,17 +101,6 @@ enum FileTypes {
         if name.hasPrefix(".env") { return .code(language: "ini") }
         if name.hasPrefix("dockerfile") { return .code(language: "dockerfile") }
         return nil
-    }
-
-    static func isSupported(_ url: URL) -> Bool { kind(of: url) != nil }
-
-    /// Types offered by the Open panel.
-    static var contentTypes: [UTType] {
-        var types: [UTType] = [.plainText, .sourceCode, .script, .shellScript, .json, .xml, .yaml,
-                               .commaSeparatedText, .tabSeparatedText, .log, .propertyList]
-        let extensions = markdown.union(text).union(logs).union(tables.keys).union(code.keys)
-        types += extensions.compactMap { UTType(filenameExtension: $0) }
-        return types
     }
 
     // MARK: Turning files into something to read

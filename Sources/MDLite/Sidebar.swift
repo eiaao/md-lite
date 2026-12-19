@@ -97,7 +97,7 @@ struct Sidebar: View {
                 let listHeight = floor(region.size.height / 4)
                 VStack(alignment: .leading, spacing: 0) {
                     SidebarFiles(store: store, bench: bench, palette: palette,
-                                 indent: min(14, floor(region.size.width / 18)))
+                                 treeWidth: region.size.width - 24)
                         .id(bench.workspace)
                     if store.remoteURL != nil || store.isLoadingRemote { remoteSource }
                     if store.kind.isMarkdown {
@@ -406,7 +406,7 @@ private struct SidebarFiles: View {
     @ObservedObject var store: ReaderStore
     @ObservedObject var bench: Workbench
     let palette: SidebarPalette
-    let indent: CGFloat
+    let treeWidth: CGFloat
     @State private var query = ""
     @State private var matches: [WorkspaceFileSearch.Match] = []
 
@@ -444,7 +444,7 @@ private struct SidebarFiles: View {
         // Keep the tree mounted so clearing the filter restores expansion and scroll position.
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                WorkspaceSection(store: store, bench: bench, palette: palette, indent: indent)
+                WorkspaceSection(store: store, bench: bench, palette: palette, treeWidth: treeWidth)
                 FavoritesSection(store: store, bench: bench, palette: palette)
             }
             .padding(.horizontal, 12).padding(.top, bench.workspace == nil ? 10 : 0).padding(.bottom, 10)
@@ -530,12 +530,42 @@ struct WorkspaceSection: View {
     @ObservedObject var store: ReaderStore
     @ObservedObject var bench: Workbench
     let palette: SidebarPalette
-    let indent: CGFloat
+    let treeWidth: CGFloat
+
+    @State private var expansion: [URL: Bool] = [:]
+
+    private struct Row: Identifiable {
+        let node: FileNode
+        let depth: Int
+        let expanded: Bool
+        var id: URL { node.url }
+    }
+
+    // A lazy stack can skip offscreen items when each element represents exactly one row.
+    private var rows: [Row] {
+        let current = store.fileURL?.standardizedFileURL.path ?? ""
+        var result: [Row] = []
+        func append(_ nodes: [FileNode], depth: Int) {
+            for node in nodes {
+                let expanded = node.isDirectory && (expansion[node.url] ??
+                    ((depth == 0 && !WorkspaceScanner.skipped.contains(node.name)) ||
+                     current.hasPrefix(node.url.standardizedFileURL.path + "/")))
+                result.append(Row(node: node, depth: depth, expanded: expanded))
+                if expanded, let children = node.children { append(children, depth: depth + 1) }
+            }
+        }
+        append(bench.workspaceTree, depth: 0)
+        return result
+    }
 
     var body: some View {
 
         if bench.workspace != nil {
-            VStack(alignment: .leading, spacing: 1) {
+            let visible = rows
+            // Share a quarter of the row between all expanded levels so deep labels remain visible.
+            let levels = max(1, visible.lazy.map(\.depth).max() ?? 0)
+            let step = min(14, treeWidth / (4 * CGFloat(levels)))
+            LazyVStack(alignment: .leading, spacing: 1) {
                 if bench.workspaceTree.isEmpty {
                     if bench.isScanningWorkspace {
                         ProgressView().controlSize(.small).padding(8)
@@ -543,7 +573,17 @@ struct WorkspaceSection: View {
                         Text(store.t("No hay archivos visibles.")).font(.system(size: 11.5)).foregroundStyle(palette.faint).padding(8)
                     }
                 }
-                ForEach(bench.workspaceTree) { node in WorkspaceNodeRow(store: store, bench: bench, node: node, depth: 0, palette: palette, indent: indent) }
+                ForEach(visible) { row in
+                    let inset = (CGFloat(row.depth) * step).rounded()
+                    VStack(spacing: 0) {
+                        if row.node.isDirectory {
+                            folderButton(row, inset: inset)
+                        } else {
+                            WorkspaceFileRow(store: store, bench: bench, node: row.node, palette: palette,
+                                             inset: inset, folder: nil)
+                        }
+                    }
+                }
             }
             .padding(.bottom, 6)
         } else {
@@ -563,79 +603,32 @@ struct WorkspaceSection: View {
             .buttonStyle(SidebarRowStyle(palette: palette))
         }
     }
-}
 
-private struct WorkspaceNodeRow: View {
-    @ObservedObject var store: ReaderStore
-    @ObservedObject var bench: Workbench
-    let node: FileNode
-    let depth: Int
-    let palette: SidebarPalette
-    let indent: CGFloat
-    @State private var expanded: Bool
-
-    init(store: ReaderStore, bench: Workbench, node: FileNode, depth: Int, palette: SidebarPalette, indent: CGFloat) {
-        self.store = store
-        self.bench = bench
-        self.node = node
-        self.depth = depth
-        self.indent = indent
-        self.palette = palette
-        let current = store.fileURL?.standardizedFileURL.path ?? ""
-        let expandRoot = depth == 0 && !WorkspaceScanner.skipped.contains(node.name)
-        _expanded = State(initialValue: expandRoot || current.hasPrefix(node.url.standardizedFileURL.path + "/"))
-    }
-
-    var body: some View {
-
-        if node.isDirectory {
-            Button { withAnimation(.snappy(duration: 0.18)) { expanded.toggle() } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
-                        .rotationEffect(.degrees(expanded ? 90 : 0)).foregroundStyle(palette.faint).frame(width: 10)
-                        .opacity(node.children?.isEmpty == true ? 0 : 1)
-                    Image(systemName: expanded ? "folder" : "folder.fill").font(.system(size: 11)).foregroundStyle(palette.label)
-                    Text(node.name).lineLimit(1)
-                    Spacer(minLength: 0)
-                    TagDots(url: node.url)
-                }
-                .font(.system(size: 12.5))
-                .padding(.leading, CGFloat(depth) * indent + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
+    private func folderButton(_ row: Row, inset: CGFloat) -> some View {
+        let node = row.node
+        let expanded = row.expanded
+        return Button { withAnimation(.snappy(duration: 0.18)) { expansion[node.url] = !expanded } } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                    .rotationEffect(.degrees(expanded ? 90 : 0)).foregroundStyle(palette.faint).frame(width: 10)
+                    .opacity(node.children?.isEmpty == true ? 0 : 1)
+                Image(systemName: expanded ? "folder" : "folder.fill").font(.system(size: 11)).foregroundStyle(palette.label)
+                Text(node.name).lineLimit(1)
+                Spacer(minLength: 0)
+                TagDots(url: node.url)
             }
-            .buttonStyle(SidebarRowStyle(palette: palette))
-            .contextMenu {
-                Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
-                Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(node.url) }
-                Button(store.t("Usar como carpeta de trabajo")) { bench.setWorkspace(node.url) }
-                Button(store.t("Copiar ruta")) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(node.url.path, forType: .string)
-                }
-            }
-            if expanded, let children = node.children {
-                ForEach(children) { child in WorkspaceNodeRow(store: store, bench: bench, node: child, depth: depth + 1, palette: palette, indent: indent) }
-            }
-        } else {
-            WorkspaceFileRow(store: store, bench: bench, node: node, palette: palette,
-                             inset: CGFloat(depth) * indent, folder: nil)
+            .font(.system(size: 12.5))
+            .padding(.leading, inset + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
         }
-    }
-}
-
-private extension FileNode {
-    @MainActor func open(from store: ReaderStore, newTab: Bool = false) {
-        switch openAction {
-        case .reader:
-            DocumentRouter.shared.open(url, from: store, newTab: newTab)
-        case .system:
-            let workspace = NSWorkspace.shared
-            guard let app = workspace.urlForApplication(toOpen: url), app != Bundle.main.bundleURL,
-                  workspace.open(url) else {
-                workspace.activateFileViewerSelecting([url])
-                return
+        .buttonStyle(SidebarRowStyle(palette: palette))
+        .contextMenu {
+            Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
+            Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(node.url) }
+            Button(store.t("Usar como carpeta de trabajo")) { bench.setWorkspace(node.url) }
+            Button(store.t("Copiar ruta")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(node.url.path, forType: .string)
             }
-        case .finder:
-            NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
 }
@@ -656,7 +649,7 @@ private struct WorkspaceFileRow: View {
         } label: {
             HStack(spacing: 6) {
                 if folder == nil { Spacer().frame(width: 10) }
-                Image(systemName: kind?.symbol ?? "doc").font(.system(size: 11)).foregroundStyle(selected ? store.accentColor : palette.label)
+                Image(systemName: kind?.symbol ?? (node.openAction == .reader ? "doc.plaintext" : "doc")).font(.system(size: 11)).foregroundStyle(selected ? store.accentColor : palette.label)
                 if let folder {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(node.name).lineLimit(1).truncationMode(.middle)

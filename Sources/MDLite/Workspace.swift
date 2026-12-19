@@ -45,6 +45,44 @@ struct FileNode: Identifiable, Hashable {
     var openAction: OpenAction = .reader
     var id: URL { url }
     var name: String { url.lastPathComponent }
+
+    static let resourceKeys: Set<URLResourceKey> = [
+        .isDirectoryKey, .isRegularFileKey, .isPackageKey, .isSymbolicLinkKey,
+        .isAliasFileKey, .isApplicationKey, .isExecutableKey
+    ]
+
+    /// Opening a text script reads it even when the execute bit is set.
+    static func file(_ url: URL, values: URLResourceValues) throws -> FileNode {
+        let action: OpenAction
+        if values.isSymbolicLink == true || values.isAliasFile == true || values.isApplication == true {
+            action = .finder
+        } else if values.isRegularFile == true {
+            if try FileTypes.kind(of: url) != nil || FileTypes.hasTextContent(url) {
+                action = .reader
+            } else {
+                action = values.isExecutable == true ? .finder : .system
+            }
+        } else {
+            action = values.isPackage == true ? .system : .finder
+        }
+        return FileNode(url: url, isDirectory: false, openAction: action)
+    }
+
+    @MainActor func open(from store: ReaderStore, newTab: Bool = false) {
+        switch openAction {
+        case .reader:
+            DocumentRouter.shared.open(url, from: store, newTab: newTab)
+        case .system:
+            let workspace = NSWorkspace.shared
+            guard let app = workspace.urlForApplication(toOpen: url), app != Bundle.main.bundleURL,
+                  workspace.open(url) else {
+                workspace.activateFileViewerSelecting([url])
+                return
+            }
+        case .finder:
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
 }
 
 /// Search the scanned tree only. Keep file-name matches first and preserve tree order within each group.
@@ -83,55 +121,35 @@ enum WorkspaceScanner {
     static let skipped: Set<String> = ["node_modules", ".git", ".build", "build", "dist", "DerivedData", "Pods", ".next",
                                        "target", "vendor", ".venv", "venv", "__pycache__", ".swiftpm", "Carthage"]
 
-    static func scan(_ root: URL, filter: WorkspaceFilter = WorkspaceFilter(), limit: Int = 4000) -> [FileNode] {
-        var budget = limit
-        return scan(root, filter: filter, depth: 0, budget: &budget)
-    }
-
-    private static func scan(_ folder: URL, filter: WorkspaceFilter, depth: Int, budget: inout Int) -> [FileNode] {
-        guard depth < 10, budget > 0, !Task.isCancelled else { return [] }
-        var keys: Set<URLResourceKey> = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]
-        if filter.allFiles { keys.formUnion([.isApplicationKey, .isExecutableKey, .isAliasFileKey]) }
-        var items: [URL]
+    static func scan(_ folder: URL, filter: WorkspaceFilter = WorkspaceFilter()) -> [FileNode] {
+        guard !Task.isCancelled else { return [] }
+        let items: [URL]
         do {
-            items = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys),
+            items = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(FileNode.resourceKeys),
                                                                options: filter.showHidden ? [] : [.skipsHiddenFiles])
         } catch {
             // An unreadable subtree must not prevent browsing its siblings.
             NSLog("MD Lite: %@", error.localizedDescription)
             return []
         }
-        // Spend the existing scan budget on project files before generated directories.
-        if filter.allFiles { _ = items.partition { skipped.contains($0.lastPathComponent) } }
         var folders: [FileNode] = [], files: [FileNode] = []
         for item in items {
-            guard budget > 0, !Task.isCancelled else { break }
-            let values: URLResourceValues
+            guard !Task.isCancelled else { return [] }
             do {
-                values = try item.resourceValues(forKeys: keys)
+                let values = try item.resourceValues(forKeys: FileNode.resourceKeys)
+                if values.isDirectory == true && values.isPackage != true && values.isSymbolicLink != true && values.isAliasFile != true {
+                    guard filter.allFiles || !skipped.contains(item.lastPathComponent) else { continue }
+                    let children = scan(item, filter: filter)
+                    if filter.allFiles || !children.isEmpty {
+                        folders.append(FileNode(url: item, isDirectory: true, children: children))
+                    }
+                } else {
+                    let node = try FileNode.file(item, values: values)
+                    if filter.allFiles || node.openAction == .reader { files.append(node) }
+                }
             } catch {
                 NSLog("MD Lite: %@", error.localizedDescription)
-                continue
-            }
-            if values.isDirectory == true && values.isPackage != true && values.isSymbolicLink != true {
-                guard filter.allFiles || !skipped.contains(item.lastPathComponent) else { continue }
-                let children = scan(item, filter: filter, depth: depth + 1, budget: &budget)
-                if filter.allFiles || !children.isEmpty {
-                    folders.append(FileNode(url: item, isDirectory: true, children: children))
-                }
-            } else {
-                let action: FileNode.OpenAction
-                if values.isPackage != true && FileTypes.isSupported(item) {
-                    action = .reader
-                } else {
-                    guard filter.allFiles else { continue }
-                    // Document packages also have the directory execute bit. Let their document app open them.
-                    let executable = values.isApplication == true || (values.isDirectory != true && values.isExecutable == true)
-                    let link = values.isSymbolicLink == true || values.isAliasFile == true
-                    action = executable || link ? .finder : .system
-                }
-                budget -= 1
-                files.append(FileNode(url: item, isDirectory: false, openAction: action))
+                if filter.allFiles { files.append(FileNode(url: item, isDirectory: false, openAction: .finder)) }
             }
         }
         let order: (FileNode, FileNode) -> Bool = { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
