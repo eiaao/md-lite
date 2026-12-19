@@ -6,3 +6,4 @@ dist/
 scripts/notarize.env
 linux/target/
 linux/dist/
+.starlink/runs/
