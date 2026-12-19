@@ -191,7 +191,10 @@ final class Workbench: ObservableObject {
     @Published private(set) var workspace: URL?
     @Published private(set) var workspaceTree: [FileNode] = []
     @Published private(set) var isScanningWorkspace = false
+    /// Nil outside a Git repository.
+    @Published private(set) var gitStatus: GitStatus?
     private var scanTask: Task<Void, Never>?
+    private var gitTask: Task<Void, Never>?
     /// Focus mode belongs to the window: it hides the sidebar, the other pane and every bar.
     @Published var focusMode = false
     /// A window kept above other apps, for reading while you work somewhere else.
@@ -396,21 +399,38 @@ final class Workbench: ObservableObject {
     func setWorkspace(_ url: URL?) {
         workspace = url
         workspaceTree = []
+        gitStatus = nil
         if let url { UserDefaults.standard.set(url.path, forKey: "lastWorkspace") }
         refreshWorkspace()
     }
 
     func refreshWorkspace() {
         scanTask?.cancel()
+        gitTask?.cancel()
         guard let root = workspace else { isScanningWorkspace = false; return }
         let filter = AppPreferences.shared.workspaceFilter
         isScanningWorkspace = true
         scanTask = Task.detached(priority: .userInitiated) { [weak self] in
             let tree = WorkspaceScanner.scan(root, filter: filter)
+            let git = GitStatus.load(at: root)
             await MainActor.run { [weak self] in
                 guard let self, !Task.isCancelled else { return }
                 self.isScanningWorkspace = false
                 if tree != self.workspaceTree { self.workspaceTree = tree }
+                if git != self.gitStatus { self.gitStatus = git }
+            }
+        }
+    }
+
+    /// After a save the tree is unchanged; only the Git state needs a new look.
+    func refreshGitStatus() {
+        guard let root = workspace, !isScanningWorkspace else { return }
+        gitTask?.cancel()
+        gitTask = Task.detached(priority: .utility) { [weak self] in
+            let git = GitStatus.load(at: root)
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled, self.workspace == root else { return }
+                if git != self.gitStatus { self.gitStatus = git }
             }
         }
     }

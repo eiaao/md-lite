@@ -465,7 +465,8 @@ private struct SidebarFiles: View {
                         LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(matches) { hit in
                                 WorkspaceFileRow(store: store, bench: bench, node: hit.file,
-                                                 palette: palette, inset: 0, folder: hit.folder)
+                                                 palette: palette, inset: 0, folder: hit.folder,
+                                                 git: bench.gitStatus?.state(of: hit.file.url, isDirectory: false))
                             }
                         }
                         .padding(.horizontal, 12).padding(.bottom, 8)
@@ -580,7 +581,8 @@ struct WorkspaceSection: View {
                             folderButton(row, inset: inset)
                         } else {
                             WorkspaceFileRow(store: store, bench: bench, node: row.node, palette: palette,
-                                             inset: inset, folder: nil)
+                                             inset: inset, folder: nil,
+                                             git: bench.gitStatus?.state(of: row.node.url, isDirectory: false))
                         }
                     }
                 }
@@ -607,20 +609,27 @@ struct WorkspaceSection: View {
     private func folderButton(_ row: Row, inset: CGFloat) -> some View {
         let node = row.node
         let expanded = row.expanded
+        let git = bench.gitStatus?.state(of: node.url, isDirectory: true)
+        let changed = bench.gitStatus?.containsChanges(node.url) == true
         return Button { withAnimation(.snappy(duration: 0.18)) { expansion[node.url] = !expanded } } label: {
             HStack(spacing: 6) {
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
                     .rotationEffect(.degrees(expanded ? 90 : 0)).foregroundStyle(palette.faint).frame(width: 10)
                     .opacity(node.children?.isEmpty == true ? 0 : 1)
                 Image(systemName: expanded ? "folder" : "folder.fill").font(.system(size: 11)).foregroundStyle(palette.label)
-                Text(node.name).lineLimit(1)
+                Text(node.name).lineLimit(1).foregroundStyle(git?.color(palette) ?? palette.text)
                 Spacer(minLength: 0)
                 TagDots(url: node.url)
+                if changed {
+                    Circle().fill((git ?? .modified).color(palette)).frame(width: 5, height: 5)
+                        .accessibilityLabel(store.t("Contiene cambios"))
+                }
             }
             .font(.system(size: 12.5))
             .padding(.leading, inset + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
         }
         .buttonStyle(SidebarRowStyle(palette: palette))
+        .help(git.map { store.t($0.label) } ?? (changed ? store.t("Contiene cambios") : ""))
         .contextMenu {
             Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
             Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(node.url) }
@@ -640,6 +649,7 @@ private struct WorkspaceFileRow: View {
     let palette: SidebarPalette
     let inset: CGFloat
     let folder: String?
+    let git: GitFileState?
 
     var body: some View {
         let selected = store.fileURL?.standardizedFileURL == node.url.standardizedFileURL
@@ -653,31 +663,38 @@ private struct WorkspaceFileRow: View {
                 if let folder {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(node.name).lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(git?.color(palette) ?? (selected ? store.accentColor : palette.text))
                         if !folder.isEmpty {
                             Text(folder).font(.system(size: 11)).foregroundStyle(palette.label).lineLimit(1).truncationMode(.middle)
                         }
                     }
                 } else {
                     Text(kind == .markdown ? node.url.deletingPathExtension().lastPathComponent : node.name).lineLimit(1)
+                        .foregroundStyle(git?.color(palette) ?? (selected ? store.accentColor : palette.text))
                 }
                 Spacer(minLength: 0)
                 if AppPreferences.shared.isFavorite(node.url) {
                     Image(systemName: "star.fill").font(.system(size: 8.5)).foregroundStyle(Color.yellow.opacity(0.9))
                 }
                 TagDots(url: node.url)
+                if let git, let letter = git.letter {
+                    Text(letter).font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(git.color(palette)).accessibilityLabel(store.t(git.label))
+                }
             }
             .font(.system(size: 12.5, weight: selected ? .medium : .regular))
             .padding(.leading, inset + 6).padding(.trailing, 6).padding(.vertical, 5).contentShape(Rectangle())
         }
         .buttonStyle(SidebarRowStyle(palette: palette, selected: selected, accent: store.accentColor))
 
+        let path = node.url.path + (git.map { " · " + store.t($0.label) } ?? "")
         if node.openAction == .reader {
-            row.help(node.url.path + "\n" + store.t("⌘-clic para abrir en una pestaña nueva"))
+            row.help(path + "\n" + store.t("⌘-clic para abrir en una pestaña nueva"))
                 .onDrag { NSItemProvider(object: node.url as NSURL) }
                 .contextMenu { FileMenu(url: node.url, store: store, bench: bench) }
         } else {
             let title = store.t(node.openAction == .system ? "Abrir con la aplicación predeterminada" : "Mostrar en Finder")
-            row.help(node.url.path + "\n" + title)
+            row.help(path + "\n" + title)
                 .contextMenu {
                     if node.openAction == .system { Button(title) { node.open(from: store) } }
                     Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
@@ -880,5 +897,16 @@ private struct OutlineList: View {
         .help(item.title.count > 32 ? item.title : "")
         .id(item.id)
         // No animation: the highlight moves while you scroll, and each animated frame redraws the whole sidebar.
+    }
+}
+
+extension GitFileState {
+    func color(_ palette: SidebarPalette) -> Color {
+        switch self {
+        case .modified: .orange
+        case .added, .untracked: .green
+        case .conflicted: .red
+        case .ignored: palette.faint
+        }
     }
 }

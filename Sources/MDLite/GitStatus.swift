@@ -1,0 +1,129 @@
+import Foundation
+
+enum GitFileState: Equatable {
+    case modified, added, untracked, conflicted, ignored
+
+    /// The letter shown at the end of a row, as in VS Code. Ignored items are only dimmed.
+    var letter: String? {
+        switch self {
+        case .modified: "M"
+        case .added: "A"
+        case .untracked: "U"
+        case .conflicted: "!"
+        case .ignored: nil
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .modified: "Modificado"
+        case .added: "Añadido"
+        case .untracked: "Sin seguimiento"
+        case .conflicted: "Conflicto"
+        case .ignored: "Ignorado"
+        }
+    }
+
+    /// Maps the two status columns of `git status --porcelain`. Deleted files are not on the tree, so they map to nil.
+    init?(x: Character, y: Character) {
+        switch (x, y) {
+        case ("?", "?"): self = .untracked
+        case ("!", "!"): self = .ignored
+        case ("U", _), (_, "U"), ("A", "A"), ("D", "D"): self = .conflicted
+        case ("A", _), ("C", _): self = .added
+        case ("M", _), ("R", _), ("T", _), (_, "M"), (_, "T"): self = .modified
+        default: return nil
+        }
+    }
+}
+
+/// Git state of the files under the working folder, from one `git status` run.
+struct GitStatus: Equatable {
+    /// Standardized path of the working folder; keys below are relative to it.
+    let base: String
+    /// Untracked and ignored folders are reported once, with a trailing "/", and cover everything inside.
+    let entries: [String: GitFileState]
+    /// Folders that contain a change, including untracked folders themselves.
+    let dirtyFolders: Set<String>
+
+    /// `prefix` is the working folder's path inside the repository (`git rev-parse --show-prefix`),
+    /// because porcelain paths are relative to the repository root.
+    static func parse(_ output: String, prefix: String, base: String) -> GitStatus {
+        var entries: [String: GitFileState] = [:]
+        var dirty: Set<String> = []
+        var fields = output.split(separator: "\0").makeIterator()
+        while let field = fields.next() {
+            let x = field[field.startIndex], y = field[field.index(after: field.startIndex)]
+            // A rename or copy is followed by a field holding the original path.
+            if x == "R" || x == "C" { _ = fields.next() }
+            guard let state = GitFileState(x: x, y: y) else { continue }
+            let path = String(field.dropFirst(3).dropFirst(prefix.count))
+            entries[path] = state
+            guard state != .ignored else { continue }
+            var folder = path.hasSuffix("/") ? String(path.dropLast()) : (path as NSString).deletingLastPathComponent
+            while !folder.isEmpty {
+                guard dirty.insert(folder).inserted else { break }
+                folder = (folder as NSString).deletingLastPathComponent
+            }
+        }
+        return GitStatus(base: base, entries: entries, dirtyFolders: dirty)
+    }
+
+    private func relative(_ url: URL) -> String? {
+        let path = url.standardizedFileURL.path
+        guard path.hasPrefix(base + "/") else { return nil }
+        return String(path.dropFirst(base.count + 1))
+    }
+
+    /// The item's own state, or the state of the nearest untracked or ignored folder around it.
+    func state(of url: URL, isDirectory: Bool) -> GitFileState? {
+        guard var path = relative(url) else { return nil }
+        if let own = entries[isDirectory ? path + "/" : path] { return own }
+        while true {
+            path = (path as NSString).deletingLastPathComponent
+            if path.isEmpty { return nil }
+            if let enclosing = entries[path + "/"] { return enclosing }
+        }
+    }
+
+    func containsChanges(_ folder: URL) -> Bool {
+        relative(folder).map(dirtyFolders.contains) ?? false
+    }
+
+    /// Without the command line tools, /usr/bin/git is a stub that asks to install them on every call,
+    /// so the feature stays off. `xcode-select -p` answers without asking.
+    private static let gitAvailable: Bool = (try? run("/usr/bin/xcode-select", ["-p"])) != nil
+
+    /// Nil when the folder is not inside a Git repository, so the tree looks as it does without Git.
+    static func load(at folder: URL) -> GitStatus? {
+        guard gitAvailable else { return nil }
+        let path = folder.standardizedFileURL.path
+        do {
+            guard let prefix = try run("/usr/bin/git", ["-C", path, "rev-parse", "--show-prefix"]) else { return nil }
+            guard let output = try run("/usr/bin/git", ["-C", path, "status", "--porcelain=v1", "-z", "--ignored", "--", "."]) else {
+                NSLog("MD Lite: git status failed in %@", path)
+                return nil
+            }
+            return parse(output, prefix: prefix.trimmingCharacters(in: .newlines), base: path)
+        } catch {
+            NSLog("MD Lite: %@", error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Standard output, or nil when the command exits with an error.
+    private static func run(_ tool: String, _ arguments: [String]) throws -> String? {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: tool)
+        task.arguments = arguments
+        // A status run must not take the index lock away from a commit running in a terminal.
+        task.environment = ProcessInfo.processInfo.environment.merging(["GIT_OPTIONAL_LOCKS": "0"]) { $1 }
+        let output = Pipe()
+        task.standardOutput = output
+        task.standardError = FileHandle.nullDevice
+        try task.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        return task.terminationStatus == 0 ? String(decoding: data, as: UTF8.self) : nil
+    }
+}

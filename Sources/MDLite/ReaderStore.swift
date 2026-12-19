@@ -724,6 +724,7 @@ final class ReaderStore: ObservableObject {
             lastWritten = source
             isDirty = false
             lastSaved = Date()
+            workbench?.refreshGitStatus()
             return true
         } catch {
             self.error = "\(t("No se pudo guardar")): \(error.localizedDescription)"
