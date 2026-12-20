@@ -69,7 +69,7 @@ struct WorkbenchScene: View {
                 bench.attach(window)
             })
             .onAppear {
-                DocumentRouter.shared.openWindow = { openWindow(value: $0) }
+                DocumentRouter.shared.openWindow = { [openWindow] in openWindow(value: $0) }
                 Session.reopenRemainingWindows()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Session.finishStartup() }
             }

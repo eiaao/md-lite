@@ -123,4 +123,25 @@ final class FolderSwitchTests: XCTestCase {
         XCTAssertEqual(openFiles(bench), ["two.md", "three.md"])
         XCTAssertEqual(bench.focusedStore.fileURL?.lastPathComponent, "two.md")
     }
+
+    func testSavingABackgroundTabKeepsTheSelectionRemembered() {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        bench.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.open(folder("alpha").appendingPathComponent("two.md"), newTab: true)
+        bench.allStores[0].editorDidChange("# alpha one, edited")
+        bench.switchFolder(to: folder("beta"))
+        bench.switchFolder(to: folder("alpha"))
+        XCTAssertEqual(bench.focusedStore.fileURL?.lastPathComponent, "two.md")
+        XCTAssertEqual(try String(contentsOf: folder("alpha").appendingPathComponent("one.md"), encoding: .utf8), "# alpha one, edited")
+    }
+
+    func testClosedWindowLeavesTheRouter() {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        bench.attach(window)
+        XCTAssertTrue(DocumentRouter.shared.workbenches.contains { $0 === bench })
+        window.close()
+        XCTAssertFalse(DocumentRouter.shared.workbenches.contains { $0 === bench }, "a closed window no longer answers for its folder")
+    }
 }

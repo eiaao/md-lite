@@ -248,6 +248,8 @@ final class Workbench: ObservableObject {
                 guard let self else { return }
                 self.allStores.forEach { $0.preserveUnsavedWork() }
                 Session.rememberFolders(of: [self])
+                // A closed window no longer shows its folder, even while something still holds it.
+                DocumentRouter.shared.unregister(self)
                 Session.scheduleSave()
             }
         })
@@ -417,17 +419,26 @@ final class Workbench: ObservableObject {
     func switchFolder(to url: URL?) {
         let leaving = workspace != nil
         if leaving {
-            let focused = focusedStore
+            // Each prompt shows its tab; afterwards every pane shows what it showed before.
+            let selections = panes.map { ($0, $0.selectedID) }
+            let focusedPane = focusedPaneID
+            func restoreSelection() {
+                selections.forEach { pane, id in pane.selectedID = id }
+                focusedPaneID = focusedPane
+            }
             let drafts = allStores.filter { $0.isDirty && $0.fileURL == nil }
             for store in allStores where store.isDirty {
                 focus(store)
                 guard store.confirmDiscard() else {
                     // Drafts answered "Don't Save" stay unsaved, so closing them later still asks.
                     drafts.filter { !$0.isDirty && $0.fileURL == nil }.forEach { $0.keepUnsaved() }
-                    focus(focused)
+                    restoreSelection()
+                    // The tab that stopped the switch stays in front, with its save error if it has one.
+                    focus(store)
                     return
                 }
             }
+            restoreSelection()
             // After the prompts, so a note saved under a name just now is among the tabs kept.
             Session.rememberFolders(of: [self])
             let blank = makeStore()
@@ -545,6 +556,8 @@ final class DocumentRouter {
     }
 
     private var sessionWatchers: [AnyCancellable] = []
+
+    func unregister(_ bench: Workbench) { benches.remove(bench) }
 
     func enqueue(_ urls: [URL]) {
         pending += urls
