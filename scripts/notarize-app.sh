@@ -14,8 +14,8 @@ export MDLITE_SIGNING_IDENTITY ASC_KEY_ID ASC_ISSUER_ID ASC_API_KEY_PATH
 : "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID to your App Store Connect issuer ID}"
 
 KEY_PATH="${ASC_API_KEY_PATH:-$HOME/.app-store-connect/AuthKey_${ASC_KEY_ID}.p8}"
-DMG="${1:-$(ls -t dist/MD-Lite-*.dmg | head -1)}"
-APP="dist/MD Lite CN.app"
+DMG="${1:-$(ls -t dist.noindex/MD-Lite-*.dmg | head -1)}"
+APP="dist.noindex/MD Lite CN.app"
 
 if [ ! -f "$KEY_PATH" ]; then
     echo "App Store Connect key not found: $KEY_PATH" >&2
@@ -25,7 +25,7 @@ fi
 echo "Signing with: $MDLITE_SIGNING_IDENTITY"
 ./scripts/sign-app.sh "$APP"
 ./scripts/build-dmg.sh
-DMG="$(ls -t dist/MD-Lite-*.dmg | head -1)"
+DMG="$(ls -t dist.noindex/MD-Lite-*.dmg | head -1)"
 
 xcrun notarytool submit "$DMG" \
     --key "$KEY_PATH" \
@@ -37,6 +37,6 @@ xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=2 "$APP"
 # Repackage after stapling so the downloadable DMG contains the stapled app.
 MDLITE_SKIP_BUILD=1 ./scripts/build-dmg.sh
-DMG="$(ls -t dist/MD-Lite-*.dmg | head -1)"
+DMG="$(ls -t dist.noindex/MD-Lite-*.dmg | head -1)"
 echo "Notarized application: $APP"
 echo "Notarized disk image: $DMG"

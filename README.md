@@ -206,7 +206,7 @@ git clone -b codex/reading-layout https://github.com/eiaao/md-lite.git
 cd md-lite
 swift test
 ./scripts/build-app.sh
-open "dist/MD Lite CN.app"
+open "dist.noindex/MD Lite CN.app"
 ```
 
 The Windows and Linux app builds with Node 22 and Rust:

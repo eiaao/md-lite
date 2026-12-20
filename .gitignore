@@ -1,9 +1,11 @@
 .build/
 .swiftpm/
 dist/
+dist.noindex/
 .DS_Store
 *.xcodeproj/xcuserdata/
 scripts/notarize.env
 linux/target/
 linux/dist/
-.starlink/runs/
+.starlink/
+.claude/

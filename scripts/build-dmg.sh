@@ -6,12 +6,12 @@ if [ "${MDLITE_SKIP_BUILD:-0}" != "1" ]; then
     ./scripts/build-app.sh
 fi
 
-APP="dist/MD Lite CN.app"
+APP="dist.noindex/MD Lite CN.app"
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 # "universal" when the app runs on both Apple silicon and Intel.
 ARCHS=$(lipo -archs "$APP/Contents/MacOS/MDLite")
 case "$ARCHS" in *arm64*x86_64*|*x86_64*arm64*) ARCH=universal ;; *) ARCH=$ARCHS ;; esac
-DMG="dist/MD-Lite-${VERSION}-${ARCH}.dmg"
+DMG="dist.noindex/MD-Lite-${VERSION}-${ARCH}.dmg"
 STAGING=$(mktemp -d "${TMPDIR:-/tmp}/mdlite-dmg.XXXXXX")
 trap 'rm -rf "$STAGING"' EXIT
 
@@ -44,5 +44,5 @@ cp LICENSE "$STAGING/LICENSE.txt"
 codesign --verify --deep --strict "$STAGING/MD Lite CN.app"
 hdiutil create -volname "MD Lite CN" -srcfolder "$STAGING" -format UDZO -ov "$DMG"
 hdiutil verify "$DMG"
-(cd dist && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
+(cd dist.noindex && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 echo "Disk image created: $DMG"
