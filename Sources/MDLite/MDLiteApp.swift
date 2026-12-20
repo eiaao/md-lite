@@ -176,27 +176,30 @@ struct DocumentColumn: View {
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-            HStack(spacing: 0) {
+            // Drops are taken over the whole pane, outline included, so the side zones stay where they were.
             GeometryReader { geometry in
-                Group {
-                    if store.isBlank {
-                        EmptyTabView(store: store, bench: bench).padding(.top, store.topInset)
-                    } else {
-                        DocumentView(store: store).id(store.id)
+                HStack(spacing: 0) {
+                    Group {
+                        if store.isBlank {
+                            EmptyTabView(store: store, bench: bench).padding(.top, store.topInset)
+                        } else {
+                            DocumentView(store: store).id(store.id)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if showsOutlinePanel {
+                        // Its own identity per document: folds and the filter belong to the document they were made in.
+                        OutlineNavigator(store: store).id(store.id)
+                            .padding(.top, store.topInset)
+                            .frame(width: 260)
+                            .background(alignment: .leading) { Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 1) }
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .overlay { dropOverlay(in: geometry.size) }
-                    .onDrop(of: [.mdliteTab, .fileURL, .url], delegate: PaneDropDelegate(pane: pane, bench: bench, tracker: drop,
-                                                                                  width: geometry.size.width, allowSides: bench.panes.count == 1))
-            }
-            if showsOutlinePanel {
-                OutlineNavigator(store: store)
-                    .padding(.top, store.topInset)
-                    .frame(width: 260)
-                    .background(alignment: .leading) { Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 1) }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .overlay { dropOverlay(in: geometry.size) }
+                .onDrop(of: [.mdliteTab, .fileURL, .url], delegate: PaneDropDelegate(pane: pane, bench: bench, tracker: drop,
+                                                                              width: geometry.size.width, allowSides: bench.panes.count == 1))
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
             // The bars float on Liquid Glass and the document scrolls underneath them.

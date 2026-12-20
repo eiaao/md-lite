@@ -414,7 +414,8 @@ private struct MiddleClick: NSViewRepresentable {
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
                 guard let self, event.buttonNumber == 2, event.window === self.window, !self.isHiddenOrHasHiddenAncestor else { return event }
-                let inside = self.bounds.contains(self.convert(event.locationInWindow, from: nil))
+                // The visible part only: a tab scrolled out of the strip still spans the buttons beside it.
+                let inside = self.visibleRect.contains(self.convert(event.locationInWindow, from: nil))
                 if event.type == .otherMouseDown {
                     self.pressed = inside
                     return inside ? nil : event
