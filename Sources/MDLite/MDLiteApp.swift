@@ -159,6 +159,9 @@ struct DocumentColumn: View {
     /// The outline column beside rendered views; one switch for every window, on by default.
     @AppStorage("outlinePanelVisible") private var outlinePanelVisible = true
     @State private var columnWidth: CGFloat = 0
+    /// The bars' measured height. It belongs to the pane: a tab brought forward under bars of the same
+    /// height gets no new measurement, so it is handed this one.
+    @State private var chromeHeight: CGFloat = 0
     @Namespace private var modeNamespace
     @Environment(\.colorScheme) private var colorScheme
 
@@ -212,6 +215,7 @@ struct DocumentColumn: View {
                     .allowsHitTesting(false)
                 chrome
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        chromeHeight = height
                         if abs(store.topInset - height) > 0.5 { store.topInset = height }
                     }
                     .transition(.opacity)
@@ -221,6 +225,9 @@ struct DocumentColumn: View {
             if !store.focusMode { footer }
         }
         .onChange(of: store.focusMode) { _, focused in if focused { store.topInset = 28 } }
+        .onChange(of: store.id) { _, _ in
+            if !store.focusMode, chromeHeight > 0, abs(store.topInset - chromeHeight) > 0.5 { store.topInset = chromeHeight }
+        }
         .background(paper)
         .simultaneousGesture(TapGesture().onEnded { bench.focus(pane: pane) })
         .overlay(alignment: .topTrailing) { if store.focusMode { FocusExitButton(store: store) } }
