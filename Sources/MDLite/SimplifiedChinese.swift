@@ -58,6 +58,8 @@ extension ReaderLanguage {
         "Arrastra para ajustar el ancho de la barra lateral. Haz doble clic para restablecerlo.": "拖动调整侧边栏宽度，双击恢复默认宽度。",
         "Expandido": "已展开",
         "Contraído": "已折叠",
+        "Mostrar el esquema": "显示文档大纲",
+        "Ocultar el esquema": "隐藏文档大纲",
         "Mostrar barra lateral": "显示侧边栏",
         "Buscar · ⌘F": "查找 · ⌘F",
         "Ver código fuente · ⇧⌘S": "显示源码 · ⇧⌘S",

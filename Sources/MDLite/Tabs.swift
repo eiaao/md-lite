@@ -293,6 +293,7 @@ private struct TabChip: View {
         .overlay(alignment: .leading) {
             if targeted { Capsule().fill(store.accentColor).frame(width: 2.5).padding(.vertical, 4).offset(x: -3.5) }
         }
+        .overlay { MiddleClick { bench.close(store) } }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
@@ -386,5 +387,43 @@ struct PathPopover: View {
         }
         .padding(16)
         .frame(width: 340, alignment: .leading)
+    }
+}
+
+/// Middle-click closes a tab, as in browsers. SwiftUI has no gesture for the middle button and does not
+/// hand those clicks to embedded views, so the tab watches the window's middle-button events itself.
+/// The view takes no clicks of its own; left clicks, drags and the menu go to the tab as before.
+private struct MiddleClick: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Catcher { Catcher() }
+    func updateNSView(_ view: Catcher, context: Context) { view.action = action }
+
+    final class Catcher: NSView {
+        var action: () -> Void = {}
+        private var monitor: Any?
+        /// Pressed over this tab; released over it too, like a button, closes it.
+        private var pressed = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
+                guard let self, event.buttonNumber == 2, event.window === self.window, !self.isHiddenOrHasHiddenAncestor else { return event }
+                let inside = self.bounds.contains(self.convert(event.locationInWindow, from: nil))
+                if event.type == .otherMouseDown {
+                    self.pressed = inside
+                    return inside ? nil : event
+                }
+                defer { self.pressed = false }
+                guard self.pressed, inside else { return event }
+                self.action()
+                return nil
+            }
+        }
     }
 }

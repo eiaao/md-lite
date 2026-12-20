@@ -717,20 +717,17 @@ private struct WorkspaceFileRow: View {
     }
 }
 
-/// "On this page" navigator: collapsible heading tree with a reading rail and scroll tracking.
+/// "On this page" column: collapsible heading tree with a reading rail and scroll tracking.
 struct OutlineNavigator: View {
     @ObservedObject var store: ReaderStore
     @Environment(\.colorScheme) private var colorScheme
-    @State private var contentHeight: CGFloat = 360
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 OutlineList(store: store, tracker: store.tracker, palette: SidebarPalette(scheme: colorScheme), proxy: proxy)
                     .padding(10)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
-            .frame(width: 288, height: min(contentHeight, 360))
         }
     }
 }
@@ -740,7 +737,6 @@ private struct OutlineList: View {
     @ObservedObject var tracker: ReadingTracker
     let palette: SidebarPalette
     let proxy: ScrollViewProxy
-    @Environment(\.dismiss) private var dismiss
     @State private var followWork: DispatchWorkItem?
     @State private var collapsed = Set<Int>()
     @State private var filter = ""
@@ -898,10 +894,7 @@ private struct OutlineList: View {
                 .fill(active ? palette.active(store.accentColor) : (hovered == item.id ? palette.hover : .clear))
         }
         .contentShape(Rectangle())
-        .onTapGesture {
-            store.navigate(item)
-            dismiss()
-        }
+        .onTapGesture { store.navigate(item) }
         .onHover { inside in hovered = inside ? item.id : (hovered == item.id ? nil : hovered) }
         // Only long titles need a tooltip; each one is a tracking area AppKit refreshes on every change.
         .help(item.title.count > 32 ? item.title : "")

@@ -84,6 +84,8 @@ enum ReaderLanguage {
         "Arrastra para ajustar el ancho de la barra lateral. Haz doble clic para restablecerlo.": "Drag to resize the sidebar. Double-click to reset.",
         "Expandido": "Expanded",
         "Contraído": "Collapsed",
+        "Mostrar el esquema": "Show Outline",
+        "Ocultar el esquema": "Hide Outline",
         "Mostrar barra lateral": "Show Sidebar",
         "Buscar · ⌘F": "Find · ⌘F",
         "Ver código fuente · ⇧⌘S": "Show Source · ⇧⌘S",

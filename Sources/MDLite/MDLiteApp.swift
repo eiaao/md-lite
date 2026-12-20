@@ -156,7 +156,9 @@ struct DocumentColumn: View {
     let showSidebar: Bool
     @StateObject private var drop = DropTracker()
     @State private var showPath = false
-    @State private var showOutline = false
+    /// The outline column beside rendered views; one switch for every window, on by default.
+    @AppStorage("outlinePanelVisible") private var outlinePanelVisible = true
+    @State private var columnWidth: CGFloat = 0
     @Namespace private var modeNamespace
     @Environment(\.colorScheme) private var colorScheme
 
@@ -165,11 +167,16 @@ struct DocumentColumn: View {
     /// Tabs get their own row once there is more than one document in the window.
     private var showTabRow: Bool { pane.tabs.count > 1 || bench.panes.count > 1 }
     private var isLastPane: Bool { bench.panes.last === pane || store.focusMode }
+    /// Markdown outline for rendered views (Reading, Editor, the right half of Split).
+    private var offersOutline: Bool { !store.isBlank && store.kind.isMarkdown && store.mode != .source }
+    /// Below 600 pt the text would be squeezed under about 340 pt, so the column steps aside without changing the switch.
+    private var showsOutlinePanel: Bool { outlinePanelVisible && offersOutline && !store.focusMode && columnWidth >= 600 }
 
     var body: some View {
 
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
+            HStack(spacing: 0) {
             GeometryReader { geometry in
                 Group {
                     if store.isBlank {
@@ -183,6 +190,15 @@ struct DocumentColumn: View {
                     .onDrop(of: [.mdliteTab, .fileURL, .url], delegate: PaneDropDelegate(pane: pane, bench: bench, tracker: drop,
                                                                                   width: geometry.size.width, allowSides: bench.panes.count == 1))
             }
+            if showsOutlinePanel {
+                OutlineNavigator(store: store)
+                    .padding(.top, store.topInset)
+                    .frame(width: 260)
+                    .background(alignment: .leading) { Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 1) }
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnWidth = $0 }
             // The bars float on Liquid Glass and the document scrolls underneath them.
             if !store.focusMode {
                 // Scroll edge effect: text fades as it slides under the bars, as in Safari and Notes.
@@ -334,12 +350,11 @@ struct DocumentColumn: View {
                     }
                     toolButton("arrow.up.left.and.arrow.down.right", label: store.t("Modo enfoque") + " · ⇧⌘F") { store.toggleFocus() }
                     toolButton("magnifyingglass", label: store.t("Buscar · ⌘F")) { store.find(.showFindInterface) }
-                    if store.kind.isMarkdown {
-                        toolButton("list.bullet.indent", label: store.t("EN ESTA PÁGINA")) { showOutline = true }
-                            .popover(isPresented: $showOutline, arrowEdge: .top) {
-                                OutlineNavigator(store: store)
-                                    .onDisappear { showOutline = false }
-                            }
+                    if offersOutline {
+                        toolButton("list.bullet.indent", label: outlinePanelVisible ? store.t("Ocultar el esquema") : store.t("Mostrar el esquema"),
+                                   active: outlinePanelVisible) {
+                            withAnimation(.snappy(duration: 0.2)) { outlinePanelVisible.toggle() }
+                        }
                     }
                 }
                 .padding(2)
