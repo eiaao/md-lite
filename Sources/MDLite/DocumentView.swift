@@ -110,6 +110,12 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
     private var restyleWork: DispatchWorkItem?
     private var spyScheduled = false
     private var syncScheduled = false
+    /// The comparison each view is marked from, and for the reading view also the render.
+    private var editorMarked: GitLineResult?
+    private var readerMarked: (result: GitLineResult, render: Int)?
+    /// Placing marks runs off the main thread; only the latest placement is shown.
+    private var editorMarksRequest = 0
+    private var readerMarksRequest = 0
 
     init(store: ReaderStore) {
         self.store = store
@@ -220,6 +226,8 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
             store.didReplaceDocument = false
         }
         if mode != store.mode { switchMode(to: store.mode) }
+        if store.gitStale { store.refreshGitLines(base: true) }
+        updateLineMarks()
         if scrollRequest != store.scrollRequest.id {
             scrollRequest = store.scrollRequest.id
             performScroll(store.scrollRequest)
@@ -369,6 +377,58 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
         guard !applying, notification.object as? NSTextView === editor else { return }
         store.editorDidChange(editor.string)
         if mode != .read { scheduleRestyle() }
+    }
+
+    /// Places the latest comparison beside the editor and the reading view, each only while it shows the text
+    /// version the comparison read. Until then the earlier marks stay where they were.
+    private func updateLineMarks() {
+        let result = store.prefs.showsLineChanges ? store.lineChanges : nil
+        guard let result else {
+            editorMarked = nil
+            readerMarked = nil
+            editorMarksRequest += 1
+            readerMarksRequest += 1
+            editor.lineChanges = []
+            reader.lineChanges = []
+            return
+        }
+        if result.textVersion == store.textVersion, result != editorMarked {
+            editorMarked = result
+            editorMarksRequest += 1
+            let request = editorMarksRequest, text = store.source
+            Task.detached(priority: .utility) { [weak self] in
+                let lines = TextLines(text)
+                let marks = result.changes.map { LineMark(kind: $0.kind, range: lines.characters(of: $0)) }
+                await MainActor.run { [weak self] in
+                    guard let self, self.editorMarksRequest == request else { return }
+                    self.editor.lineChanges = marks
+                }
+            }
+        }
+        // Markdown is marked by block; plain text and logs read exactly as their source, so by line.
+        // Code and tables are reformatted for reading, so they get no marks.
+        let kind = store.kind
+        if result.textVersion == store.renderedTextVersion, readerMarked?.result != result || readerMarked?.render != renderVersion {
+            readerMarked = (result, renderVersion)
+            readerMarksRequest += 1
+            let request = readerMarksRequest, rendered = store.rendered
+            let text = rendered.source, blocks = rendered.blocks, renderedLength = rendered.text.length
+            Task.detached(priority: .utility) { [weak self] in
+                let lines = TextLines(text)
+                let marks: [LineMark]
+                if kind.isMarkdown {
+                    marks = LineDiff.blockMarks(result.changes, lines: lines, blocks: blocks, renderedLength: renderedLength)
+                } else if kind == .text || kind == .log {
+                    marks = result.changes.map { LineMark(kind: $0.kind, range: lines.characters(of: $0)) }
+                } else {
+                    marks = []
+                }
+                await MainActor.run { [weak self] in
+                    guard let self, self.readerMarksRequest == request else { return }
+                    self.reader.lineChanges = marks
+                }
+            }
+        }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {

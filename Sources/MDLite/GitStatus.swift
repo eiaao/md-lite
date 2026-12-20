@@ -103,7 +103,7 @@ struct GitStatus: Equatable {
 
     /// Without the command line tools, /usr/bin/git is a stub that asks to install them on every call,
     /// so the feature stays off. `xcode-select -p` answers without asking.
-    private static let gitAvailable: Bool = (try? run("/usr/bin/xcode-select", ["-p"])) != nil
+    static let gitAvailable: Bool = (try? run("/usr/bin/xcode-select", ["-p"])) != nil
 
     /// Nil when the folder is not inside a Git repository, so the tree looks as it does without Git.
     static func load(at folder: URL) -> GitStatus? {
@@ -111,8 +111,8 @@ struct GitStatus: Equatable {
         // The tree lists children under their real path, so a working folder reached through a symlink is resolved first.
         let path = folder.resolvingSymlinksInPath().standardizedFileURL.path
         do {
-            guard let prefix = try run("/usr/bin/git", ["-C", path, "rev-parse", "--show-prefix"]) else { return nil }
-            guard let output = try run("/usr/bin/git", ["-C", path, "status", "--porcelain=v1", "-z", "--ignored",
+            guard let prefix = try run("/usr/bin/git", ["-c", "core.fsmonitor=false", "-C", path, "rev-parse", "--show-prefix"]) else { return nil }
+            guard let output = try run("/usr/bin/git", ["-c", "core.fsmonitor=false", "-C", path, "status", "--porcelain=v1", "-z", "--ignored",
                                                        // Pinned so a user's status.showUntrackedFiles cannot hide untracked files;
                                                        // edits inside a submodule belong to that repository.
                                                        "--untracked-files=normal", "--ignore-submodules=dirty", "--", "."]) else {
@@ -127,7 +127,7 @@ struct GitStatus: Equatable {
     }
 
     /// Standard output, or nil when the command exits with an error.
-    private static func run(_ tool: String, _ arguments: [String]) throws -> String? {
+    static func run(_ tool: String, _ arguments: [String]) throws -> String? {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: tool)
         task.arguments = arguments

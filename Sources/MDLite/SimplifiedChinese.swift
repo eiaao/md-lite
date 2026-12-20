@@ -23,6 +23,8 @@ extension ReaderLanguage {
         "Conflicto": "冲突",
         "Ignorado": "已忽略",
         "Contiene cambios": "包含变更",
+        "Cambios de Git": "Git 变更",
+        "Marca las líneas añadidas, modificadas o eliminadas respecto a la versión preparada en Git": "标出相对 Git 暂存区新增、修改和删除的行",
         "Visitar GitHub y dejar una estrella": "访问 GitHub 并给项目加星",
         "Asociar archivos Markdown": "设为 Markdown 默认应用",
         "No se pudo asociar Markdown": "无法设置 Markdown 默认应用",

@@ -27,6 +27,8 @@ final class AppPreferences: ObservableObject {
         }
     }
     @Published var alwaysLoadRemoteImages: Bool { didSet { defaults.set(alwaysLoadRemoteImages, forKey: "alwaysLoadRemoteImages") } }
+    /// Mark lines that differ from the version staged in Git beside the editor text.
+    @Published var showsLineChanges: Bool { didSet { defaults.set(showsLineChanges, forKey: "showsLineChanges") } }
     /// Check, download and install updates on their own.
     @Published var automaticUpdates: Bool { didSet { defaults.set(automaticUpdates, forKey: "automaticUpdates") } }
     @Published private(set) var recent: [URL]
@@ -49,6 +51,7 @@ final class AppPreferences: ObservableObject {
         workspaceFilter = WorkspaceFilter(allFiles: defaults.bool(forKey: "workspaceAllFiles"),
                                           showHidden: defaults.bool(forKey: "workspaceShowHidden"))
         alwaysLoadRemoteImages = defaults.bool(forKey: "alwaysLoadRemoteImages")
+        showsLineChanges = defaults.object(forKey: "showsLineChanges") as? Bool ?? true
         automaticUpdates = defaults.object(forKey: "automaticUpdates") as? Bool ?? defaults.object(forKey: "checkForUpdates") as? Bool ?? true
         recent = (defaults.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }
         recentFolders = (defaults.stringArray(forKey: "recentFolders") ?? []).map { URL(fileURLWithPath: $0, isDirectory: true) }

@@ -15,15 +15,22 @@ struct OutlineItem: Identifiable, Equatable {
 struct RenderedDocument {
     let text: NSAttributedString
     let outline: [OutlineItem]
-    /// Sorted pairs mapping source offsets to rendered offsets, one per rendered block.
-    var blocks: [(source: Int, rendered: Int)] = []
+    /// The text it was rendered from. The source moves on while you type; the render catches up later.
+    var source = ""
+    /// One entry per rendered block, in source order: where it is in the Markdown source and in the rendered text.
+    var blocks: [RenderedBlock] = []
     var remoteImages: [URL] = []
 
     func renderedOffset(forSource offset: Int) -> Int {
         guard var best = blocks.first else { return 0 }
-        for block in blocks { if block.source <= offset { best = block } else { break } }
-        return best.rendered
+        for block in blocks { if block.source.location <= offset { best = block } else { break } }
+        return best.rendered.location
     }
+}
+
+struct RenderedBlock: Equatable {
+    let source: NSRange
+    let rendered: NSRange
 }
 
 /// CommonMark + GitHub Flavored Markdown rendered to native attributed text. No browser runtime.
@@ -74,7 +81,7 @@ final class MarkdownRenderer {
 
     private var output = NSMutableAttributedString()
     private var outline: [OutlineItem] = []
-    private var blocks: [(source: Int, rendered: Int)] = []
+    private var blocks: [RenderedBlock] = []
     private var remote: [URL] = []
     private var map = SourceMap("")
     private var source: NSString = ""
@@ -106,12 +113,15 @@ final class MarkdownRenderer {
         if let front = GFM.frontMatter(in: text) {
             parseText = front.masked
             renderCodeBox(front.yaml, language: "yaml", label: "front matter", Context())
-            blocks.append((0, 0))
+            // Front matter is masked as empty lines, one per line it had; blank lines after it count too, which no other block owns.
+            let lines = front.masked.prefix { $0 == "\n" }.count
+            let length = (text.components(separatedBy: "\n").prefix(lines).joined(separator: "\n") as NSString).length
+            blocks.append(RenderedBlock(source: NSRange(location: 0, length: length), rendered: NSRange(location: 0, length: output.length)))
         }
         let document = Document(parsing: parseText, options: [.disableSmartOpts])
         for child in document.children { block(child, Context()) }
         while !html.isEmpty { closeHTMLFrame(Context()) }
-        return RenderedDocument(text: output.copy() as! NSAttributedString, outline: outline, blocks: blocks, remoteImages: remote)
+        return RenderedDocument(text: output.copy() as! NSAttributedString, outline: outline, source: text, blocks: blocks, remoteImages: remote)
     }
 
     /// A file that is not Markdown, shown as it is: code in a highlighted block, text and logs as written.
@@ -140,8 +150,8 @@ final class MarkdownRenderer {
             style.paragraphSpacing = 0
             append(text, [.font: font, .foregroundColor: Context().color, .paragraphStyle: style])
         }
-        blocks.append((0, 0))
-        return RenderedDocument(text: output.copy() as! NSAttributedString, outline: [], blocks: blocks)
+        blocks.append(RenderedBlock(source: NSRange(location: 0, length: 0), rendered: NSRange(location: 0, length: 0)))
+        return RenderedDocument(text: output.copy() as! NSAttributedString, outline: [], source: text, blocks: blocks)
     }
 
     // MARK: Output helpers
@@ -192,8 +202,9 @@ final class MarkdownRenderer {
 
     private func mark(_ node: Markup, from start: Int) {
         guard capturing == 0, output.length > start, let range = map.range(node.range) else { return }
-        output.addAttribute(.mdSource, value: range.location, range: NSRange(location: start, length: output.length - start))
-        blocks.append((range.location, start))
+        let rendered = NSRange(location: start, length: output.length - start)
+        output.addAttribute(.mdSource, value: range.location, range: rendered)
+        blocks.append(RenderedBlock(source: range, rendered: rendered))
     }
 
     private func addDecoration(_ decoration: MDBlockDecoration, over range: NSRange) {

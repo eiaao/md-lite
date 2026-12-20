@@ -62,6 +62,9 @@ struct WorkbenchView: View {
             prefs.refreshDefaultApp()
             prefs.forgetCachedTags()
             bench.refreshWorkspace()
+            // Staging and committing happen in other apps. Hidden tabs reread the index when they are shown.
+            bench.allStores.forEach { $0.gitStale = true }
+            bench.panes.forEach { $0.selected.refreshGitLines(base: true) }
         }
     }
 
@@ -477,6 +480,7 @@ struct DocumentColumn: View {
             Text("·")
             ProgressLabel(tracker: store.progressTracker)
             Spacer()
+            if store.isGitTracked { lineChangesToggle }
             saveStatus
             Circle().fill(store.accentColor.opacity(0.65)).frame(width: 4, height: 4)
             Text(modeLabel).tracking(1.1)
@@ -484,6 +488,19 @@ struct DocumentColumn: View {
         }.font(.system(size: 9.5)).foregroundStyle(.tertiary)
             .padding(.horizontal, 24).frame(height: 30)
             .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.05)).frame(height: 1) }
+    }
+
+    /// Turns the Git change marks beside the editor on or off for every window.
+    private var lineChangesToggle: some View {
+        let on = store.prefs.showsLineChanges
+        return Button { store.prefs.showsLineChanges.toggle() } label: {
+            Label(store.t("Cambios de Git"), systemImage: "plusminus").labelStyle(.titleAndIcon)
+                .foregroundStyle(on ? AnyShapeStyle(store.accentColor) : AnyShapeStyle(.tertiary))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(store.t("Marca las líneas añadidas, modificadas o eliminadas respecto a la versión preparada en Git"))
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     @ViewBuilder private var saveStatus: some View {

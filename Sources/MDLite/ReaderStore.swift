@@ -38,8 +38,43 @@ final class ReaderStore: ObservableObject {
     let prefs: AppPreferences
 
     /// Markdown source of the open document. Not published: the editor owns typing.
-    private(set) var source = welcomeMarkdown
-    @Published var fileURL: URL?
+    private(set) var source = welcomeMarkdown { didSet { textVersion += 1; scheduleLineChanges() } }
+    /// Bumped whenever the text changes, by typing or by replacing it. A Git comparison or a render applies to the
+    /// version it read; two texts that look the same compare equal as Strings even when their bytes differ.
+    private(set) var textVersion = 0
+    /// The text version `rendered` was made from.
+    private(set) var renderedTextVersion = -1
+    @Published var fileURL: URL? {
+        didSet {
+            guard fileURL != oldValue else { return }
+            forgetGitLines()
+            // After the caller has put the new file's text in place.
+            DispatchQueue.main.async { [weak self] in self?.refreshGitLines(base: true) }
+        }
+    }
+
+    // MARK: Git line changes
+
+    /// Whether the file is in the Git index; the footer offers the change marks only then.
+    @Published private(set) var isGitTracked = false
+    /// The latest comparison with the staged text, and the text version it describes.
+    @Published private(set) var lineChanges: GitLineResult?
+    /// The staged text, read only while the marks are on.
+    private var stagedContent: Data?
+    /// Where the shown end of a long log starts in its file, and how long the file was when it was read.
+    private var logWindow: (readLength: Int, tailStart: Int)?
+    /// One Git job per document at a time. A reread of the index asked for meanwhile runs right after it;
+    /// text typed meanwhile is compared once typing pauses.
+    private var gitJobRunning = false
+    private var gitNeedsBase = false
+    /// Bumped when the file or the switch changes, so a job started before cannot publish.
+    private var gitGeneration = 0
+    /// Set when the app comes back to the front; a tab that was hidden then rereads the index when it is shown.
+    var gitStale = false
+    /// How long typing has to pause before the text is compared again.
+    var lineChangesDelay: TimeInterval = 1
+    private var lineChangesWork: DispatchWorkItem?
+    private var showsLineChanges: Bool
     private var localKind: DocumentKind = .text
     /// A document read from the web. Read-only; "Save a Copy" keeps it.
     @Published private(set) var remoteURL: URL?
@@ -199,6 +234,7 @@ final class ReaderStore: ObservableObject {
     init(preferences: AppPreferences? = nil) {
         let preferences = preferences ?? .shared
         prefs = preferences
+        showsLineChanges = preferences.showsLineChanges
         remoteImagesAllowed = preferences.alwaysLoadRemoteImages
         MermaidRenderer.shared.onUpdate = { NotificationCenter.default.post(name: .mermaidDidRender, object: nil) }
         MathRenderer.shared.onUpdate = { NotificationCenter.default.post(name: .mermaidDidRender, object: nil) }
@@ -224,6 +260,12 @@ final class ReaderStore: ObservableObject {
 
     /// Re-renders when a preference that affects the page changed.
     private func applyPreferences() {
+        if showsLineChanges != prefs.showsLineChanges {
+            showsLineChanges = prefs.showsLineChanges
+            // Same file: it stays tracked, so the switch stays in the footer.
+            forgetGitLines(keepingTracked: true)
+            refreshGitLines(base: true)
+        }
         if prefs.alwaysLoadRemoteImages, !remoteImagesAllowed { remoteImagesAllowed = true; loadRemoteImages() }
         if isWelcome, !isBlank, !isDirty, welcomeLanguage != prefs.resolvedLanguage {
             welcomeLanguage = prefs.resolvedLanguage
@@ -307,11 +349,12 @@ final class ReaderStore: ObservableObject {
         guard url != fileURL || !isDirty else { return }
         guard confirmDiscard() else { return }
         do {
-            let text = try readFile(url)
+            let (text, window) = try readFile(url)
             reloadWork?.cancel()
             isPastedDocument = false
             isNewNote = false
             localKind = FileTypes.kind(of: url, source: text)
+            logWindow = window
             fileURL = url
             remoteURL = nil
             lastWritten = text
@@ -329,7 +372,8 @@ final class ReaderStore: ObservableObject {
         }
     }
 
-    private func readFile(_ url: URL) throws -> String {
+    /// The file's text. For a long log only its end, starting at a line, with where that is in the file.
+    private func readFile(_ url: URL) throws -> (text: String, logWindow: (readLength: Int, tailStart: Int)?) {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         let size = values.fileSize ?? Int.max
         guard values.isRegularFile == true else { throw ReaderError.tooLarge }
@@ -337,16 +381,22 @@ final class ReaderStore: ObservableObject {
         if FileTypes.kind(of: url) == .log, size > Self.logTail {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
-            try handle.seek(toOffset: UInt64(size - Self.logTail))
-            let data = try handle.readToEnd() ?? Data()
-            var text = String(decoding: data, as: UTF8.self)
-            if let firstBreak = text.firstIndex(of: "\n") { text = String(text[text.index(after: firstBreak)...]) }
-            return text
+            let offset = size - Self.logTail
+            try handle.seek(toOffset: UInt64(offset))
+            var data = try handle.readToEnd() ?? Data()
+            let readLength = offset + data.count
+            // The cut is moved past the first LF byte, so the shown text starts at a line (CR LF counts as one character in Swift).
+            var tailStart = offset
+            if let newline = data.firstIndex(of: 0x0A) {
+                tailStart = offset + (newline - data.startIndex) + 1
+                data = data[(newline + 1)...]
+            }
+            return (String(decoding: data, as: UTF8.self), (readLength, tailStart))
         }
         guard size <= 5_000_000 else { throw ReaderError.tooLarge }
         let data = try Data(contentsOf: url)
         guard let text = FileTypes.decodeText(data) else { throw ReaderError.invalidText }
-        return text
+        return (text, nil)
     }
 
     private static let logTail = 2_000_000
@@ -620,6 +670,7 @@ final class ReaderStore: ObservableObject {
         let mathSize = fontSize
         renderer.math = { tex, display in MathRenderer.shared.result(for: tex, display: display, dark: dark, size: mathSize) }
         rendered = kind.isMarkdown ? renderer.render(source) : renderer.render(file: source, kind: kind)
+        renderedTextVersion = textVersion
         renderVersion += 1
         wordCount = resolvedLanguage == "zh-Hans" ? chineseReadingCount : source.split(whereSeparator: { $0.isWhitespace }).count
         lineCount = source.isEmpty ? 0 : source.reduce(into: 1) { if $1 == "\n" { $0 += 1 } }
@@ -754,9 +805,11 @@ final class ReaderStore: ObservableObject {
 
     private func loadFromDisk(_ url: URL, force: Bool = false) {
         do {
-            let updated = try readFile(url)
+            let (updated, window) = try readFile(url)
             watch(url)
+            // This app's own saves come back here too; only a change from outside counts.
             if !force && (updated == lastWritten || updated == source || isDirty) { return }
+            logWindow = window
             lastWritten = updated
             let top = currentHeading
             let following = kind == .log && followsEnd
@@ -767,6 +820,8 @@ final class ReaderStore: ObservableObject {
             renderNow()
             currentHeading = top
             if following { scrollRequest = ScrollRequest(id: scrollRequest.id + 1, target: .bottom) }
+            // A change from outside, such as a checkout, often moves the index too.
+            refreshGitLines(base: true)
         } catch { self.error = "\(t("No se pudo actualizar el documento.")) \(errorMessage(error))" }
     }
 
@@ -792,6 +847,68 @@ final class ReaderStore: ObservableObject {
         source.setCancelHandler { Darwin.close(fd) }
         watcher = source
         source.resume()
+    }
+
+    /// Compares the text with the staged one again once typing has paused, whatever changed the text.
+    private func scheduleLineChanges() {
+        lineChangesWork?.cancel()
+        guard showsLineChanges else { return }
+        let work = DispatchWorkItem { [weak self] in self?.refreshGitLines(base: false) }
+        lineChangesWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + lineChangesDelay, execute: work)
+    }
+
+    private func forgetGitLines(keepingTracked: Bool = false) {
+        gitGeneration += 1
+        lineChangesWork?.cancel()
+        stagedContent = nil
+        if isGitTracked, !keepingTracked { isGitTracked = false }
+        if lineChanges != nil { lineChanges = nil }
+    }
+
+    /// Runs when a file is opened or changes on disk, when the switch changes, when the app comes back to the front
+    /// (staging and committing happen elsewhere), and after typing pauses. `base` rereads the index first.
+    /// While the marks are off only whether the file is tracked is checked, so the footer can offer the switch.
+    func refreshGitLines(base: Bool) {
+        if base { gitNeedsBase = true; gitStale = false }
+        guard !gitJobRunning, let url = fileURL else { return }
+        let enabled = showsLineChanges, fetch = gitNeedsBase
+        guard fetch || (enabled && stagedContent != nil && lineChanges?.textVersion != textVersion) else { return }
+        gitNeedsBase = false
+        gitJobRunning = true
+        let generation = gitGeneration, version = textVersion, staged = stagedContent
+        let current: LineDiffSource = logWindow.map { .logFile(url, readLength: $0.readLength, tailStart: $0.tailStart) } ?? .text(source)
+        Task.detached(priority: .utility) { [weak self] in
+            await GitLineQueue.shared.acquire()
+            var tracked: Bool?
+            var base = staged
+            var changes: [LineChange]?
+            // The tab may have closed, or the file or the switch changed, while this waited for its turn.
+            // gitAvailable is checked here, off the main thread: its first read waits for a process, and a wait on
+            // the main thread runs queued blocks that would read it again before it is set.
+            if GitStatus.gitAvailable, await MainActor.run(body: { [weak self] in self?.gitGeneration == generation }) {
+                if fetch {
+                    if enabled { base = GitLines.stagedContent(of: url) } else { base = nil }
+                    tracked = enabled ? base != nil : GitLines.isTracked(url)
+                }
+                changes = enabled ? base.flatMap { GitLines.changes(base: $0, current: current) } : nil
+            }
+            await GitLineQueue.shared.release()
+            await MainActor.run { [weak self, base, tracked] in
+                guard let self else { return }
+                self.gitJobRunning = false
+                if generation == self.gitGeneration {
+                    if let tracked, tracked != self.isGitTracked { self.isGitTracked = tracked }
+                    if fetch { self.stagedContent = base }
+                    if let changes, version == self.textVersion { self.lineChanges = GitLineResult(textVersion: version, changes: changes) }
+                }
+                if self.gitNeedsBase {
+                    self.refreshGitLines(base: false)
+                } else if version != self.textVersion {
+                    self.scheduleLineChanges()
+                }
+            }
+        }
     }
 
     // MARK: Modes and navigation

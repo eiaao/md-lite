@@ -345,6 +345,10 @@ final class MDTextView: NSTextView {
     }
     var onOpenLink: ((URL) -> Void)?
     var localize: (String) -> String = { $0 }
+    /// Lines that differ from the version staged in Git, marked in the margin left of the text as in VS Code.
+    var lineChanges: [LineMark] = [] {
+        didSet { if lineChanges != oldValue { setNeedsDisplay(NSRect(x: 0, y: 0, width: textContainerOrigin.x, height: bounds.height)) } }
+    }
     var onFocus: (() -> Void)?
 
     override func becomeFirstResponder() -> Bool {
@@ -406,6 +410,59 @@ final class MDTextView: NSTextView {
     override func scrollToVisible(_ rect: NSRect) -> Bool {
         if resizing > 0 && !isEditable { return false }
         return super.scrollToVisible(rect)
+    }
+
+    override func drawBackground(in rect: NSRect) {
+        super.drawBackground(in: rect)
+        guard !lineChanges.isEmpty, let layout = layoutManager, let container = textContainer, let storage = textStorage else { return }
+        let origin = textContainerOrigin
+        // The rect may be only the margin, outside every line fragment, so the lines are found by height alone.
+        let band = NSRect(x: 0, y: rect.minY - origin.y, width: container.size.width, height: rect.height)
+        let visible = layout.characterRange(forGlyphRange: layout.glyphRange(forBoundingRect: band, in: container), actualGlyphRange: nil)
+        let x = origin.x - 6
+        for change in lineChanges {
+            // A deletion at the very end touches the end of the visible range, so the comparison includes it.
+            guard change.range.location <= NSMaxRange(visible), NSMaxRange(change.range) >= visible.location else { continue }
+            // Only the visible part of a long change is laid out.
+            let start = max(change.range.location, visible.location)
+            let shown = NSRange(location: start, length: max(0, min(NSMaxRange(change.range), NSMaxRange(visible)) - start))
+            // A bar that only touches the visible range belongs to a line outside it.
+            if change.kind != .deleted, change.range.length > 0, shown.length == 0 { continue }
+            let lines = lineRect(for: change.kind == .deleted || change.range.length == 0 ? change.range : shown,
+                                 layout: layout, container: container, length: storage.length)
+            switch change.kind {
+            case .added, .modified:
+                (change.kind == .added ? NSColor.systemGreen : NSColor.systemBlue).withAlphaComponent(0.8).setFill()
+                NSRect(x: x, y: origin.y + lines.minY, width: 3, height: lines.height).fill()
+            case .deleted:
+                // A small triangle on the boundary where the lines were, or under the last line when they ended the file.
+                let y = origin.y + (change.range.location < storage.length || !layout.extraLineFragmentRect.isEmpty ? lines.minY : lines.maxY)
+                let triangle = NSBezierPath()
+                triangle.move(to: NSPoint(x: x, y: y - 4))
+                triangle.line(to: NSPoint(x: x + 5, y: y))
+                triangle.line(to: NSPoint(x: x, y: y + 4))
+                triangle.close()
+                NSColor.systemRed.withAlphaComponent(0.85).setFill()
+                triangle.fill()
+            }
+        }
+    }
+
+    /// The line fragments covering `range`, in container coordinates. An empty line at the very end of the text
+    /// has no characters, only the extra line fragment.
+    private func lineRect(for range: NSRange, layout: NSLayoutManager, container: NSTextContainer, length: Int) -> NSRect {
+        if range.location >= length {
+            let extra = layout.extraLineFragmentRect
+            if !extra.isEmpty { return extra }
+            guard length > 0 else { return .zero }
+            return layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: length - 1), effectiveRange: nil)
+        }
+        // An empty line is its newline character.
+        let characters = NSRange(location: range.location, length: max(1, range.length))
+        let glyphs = layout.glyphRange(forCharacterRange: characters, actualCharacterRange: nil)
+        var rect = NSRect.null
+        layout.enumerateLineFragments(forGlyphRange: glyphs) { fragment, used, _, _, _ in rect = rect.union(NSRect(x: fragment.minX, y: used.minY, width: fragment.width, height: used.height)) }
+        return rect
     }
 
     func updateInsets() {

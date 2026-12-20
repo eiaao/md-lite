@@ -49,6 +49,8 @@ enum ReaderLanguage {
         "Conflicto": "Conflict",
         "Ignorado": "Ignored",
         "Contiene cambios": "Contains changes",
+        "Cambios de Git": "Git changes",
+        "Marca las líneas añadidas, modificadas o eliminadas respecto a la versión preparada en Git": "Mark lines added, changed or deleted since the version staged in Git",
         "Visitar GitHub y dejar una estrella": "Visit GitHub and leave a star",
         "Asociar archivos Markdown": "Set as Markdown app",
         "No se pudo asociar Markdown": "Unable to associate Markdown",
