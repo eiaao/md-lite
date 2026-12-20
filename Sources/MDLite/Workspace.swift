@@ -265,6 +265,19 @@ final class Workbench: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Which tab each pane shows, and which pane has focus.
+    struct Selection {
+        fileprivate let tabs: [(Pane, UUID)]
+        fileprivate let focusedPane: UUID
+    }
+
+    var selection: Selection { Selection(tabs: panes.map { ($0, $0.selectedID) }, focusedPane: focusedPaneID) }
+
+    func restore(_ selection: Selection) {
+        selection.tabs.forEach { pane, id in pane.selectedID = id }
+        focusedPaneID = selection.focusedPane
+    }
+
     func focus(pane: Pane) {
         guard focusedPaneID != pane.id else { return }
         focusedPaneID = pane.id
@@ -420,26 +433,7 @@ final class Workbench: ObservableObject {
         let leaving = workspace != nil
         let keepsDocuments = !leaving && allStores.contains { !$0.canReuseForNewDocument }
         if leaving {
-            // Each prompt shows its tab; afterwards every pane shows what it showed before.
-            let selections = panes.map { ($0, $0.selectedID) }
-            let focusedPane = focusedPaneID
-            func restoreSelection() {
-                selections.forEach { pane, id in pane.selectedID = id }
-                focusedPaneID = focusedPane
-            }
-            let drafts = allStores.filter { $0.isDirty && $0.fileURL == nil }
-            for store in allStores where store.isDirty {
-                focus(store)
-                guard store.confirmDiscard() else {
-                    // Drafts answered "Don't Save" stay unsaved, so closing them later still asks.
-                    drafts.filter { !$0.isDirty && $0.fileURL == nil }.forEach { $0.keepUnsaved() }
-                    restoreSelection()
-                    // The tab that stopped the switch stays in front, with its save error if it has one.
-                    focus(store)
-                    return
-                }
-            }
-            restoreSelection()
+            guard DocumentRouter.shared.confirmDiscard(in: [self]) else { return }
             // After the prompts, so a note saved under a name just now is among the tabs kept.
             Session.rememberFolders(of: [self])
             let blank = makeStore()
@@ -634,12 +628,27 @@ final class DocumentRouter {
     }
 
     /// Asks every tab with unsaved work before quitting.
-    func confirmQuit() -> Bool {
-        for store in all where store.isDirty {
+    func confirmQuit() -> Bool { confirmDiscard(in: workbenches) }
+
+    /// Saves or asks about every unsaved tab in `benches`, showing each tab while it is asked about.
+    /// Afterwards every pane shows what it showed before, so the session remembers what was being read.
+    /// When one is called off, drafts answered "Don't Save" stay unsaved, so they are asked about
+    /// again later, and the tab that stopped it stays in front with its save error if it has one.
+    func confirmDiscard(in benches: [Workbench]) -> Bool {
+        let selections = benches.map { ($0, $0.selection) }
+        let stores = benches.flatMap(\.allStores)
+        let drafts = stores.filter { $0.isDirty && $0.fileURL == nil }
+        for store in stores where store.isDirty {
             store.workbench?.focus(store)
             store.window?.makeKeyAndOrderFront(nil)
-            guard store.confirmDiscard() else { return false }
+            guard store.confirmDiscard() else {
+                drafts.filter { !$0.isDirty && $0.fileURL == nil }.forEach { $0.keepUnsaved() }
+                selections.forEach { bench, selection in bench.restore(selection) }
+                store.workbench?.focus(store)
+                return false
+            }
         }
+        selections.forEach { bench, selection in bench.restore(selection) }
         return true
     }
 }
@@ -683,6 +692,8 @@ extension Workbench {
                     let url = URL(fileURLWithPath: path)
                     guard !elsewhere.contains(url.standardizedFileURL.path) else { continue }
                     store.open(url, quiet: true, remember: false)
+                    // A file that can no longer be read (too large, not text) is left out, not shown as a welcome page.
+                    guard store.fileURL != nil else { continue }
                 } else if let link = tab.link, let url = URL(string: link) {
                     store.openRemote(url)
                 } else {

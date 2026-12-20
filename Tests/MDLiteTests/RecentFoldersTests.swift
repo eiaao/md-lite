@@ -154,4 +154,42 @@ final class FolderSwitchTests: XCTestCase {
         XCTAssertEqual(openFiles(bench), ["one.md", "two.md"])
         XCTAssertEqual(bench.allStores.count, 2, "the empty tab left by closing the folder is replaced")
     }
+
+    func testQuittingKeepsTheSelectionRemembered() {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        DocumentRouter.shared.register(bench)
+        defer { DocumentRouter.shared.unregister(bench) }
+        bench.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.open(folder("alpha").appendingPathComponent("two.md"), newTab: true)
+        bench.allStores[0].editorDidChange("# alpha one, edited")
+        XCTAssertTrue(DocumentRouter.shared.confirmQuit())
+        XCTAssertEqual(bench.focusedStore.fileURL?.lastPathComponent, "two.md")
+        XCTAssertFalse(bench.allStores[0].isDirty)
+    }
+
+    func testAFailedSaveStopsTheSwitchAndStaysInFront() throws {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        bench.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.open(folder("alpha").appendingPathComponent("two.md"), newTab: true)
+        bench.allStores[0].editorDidChange("# alpha one, edited")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder("alpha").path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder("alpha").path) }
+        bench.switchFolder(to: folder("beta"))
+        XCTAssertEqual(bench.workspace?.lastPathComponent, "alpha")
+        XCTAssertEqual(openFiles(bench), ["one.md", "two.md"])
+        XCTAssertEqual(bench.focusedStore.fileURL?.lastPathComponent, "one.md", "the tab that could not be saved is shown")
+        XCTAssertTrue(bench.allStores[0].isDirty)
+    }
+
+    func testUnreadableFileIsLeftOutWhenRestoring() throws {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        bench.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.open(folder("alpha").appendingPathComponent("two.md"), newTab: true)
+        bench.switchFolder(to: folder("beta"))
+        try Data([0xC3, 0x28, 0xFF, 0xFE]).write(to: folder("alpha").appendingPathComponent("two.md"))
+        bench.switchFolder(to: folder("alpha"))
+        XCTAssertEqual(bench.allStores.count, 1)
+        XCTAssertEqual(openFiles(bench), ["one.md"])
+        XCTAssertFalse(bench.allStores.contains { $0.isWelcome })
+    }
 }
