@@ -414,10 +414,11 @@ final class Workbench: ObservableObject {
 
     /// Changes the folder the way an editor switches projects: the tabs are kept under the folder
     /// being left and closed, then the tabs the new folder had come back. A window without a folder
-    /// keeps its tabs; they belong to the new folder from now on. Cancelling a save prompt leaves
-    /// the window as it was.
+    /// keeps its documents; they belong to the new folder from now on. One showing only empty tabs
+    /// has nothing to keep and gets the folder's tabs. Cancelling a save prompt leaves the window as it was.
     func switchFolder(to url: URL?) {
         let leaving = workspace != nil
+        let keepsDocuments = !leaving && allStores.contains { !$0.canReuseForNewDocument }
         if leaving {
             // Each prompt shows its tab; afterwards every pane shows what it showed before.
             let selections = panes.map { ($0, $0.selectedID) }
@@ -445,7 +446,7 @@ final class Workbench: ObservableObject {
             panes = [Pane(blank)]
             focusedPaneID = panes[0].id
         }
-        let tabs = leaving ? url.flatMap(Session.tabs(for:)) : nil
+        let tabs = keepsDocuments ? nil : url.flatMap(Session.tabs(for:))
         setWorkspace(url)
         if let tabs { restoreTabs(tabs) }
     }

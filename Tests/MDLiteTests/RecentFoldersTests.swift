@@ -144,4 +144,14 @@ final class FolderSwitchTests: XCTestCase {
         window.close()
         XCTAssertFalse(DocumentRouter.shared.workbenches.contains { $0 === bench }, "a closed window no longer answers for its folder")
     }
+
+    func testReopeningAClosedFolderInTheSameWindowRestoresItsTabs() {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        bench.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.open(folder("alpha").appendingPathComponent("two.md"), newTab: true)
+        bench.switchFolder(to: nil)
+        bench.switchFolder(to: folder("alpha"))
+        XCTAssertEqual(openFiles(bench), ["one.md", "two.md"])
+        XCTAssertEqual(bench.allStores.count, 2, "the empty tab left by closing the folder is replaced")
+    }
 }
