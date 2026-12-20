@@ -86,4 +86,41 @@ final class FolderSwitchTests: XCTestCase {
         bench.switchFolder(to: folder("alpha"))
         XCTAssertEqual(openFiles(bench), [])
     }
+
+    func testRestoringSkipsFilesAlreadyOpenInAnotherWindow() {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        bench.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.open(folder("alpha").appendingPathComponent("two.md"), newTab: true)
+        bench.switchFolder(to: folder("beta"))
+
+        let other = Workbench(target: DocumentTarget())
+        DocumentRouter.shared.register(other)
+        other.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.switchFolder(to: folder("alpha"))
+        XCTAssertEqual(openFiles(bench), ["two.md"], "one.md stays the other window's only editor")
+    }
+
+    func testRestoringDoesNotReorderRecentFiles() {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        bench.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.switchFolder(to: folder("beta"))
+        bench.open(folder("beta").appendingPathComponent("two.md"))
+        bench.switchFolder(to: folder("alpha"))
+        XCTAssertEqual(AppPreferences.shared.recent.first?.path, folder("beta").appendingPathComponent("two.md").path)
+    }
+
+    func testSelectionSurvivesAMissingEarlierTab() throws {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        let three = folder("alpha").appendingPathComponent("three.md")
+        try "# three".write(to: three, atomically: true, encoding: .utf8)
+        bench.open(folder("alpha").appendingPathComponent("one.md"))
+        bench.open(folder("alpha").appendingPathComponent("two.md"), newTab: true)
+        bench.open(three, newTab: true)
+        bench.focus(bench.allStores[1])
+        bench.switchFolder(to: folder("beta"))
+        try FileManager.default.removeItem(at: folder("alpha").appendingPathComponent("one.md"))
+        bench.switchFolder(to: folder("alpha"))
+        XCTAssertEqual(openFiles(bench), ["two.md", "three.md"])
+        XCTAssertEqual(bench.focusedStore.fileURL?.lastPathComponent, "two.md")
+    }
 }

@@ -265,6 +265,9 @@ final class ReaderStore: ObservableObject {
     }
 
     /// Asks before discarding unsaved edits. Returns false when the user cancels.
+    /// Takes back a "Don't Save" answer when the close it was given for is called off.
+    func keepUnsaved() { isDirty = true }
+
     func confirmDiscard() -> Bool {
         guard isDirty else { return true }
         if fileURL != nil { return save() }
@@ -298,8 +301,9 @@ final class ReaderStore: ObservableObject {
         }
     }
 
-    /// Opens `url` in this tab. `quiet` skips the error alert (restored tabs whose file moved).
-    func open(_ url: URL, quiet: Bool = false) {
+    /// Opens `url` in this tab. `quiet` skips the error alert (restored tabs whose file moved);
+    /// `remember` off keeps restored tabs out of the recent files.
+    func open(_ url: URL, quiet: Bool = false, remember: Bool = true) {
         guard url != fileURL || !isDirty else { return }
         guard confirmDiscard() else { return }
         do {
@@ -318,7 +322,7 @@ final class ReaderStore: ObservableObject {
             replaceSource(text)
             let remembered = ReadingPositions.offset(for: url).map { ScrollTarget.source($0) }
             scrollRequest = ScrollRequest(id: scrollRequest.id + 1, target: kind == .log ? .bottom : (remembered ?? .top))
-            prefs.addRecent(url)
+            if remember { prefs.addRecent(url) }
             watch(url)
         } catch {
             if !quiet { self.error = "\(t("No se pudo abrir")) \(url.lastPathComponent). \(errorMessage(error))" }

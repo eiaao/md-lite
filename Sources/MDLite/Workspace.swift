@@ -223,8 +223,9 @@ final class Workbench: ObservableObject {
         let fresh = adopted == nil && target.url == nil
         // At launch, windows come back with the tabs they had when MD Lite quit.
         let launchState = fresh ? Session.nextWindow() : nil
-        if let folder = target.workspace, FileManager.default.fileExists(atPath: folder.path) {
-            let tabs = fresh && launchState == nil && target.reopensFolderTabs ? Session.tabs(for: folder) : nil
+        // A window coming back from the last session gets exactly its own folder, even none.
+        if launchState == nil, let folder = target.workspace, FileManager.default.fileExists(atPath: folder.path) {
+            let tabs = fresh && target.reopensFolderTabs ? Session.tabs(for: folder) : nil
             setWorkspace(folder)
             if let tabs { restoreTabs(tabs) }
         }
@@ -416,11 +417,19 @@ final class Workbench: ObservableObject {
     func switchFolder(to url: URL?) {
         let leaving = workspace != nil
         if leaving {
-            Session.rememberFolders(of: [self])
+            let focused = focusedStore
+            let drafts = allStores.filter { $0.isDirty && $0.fileURL == nil }
             for store in allStores where store.isDirty {
                 focus(store)
-                guard store.confirmDiscard() else { return }
+                guard store.confirmDiscard() else {
+                    // Drafts answered "Don't Save" stay unsaved, so closing them later still asks.
+                    drafts.filter { !$0.isDirty && $0.fileURL == nil }.forEach { $0.keepUnsaved() }
+                    focus(focused)
+                    return
+                }
             }
+            // After the prompts, so a note saved under a name just now is among the tabs kept.
+            Session.rememberFolders(of: [self])
             let blank = makeStore()
             panes = [Pane(blank)]
             focusedPaneID = panes[0].id
@@ -520,7 +529,7 @@ final class DocumentRouter {
         guard bench.allStores.count > 1 || workbenches.count > 1 else { return }
         bench.release(store)
         adoption = store
-        openWindow?(DocumentTarget(workspace: bench.workspace))
+        openWindow?(DocumentTarget(workspace: bench.workspace, reopensFolderTabs: false))
         DispatchQueue.main.async { [weak self] in self?.adoption = nil }
     }
 
@@ -646,15 +655,20 @@ extension Workbench {
     }
 
     /// Replaces the panes and tabs with `saved`'s. Leaves the window as it is when none of them can be opened.
+    /// A file already open in another window stays there, so it never has two editors.
     func restoreTabs(_ saved: Session.WindowState) {
+        let elsewhere = Set(DocumentRouter.shared.all.filter { $0.workbench !== self }.compactMap { $0.fileURL?.standardizedFileURL.path })
         var restored: [Pane] = []
         for savedPane in saved.panes {
             var stores: [ReaderStore] = []
-            for tab in savedPane.tabs {
+            var selected: ReaderStore?
+            for (index, tab) in savedPane.tabs.enumerated() {
                 let store = ReaderStore()
                 store.workbench = self
                 if let path = tab.path, FileManager.default.fileExists(atPath: path) {
-                    store.open(URL(fileURLWithPath: path), quiet: true)
+                    let url = URL(fileURLWithPath: path)
+                    guard !elsewhere.contains(url.standardizedFileURL.path) else { continue }
+                    store.open(url, quiet: true, remember: false)
                 } else if let link = tab.link, let url = URL(string: link) {
                     store.openRemote(url)
                 } else {
@@ -662,11 +676,12 @@ extension Workbench {
                 }
                 if let mode = DocumentMode(rawValue: tab.mode) { store.setMode(mode) }
                 stores.append(store)
+                if index <= savedPane.selected { selected = store }
             }
             guard let first = stores.first else { continue }
             let pane = Pane(first)
             pane.tabs = stores
-            pane.selectedID = stores[min(max(0, savedPane.selected), stores.count - 1)].id
+            pane.selectedID = (selected ?? first).id
             restored.append(pane)
         }
         guard !restored.isEmpty else { return }
