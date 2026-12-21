@@ -153,8 +153,15 @@ pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
     for effect in effects {
         match effect {
             Effect::Send(label, event) => {
-                if let Err(err) = app.emit_to(label.as_str(), "lifecycle", &event) {
-                    eprintln!("MD Lite CN: lifecycle {} to {label}: {err}", event.kind);
+                // Contract revision 1: `close-abort { id, message }` is its own event, not a
+                // `lifecycle` kind; the other kinds ride the `lifecycle` event.
+                let (name, payload) = if event.kind == "close-abort" {
+                    ("close-abort", serde_json::json!({ "id": event.id, "message": event.message }))
+                } else {
+                    ("lifecycle", serde_json::to_value(&event).expect("a lifecycle event serializes"))
+                };
+                if let Err(err) = app.emit_to(label.as_str(), name, payload) {
+                    eprintln!("MD Lite CN: {name} to {label}: {err}");
                 }
             }
             Effect::ReleaseWindow(label) => {
