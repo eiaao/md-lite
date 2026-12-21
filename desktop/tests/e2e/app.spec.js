@@ -1,0 +1,283 @@
+import { test, expect, mod } from './fixtures.js';
+
+/** Answers the next browser dialogs (the in-memory platform's stand-ins for native ones) in order. */
+function answer(page, ...replies) {
+  const seen = [];
+  page.on('dialog', async (dialog) => {
+    seen.push(dialog.message());
+    const reply = replies.shift();
+    if (reply === false || reply === undefined) await dialog.dismiss();
+    else await dialog.accept(reply === true ? undefined : reply);
+  });
+  return seen;
+}
+
+test.describe('G5 files', () => {
+  test('G5 Ctrl+O opens, Ctrl+N makes a note, Ctrl+S on a note asks where to save', async ({ app, page }) => {
+    await app.write('/docs/a.md', '# A\n');
+    answer(page, '/docs/a.md', 'kept.md');
+    await page.keyboard.press(`${mod}+o`);
+    await expect(page.locator('#doc-title')).toHaveText('a');
+    await page.keyboard.press(`${mod}+n`);
+    await expect(page.locator('#doc-title')).toHaveText('New note');
+    await expect(page.locator('#panes')).toHaveAttribute('data-mode', 'edit');
+    await page.keyboard.type('more');
+    await expect(page.locator('#save-state')).toHaveText('Unsaved · Ctrl+S');
+    await page.keyboard.press(`${mod}+s`);
+    await expect(page.locator('#doc-title')).toHaveText('kept');
+    expect(await app.file('/memory/kept.md')).toBe('# New note\n\nmore');
+    await expect(page.locator('#dirty-dot')).toBeHidden();
+  });
+
+  test('G5 Save As, autosave and reload after confirming', async ({ app, page }) => {
+    await app.open('/docs/a.md', 'alpha');
+    await page.keyboard.press(`${mod}+3`);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press(`${mod}+End`);
+    await page.keyboard.type(' beta');
+    await expect(page.locator('#save-state')).toHaveText('Saving…');
+    await expect.poll(() => app.file('/docs/a.md')).toBe('alpha beta');
+    await expect(page.locator('#save-state')).toHaveText('✓ Saved');
+
+    answer(page, true, 'copy.md');
+    await page.keyboard.type(' gamma');
+    await page.keyboard.press(`${mod}+r`);
+    await expect.poll(() => app.docText()).toBe('alpha beta');
+
+    await page.keyboard.press(`${mod}+Shift+s`);
+    await expect(page.locator('#doc-title')).toHaveText('copy');
+    expect(await app.file('/memory/copy.md')).toBe('alpha beta');
+  });
+
+  test('G5 a change on disk shows up; with edits it becomes a conflict to resolve', async ({ app, page }) => {
+    await app.open('/docs/a.md', 'alpha');
+    await page.evaluate(() => window.mdlite.platform.externalWrite('/docs/a.md', 'outside'));
+    await expect.poll(() => app.docText()).toBe('outside');
+    await expect(page.locator('#doc')).toHaveText('outside');
+
+    await page.keyboard.press(`${mod}+3`);
+    await page.locator('.cm-content').click();
+    await page.keyboard.type('mine ');
+    await page.evaluate(() => window.mdlite.platform.externalWrite('/docs/a.md', 'theirs'));
+    await expect(page.locator('#conflict')).toBeVisible();
+    expect(await app.file('/docs/a.md')).toBe('theirs');
+    await page.locator('#conflict button', { hasText: 'Keep mine' }).click();
+    await expect(page.locator('#conflict')).toBeHidden();
+    expect(await app.file('/docs/a.md')).toBe(await app.docText());
+  });
+
+  test('G5 dropped files open; a dropped folder path becomes the working folder', async ({ app, page }) => {
+    await page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['# Dropped\n'], 'dropped.md', { type: 'text/markdown' }));
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+    });
+    await expect(page.locator('#doc-title')).toHaveText('dropped');
+    await app.write('/ws/one.md', '# One');
+    await page.evaluate(() => window.mdlite.workbench.openPath('/ws'));
+    await expect(page.locator('#workspace-name')).toHaveText('ws');
+  });
+});
+
+test('G6 Ctrl+Shift+V pastes Markdown into a reading tab', async ({ app, page }) => {
+  await page.keyboard.press(`${mod}+Shift+v`);
+  await expect(page.locator('#paste')).toBeVisible();
+  await page.locator('#paste-text').fill('# Pasted heading\n\nbody');
+  await page.locator('#paste-read').click();
+  await expect(page.locator('#doc-title')).toHaveText('Pasted Text');
+  await expect(page.locator('#doc h1')).toHaveText('Pasted heading');
+  await expect(page.locator('#panes')).toHaveAttribute('data-mode', 'read');
+});
+
+test.describe('G7 sidebar', () => {
+  test('G7 sidebar toggle, working folder tree, Ctrl+click and recent files', async ({ app, page }) => {
+    await page.keyboard.press(`${mod}+\\`);
+    await expect(page.locator('#app')).toHaveClass(/no-sidebar/);
+    await page.keyboard.press(`${mod}+\\`);
+    await expect(page.locator('#app')).not.toHaveClass(/no-sidebar/);
+
+    await app.write('/ws/one.md', '# One');
+    await app.write('/ws/sub/two.md', '# Two');
+    answer(page, '/ws');
+    await page.keyboard.press(`${mod}+Shift+o`);
+    const tree = page.locator('#workspace-tree');
+    await expect(tree.locator('.tree-row')).toHaveText(['sub', 'two', 'one']);
+    await tree.locator('.tree-row.folder').click();
+    await expect(tree.locator('.tree-row')).toHaveText(['sub', 'one']);
+    await app.write('/ws/three.md', '# Three');
+    await page.locator('#workspace-refresh').click();
+    await expect(tree.locator('.tree-row')).toHaveText(['sub', 'one', 'three']);
+    await tree.locator('.tree-row', { hasText: 'one' }).click();
+    await expect(page.locator('#doc-title')).toHaveText('one');
+    await expect(tree.locator('.tree-row.active')).toHaveText('one');
+    await tree.locator('.tree-row', { hasText: 'three' }).click({ modifiers: ['ControlOrMeta'] });
+    await expect(page.locator('#tabs .tab')).toHaveCount(2);
+    await expect(page.locator('#recent .recent-row .name')).toHaveText(['three.md', 'one.md']);
+    await page.locator('#recent .recent-row', { hasText: 'one.md' }).click();
+    await expect(page.locator('#doc-title')).toHaveText('one');
+    await page.locator('#workspace-close').click();
+    await expect(page.locator('#open-folder')).toBeVisible();
+  });
+
+  test('G7 outline filter, collapse, jump, follow and Ctrl+Alt+arrows', async ({ app, page }) => {
+    const text = Array.from({ length: 12 }, (_, i) => `# Part ${i + 1}\n\n## Detail ${i + 1}\n\n${'Words to read. '.repeat(80)}\n`).join('\n');
+    await app.open('/docs/outline.md', text);
+    const outline = page.locator('#outline');
+    await expect(page.locator('#outline-count')).toHaveText('24');
+    await expect(page.locator('#outline-filter')).toBeVisible();
+    await page.locator('#outline-filter').fill('Detail 1');
+    await expect(outline.locator('.outline-row')).toHaveText(['Detail 1', 'Detail 10', 'Detail 11', 'Detail 12']);
+    await page.locator('#outline-filter').fill('');
+    await page.locator('#collapse-all').click();
+    await expect(outline.locator('.outline-row')).toHaveCount(12);
+    await page.locator('#collapse-all').click();
+    await expect(outline.locator('.outline-row')).toHaveCount(24);
+    await outline.locator('.outline-row', { hasText: 'Part 6' }).click();
+    await expect(outline.locator('.outline-row.active')).toHaveText('Part 6');
+    await expect.poll(() => page.locator('#reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(1000);
+    await page.locator('#reader').focus();
+    await page.keyboard.press(`${mod}+Alt+ArrowDown`);
+    await expect(outline.locator('.outline-row.active')).toHaveText('Detail 6');
+    await page.keyboard.press(`${mod}+Alt+ArrowUp`);
+    await expect(outline.locator('.outline-row.active')).toHaveText('Part 6');
+    await page.locator('#reader').evaluate((node) => { node.scrollTop = 0; });
+    await expect(outline.locator('.outline-row.active')).toHaveText('Part 1');
+  });
+});
+
+test.describe('G8 find', () => {
+  test('G8 the reading find bar and the editor search panel', async ({ app, page }) => {
+    await app.open('/docs/find.md', '# Find\n\nneedle one\n\nneedle two\n');
+    await page.keyboard.press(`${mod}+f`);
+    await expect(page.locator('#findbar')).toBeVisible();
+    await expect(page.locator('#find-input')).toBeFocused();
+    await page.keyboard.type('needle');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#find-status')).toHaveText('');
+    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.press('F3');
+    await page.keyboard.press(`${mod}+g`);
+    await expect(page.locator('#find-status')).toHaveText('');
+    expect(await page.evaluate(() => window.getSelection().toString())).toBe('needle');
+    await page.locator('#find-input').press('Escape');
+    await expect(page.locator('#findbar')).toBeHidden();
+
+    await page.keyboard.press(`${mod}+2`);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press(`${mod}+f`);
+    await expect(page.locator('.cm-search')).toBeVisible();
+    await expect(page.locator('#findbar')).toBeHidden();
+  });
+});
+
+test.describe('G9 settings', () => {
+  test('G9 theme, width, language, accent, remote images, updates and text size', async ({ app, page }) => {
+    await page.keyboard.press(`${mod}+,`);
+    const settings = page.locator('#settings');
+    await expect(settings).toBeVisible();
+    await settings.locator('[data-setting="theme"] button[value="dark"]').click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await settings.locator('[data-setting="width"] button[value="wide"]').click();
+    expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--column'))).toBe('980px');
+    await settings.locator('#accents [data-accent="pink"]').click();
+    expect(await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent'))).toBe('#e0457b');
+    await settings.locator('#remote-setting').check();
+    await settings.locator('#update-setting').check();
+    await settings.locator('[data-setting="language"] button[value="es"]').click();
+    await expect(page.locator('#modes [data-mode="read"] .label')).toHaveText('Lectura');
+    await expect(page.locator('#doc h1')).toHaveText('Un espacio para tus ideas.');
+    const prefs = await page.evaluate(() => window.mdlite.platform.invoke('get_prefs'));
+    expect(prefs.values).toMatchObject({ theme: 'dark', width: 'wide', accent: 'pink', remote: true, updates: true, language: 'es' });
+    await page.keyboard.press(`${mod}+w`);
+    await expect(settings).toBeHidden();
+
+    await page.keyboard.press(`${mod}+=`);
+    await expect(page.locator('#zoom-reset')).toHaveText('18');
+    await page.keyboard.press(`${mod}+-`);
+    await page.keyboard.press(`${mod}+-`);
+    await expect(page.locator('#zoom-reset')).toHaveText('16');
+    await page.keyboard.press(`${mod}+0`);
+    await expect(page.locator('#zoom-reset')).toHaveText('17');
+    await page.keyboard.press(`${mod}+/`);
+    await expect(page.locator('#shortcuts')).toBeVisible();
+    await expect(page.locator('#shortcut-grid section')).toHaveCount(5);
+  });
+
+  test('G9 a preference change from another window arrives; an older one is ignored', async ({ app, page }) => {
+    await page.evaluate(() => window.mdlite.platform.emit('prefs-changed', { rev: 50, values: { theme: 'dark' } }));
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.evaluate(() => window.mdlite.platform.emit('prefs-changed', { rev: 49, values: { theme: 'light' } }));
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  });
+});
+
+test('G10 focus mode and the status bar', async ({ app, page }) => {
+  await app.open('/docs/count.md', 'one two three four');
+  await expect(page.locator('#stat-words')).toHaveText('4 words');
+  await expect(page.locator('#stat-minutes')).toHaveText('1 min read');
+  await expect(page.locator('#stat-progress')).toHaveText(/\d+%/);
+  await expect(page.locator('#mode-label')).toHaveText('READING');
+  await page.keyboard.press(`${mod}+Shift+f`);
+  await expect(page.locator('#app')).toHaveClass(/focus/);
+  await expect(page.locator('#status')).toBeHidden();
+  await page.keyboard.press(`${mod}+Shift+f`);
+  await expect(page.locator('#status')).toBeVisible();
+});
+
+test.describe('G11 window', () => {
+  test('G11 update check asks eiaao/md-lite', async ({ app, page }) => {
+    let url = null;
+    await page.route('https://api.github.com/**', (route) => {
+      url = route.request().url();
+      route.fulfill({ json: { tag_name: 'v9.9.9', html_url: 'https://github.com/eiaao/md-lite/releases/tag/v9.9.9' } });
+    });
+    const seen = answer(page, false);
+    await page.keyboard.press(`${mod}+,`);
+    await page.locator('#check-updates').click();
+    await expect.poll(() => seen.length).toBe(1);
+    expect(url).toBe('https://api.github.com/repos/eiaao/md-lite/releases/latest');
+    expect(seen[0]).toContain('9.9.9');
+  });
+
+  test('G11 toast, window title and F5', async ({ app, page }) => {
+    await page.evaluate(() => { window.stillHere = true; });
+    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/missing.md'));
+    await expect(page.locator('#toast')).toContainText('Unable to open missing.md');
+    await app.open('/docs/a.md', 'alpha');
+    await expect(page).toHaveTitle('a — MD Lite');
+    await page.keyboard.press(`${mod}+3`);
+    await page.locator('.cm-content').click();
+    await page.keyboard.type('x');
+    await expect(page).toHaveTitle('• a — MD Lite');
+    await page.keyboard.press('F5');
+    await page.keyboard.press(`${mod}+Shift+r`);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.stillHere)).toBe(true);
+  });
+
+  test('G11 closing the window keeps drafts without asking', async ({ app, page }) => {
+    const seen = answer(page);
+    await page.locator('#new-button').click();
+    await page.keyboard.type('Draft line');
+    const reply = await page.evaluate(() => window.mdlite.platform.requestClose());
+    expect(reply.ok).toBe(true);
+    expect(seen).toEqual([]);
+    const files = await page.evaluate(() => window.mdlite.platform.files());
+    const recovered = files.find((path) => path.startsWith('/memory/Recovered/New note '));
+    expect(await app.file(recovered)).toBe('# New note\n\nDraft line');
+    await expect(page.locator('#recent .recent-row').first()).toHaveAttribute('title', recovered);
+  });
+
+  test('G11 Ctrl+Q asks about drafts; cancel keeps the window working', async ({ app, page }) => {
+    await page.locator('#new-button').click();
+    await page.keyboard.type('Draft');
+    const seen = answer(page, false, false);
+    await page.keyboard.press(`${mod}+q`);
+    await expect.poll(() => seen.length).toBe(2);
+    await expect(page.locator('#freeze')).toBeHidden();
+    expect(await page.evaluate(() => window.mdlite.platform.state.quit)).toBe(false);
+    await page.locator('.cm-content').click();
+    await page.keyboard.type('!');
+    expect(await app.docText()).toContain('Draft!');
+  });
+});

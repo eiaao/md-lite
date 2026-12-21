@@ -136,9 +136,17 @@ const english = {
   'Actualizar carpeta': 'Refresh folder',
   'Cerrar carpeta': 'Close folder',
   'Sin archivos Markdown': 'No Markdown files',
+  'Copia recuperada': 'Recovered copy',
+  'El archivo cambió en el disco mientras lo editabas.': 'The file changed on disk while you were editing it.',
+  'Conservar el mío': 'Keep mine',
+  'Usar el del disco': 'Use the one on disk',
+  'El archivo se está abriendo o guardando. Inténtalo de nuevo.': 'The file is being opened or saved. Try again.',
+  'No se pudo cerrar la ventana': 'The window could not be closed',
+  'No se pudo guardar la copia de recuperación': 'The recovery copy could not be saved',
+  'El archivo no es texto.': 'The file is not text.',
 };
 
-let language = 'es';
+let language = $state('es');
 
 export function resolveLanguage(setting) {
   if (setting === 'es' || setting === 'en') return setting;

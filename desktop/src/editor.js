@@ -1,11 +1,11 @@
-import { EditorState, EditorSelection, Compartment } from '@codemirror/state';
+import { EditorState, EditorSelection, Compartment, Facet } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, ViewPlugin, Decoration, WidgetType } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, HighlightStyle, syntaxTree } from '@codemirror/language';
 import { search, searchKeymap, openSearchPanel, highlightSelectionMatches, findNext, findPrevious } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
-import { t } from './i18n.js';
+import { t } from './i18n.svelte.js';
 
 const markStyle = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700' },
@@ -336,9 +336,20 @@ const formatKeymap = [
   { key: 'Mod-y', run: redo, preventDefault: true },
 ];
 
-export function createEditor(parent, { onChange }) {
-  const modeSlot = new Compartment();
-  const extensions = (mode) => [
+/** The document a state belongs to, so an edit always lands on its own document. */
+const ownerFacet = Facet.define({ combine: (values) => values[0] ?? null });
+const modeSlot = new Compartment();
+const lockSlot = new Compartment();
+const modeExtension = (mode) => (mode === 'edit' ? [livePreview, liveTheme] : [sourceTheme]);
+const lockExtension = (locked) => (locked ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []);
+
+/**
+ * Editor configuration shared by every state. `onChange(owner, update)` hears only transactions
+ * that change the text; selection, scrolling and reconfiguration do not reach it.
+ */
+export function editorExtensions({ owner, mode = 'edit', locked = false, onChange }) {
+  return [
+    ownerFacet.of(owner),
     history(),
     drawSelection(),
     dropCursor(),
@@ -349,33 +360,53 @@ export function createEditor(parent, { onChange }) {
     search({ top: true }),
     highlightSelectionMatches(),
     keymap.of([...formatKeymap, ...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
-    modeSlot.of(mode === 'edit' ? [livePreview, liveTheme] : [sourceTheme]),
+    modeSlot.of(modeExtension(mode === 'split' ? 'source' : mode)),
+    lockSlot.of(lockExtension(locked)),
     EditorView.contentAttributes.of({ spellcheck: 'true', autocapitalize: 'off' }),
-    EditorView.updateListener.of((update) => { if (update.docChanged) onChange(update.state.doc.toString()); }),
+    EditorView.updateListener.of((update) => { if (update.docChanged) onChange(update.state.facet(ownerFacet), update); }),
   ];
+}
+
+/** Serializes a state with its undo history (moving a tab to another window). */
+export function serializeState(state) {
+  return state.toJSON({ history: historyField });
+}
+
+/** Rebuilds a serialized state; undo goes back past the move. */
+export function restoreState(json, options) {
+  return EditorState.fromJSON(json, { extensions: editorExtensions(options) }, { history: historyField });
+}
+
+export function createEditor(parent, { onChange }) {
   let mode = 'edit';
-  const view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions: extensions(mode) }) });
+  let locked = false;
+  const options = (owner, stateMode) => ({ owner, mode: stateMode, locked, onChange });
+  const view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions: editorExtensions(options(null, mode)) }) });
+  const applyMode = () => {
+    view.dispatch({ effects: modeSlot.reconfigure(modeExtension(mode)) });
+    view.contentDOM.spellcheck = mode === 'edit';
+  };
 
   return {
     view,
     get text() { return view.state.doc.toString(); },
-    /** Replaces the document and forgets undo history (a different file). */
-    load(text) { view.setState(EditorState.create({ doc: text, extensions: extensions(mode) })); },
-    /** A fresh state for another tab; swapping states keeps each tab's undo history. */
-    createState(text, stateMode = 'edit') { return EditorState.create({ doc: text, extensions: extensions(stateMode) }); },
+    /** A fresh state for a document; each document keeps its own state and undo history. */
+    createState(text, owner, stateMode = 'edit') { return EditorState.create({ doc: text, extensions: editorExtensions(options(owner, stateMode)) }); },
     get state() { return view.state; },
     restore(state, stateMode) {
       mode = stateMode === 'split' ? 'source' : stateMode;
       view.setState(state);
-      view.dispatch({ effects: modeSlot.reconfigure(mode === 'edit' ? [livePreview, liveTheme] : [sourceTheme]) });
-      view.contentDOM.spellcheck = mode === 'edit';
+      view.dispatch({ effects: lockSlot.reconfigure(lockExtension(locked)) });
+      applyMode();
     },
-    /** Replaces the text keeping history (reload after an external change). */
-    replace(text) { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); },
     setMode(next) {
       mode = next === 'split' ? 'source' : next;
-      view.dispatch({ effects: modeSlot.reconfigure(mode === 'edit' ? [livePreview, liveTheme] : [sourceTheme]) });
-      view.contentDOM.spellcheck = next === 'edit';
+      applyMode();
+    },
+    /** Stops all editing while the window closes or quits. */
+    setLocked(value) {
+      locked = value;
+      view.dispatch({ effects: lockSlot.reconfigure(lockExtension(locked)) });
     },
     focus() { view.focus(); },
     format(action) { formatActions[action]?.(view); view.focus(); },
