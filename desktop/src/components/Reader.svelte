@@ -1,0 +1,45 @@
+<script>
+  import { getContext } from 'svelte';
+  import { t } from '../i18n.svelte.js';
+  let { reader = $bindable(), article = $bindable(), hidden } = $props();
+  const wb = getContext('wb');
+  const view = getContext('view');
+
+  async function click(event) {
+    const copy = event.target.closest('.copy');
+    if (copy) {
+      const code = copy.closest('.codeblock')?.querySelector('code')?.textContent ?? '';
+      await navigator.clipboard.writeText(code);
+      copy.classList.add('copied');
+      copy.title = t('Copiado');
+      setTimeout(() => { copy.classList.remove('copied'); copy.title = t('Copiar'); }, 1500);
+      return;
+    }
+    const task = event.target.closest('input.task');
+    if (task) {
+      event.preventDefault();
+      if (task.dataset.line) view.toggleTask(Number(task.dataset.line));
+      return;
+    }
+    const link = event.target.closest('a[href]');
+    if (!link) return;
+    event.preventDefault();
+    const href = link.getAttribute('href');
+    if (href.startsWith('#')) {
+      const id = decodeURIComponent(href.slice(1));
+      const target = document.getElementById(id) ?? article.querySelector(`[id="${CSS.escape(id.toLowerCase())}"]`);
+      if (target) reader.scrollTop += target.getBoundingClientRect().top - reader.getBoundingClientRect().top - 18;
+      return;
+    }
+    if (/^(https?:|mailto:)/i.test(href)) { await wb.invoke('open_external', { url: href }); return; }
+    const path = wb.doc.path;
+    if (path && /\.(md|markdown|mdown|mkd)(#.*)?$/i.test(href)) {
+      await wb.openPath(await wb.invoke('resolve_asset', { docPath: path, src: decodeURIComponent(href.split('#')[0]) }));
+    }
+  }
+</script>
+
+<section id="reader" tabindex="-1" {hidden} bind:this={reader}>
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+  <article id="doc" class="markdown" bind:this={article} onclick={(event) => wb.act(click(event))}></article>
+</section>

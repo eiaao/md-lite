@@ -1,0 +1,338 @@
+// In-memory stand-in for the Rust side (contract.md), for the browser preview and the tests.
+// It keeps files, ownership, recovery records, preferences and the close/quit coordinator the
+// way the native side does, and lets a test hold any command to prove the order of operations.
+
+const MAX_SIZE = 5 * 1024 * 1024;
+
+function fail(code, extra = {}) {
+  return Object.assign({ code, message: code }, extra);
+}
+
+function hash(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16).padStart(8, '0') + text.length.toString(16);
+}
+
+function normalize(path) {
+  const parts = [];
+  for (const part of path.replace(/\\/g, '/').split('/')) {
+    if (part === '..') parts.pop();
+    else if (part !== '.' && part !== '') parts.push(part);
+  }
+  return '/' + parts.join('/');
+}
+
+function dirname(path) { return path.replace(/\/[^/]*$/, '') || '/'; }
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, prefs = {}, recent = [], session = null, recovery = [] } = {}) {
+  let clock = 1;
+  let ids = 1;
+  const disk = new Map();
+  const registry = new Map();
+  const records = new Map(recovery.map((record) => [record.docId, record]));
+  const watchers = new Map();
+  const listeners = new Map();
+  const positions = new Map();
+  const holds = new Map();
+  const failures = new Map();
+  const waiting = new Map();
+  let prefState = { rev: 1, values: { ...prefs } };
+  let recentState = { rev: 1, files: [...recent] };
+  let layout = { seq: -1, snapshot: session };
+  let lifecycleId = 0;
+  let quitting = false;
+
+  const state = {
+    calls: [],
+    replies: [],
+    closed: false,
+    quit: false,
+    pendingOpens: [],
+  };
+
+  function put(path, text, { lineEnding = 'lf', data = null } = {}) {
+    const old = disk.get(path);
+    disk.set(path, { text, lineEnding, data, mtime: clock++, fileId: old?.fileId ?? ids++ });
+  }
+  for (const [path, text] of Object.entries(files)) put(path, text);
+
+  const baseline = (file) => ({ fileId: String(file.fileId), size: file.text.length, mtimeNs: String(file.mtime), hash: hash(file.text) });
+  const matches = (file, expected) => file && (
+    (String(file.fileId) === expected.fileId && file.text.length === expected.size && String(file.mtime) === expected.mtimeNs) || hash(file.text) === expected.hash);
+
+  function emit(event, payload) {
+    for (const handler of listeners.get(event) ?? []) handler({ event, payload });
+  }
+
+  function check(path, expected) {
+    const file = disk.get(path);
+    if (expected === 'absent') { if (file) throw fail('conflict', { disk: baseline(file) }); return; }
+    if (expected === null) return;
+    if (!matches(file, expected)) throw fail('conflict', { disk: file ? baseline(file) : null });
+  }
+
+  function addRecent(path) {
+    recentState = { rev: recentState.rev + 1, files: [path, ...recentState.files.filter((item) => item !== path)].slice(0, 12) };
+    emit('recent-changed', recentState);
+    return recentState;
+  }
+
+  function classify(record) {
+    if (!record.path) return 'restore-untitled';
+    const file = disk.get(record.path);
+    if (file && file.text === record.text) return 'discard';
+    if (record.savingAs && disk.has(record.savingAs)) return 'restore-as-copy';
+    if (file && hash(file.text) === record.baselineHash && !record.savingAs) return 'restore-to-path';
+    return 'restore-as-copy';
+  }
+
+  function tree(folder) {
+    const root = { children: new Map() };
+    for (const path of [...disk.keys()].sort()) {
+      if (!path.startsWith(folder + '/') || !/\.(md|markdown|mdown|mkd)$/i.test(path)) continue;
+      let node = root;
+      let at = folder;
+      const parts = path.slice(folder.length + 1).split('/');
+      parts.forEach((name, i) => {
+        at += '/' + name;
+        if (!node.children.has(name)) node.children.set(name, { name, path: at, dir: i < parts.length - 1, children: new Map() });
+        node = node.children.get(name);
+      });
+    }
+    const list = (node) => [...node.children.values()]
+      .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
+      .map((item) => (item.dir ? { name: item.name, path: item.path, dir: true, children: list(item) } : { name: item.name, path: item.path, dir: false, children: [] }));
+    return list(root);
+  }
+
+  /** Sends a lifecycle event to the window and resolves with its reply. */
+  function lifecycle(kind) {
+    const id = ++lifecycleId;
+    waiting.set(id, deferred());
+    emit('lifecycle', { kind, id });
+    return waiting.get(id).promise;
+  }
+
+  function releaseWindow() {
+    for (const [key, entry] of registry) if (entry.windowLabel === windowLabel) registry.delete(key);
+  }
+
+  const commands = {
+    claim_open({ path, windowLabel: label, tabId, requestId }) {
+      const key = normalize(path);
+      const entry = registry.get(key);
+      if (entry?.state === 'owned') return { status: 'owned', windowLabel: entry.windowLabel, tabId: entry.tabId };
+      if (entry) return { status: 'busy' };
+      registry.set(key, { state: 'opening', requestId, windowLabel: label, tabId });
+      return { status: 'claimed', key };
+    },
+    commit_open({ key, requestId }) {
+      const entry = registry.get(key);
+      if (entry?.state !== 'opening' || entry.requestId !== requestId) throw fail('stale');
+      registry.set(key, { state: 'owned', windowLabel: entry.windowLabel, tabId: entry.tabId });
+    },
+    cancel_open({ key, requestId }) {
+      const entry = registry.get(key);
+      if (entry?.state === 'opening' && entry.requestId === requestId) registry.delete(key);
+    },
+    release({ key, windowLabel: label, tabId }) {
+      const entry = registry.get(key);
+      if (entry?.state === 'owned' && entry.windowLabel === label && entry.tabId === tabId) registry.delete(key);
+    },
+    transfer_owner({ key, fromLabel, toLabel, tabId }) {
+      const entry = registry.get(key);
+      if (entry?.state === 'owned' && entry.windowLabel === fromLabel && entry.tabId === tabId) registry.set(key, { ...entry, windowLabel: toLabel });
+    },
+    read_document({ path }) {
+      const file = disk.get(path);
+      if (!file || file.data) throw fail(file ? 'not-text' : 'not-found');
+      if (file.text.length > MAX_SIZE) throw fail('too-large');
+      if (/[\u0000-\u0008\u000e-\u001a]/.test(file.text)) throw fail('not-text');
+      return { text: file.text, lineEnding: file.lineEnding, baseline: baseline(file), kind: /\.txt$/i.test(path) ? 'text' : 'markdown', size: file.text.length };
+    },
+    write_document({ path, text, lineEnding, expected }) {
+      check(path, expected);
+      put(path, text, { lineEnding });
+      return { baseline: baseline(disk.get(path)) };
+    },
+    save_as({ fromKey, path, windowLabel: label, tabId, text, lineEnding, expected }) {
+      const key = normalize(path);
+      const entry = registry.get(key);
+      if (entry && !(entry.state === 'owned' && entry.tabId === tabId)) throw fail(entry.state === 'owned' ? 'owned' : 'busy');
+      check(path, expected);
+      put(path, text, { lineEnding });
+      if (fromKey && fromKey !== key) registry.delete(fromKey);
+      registry.set(key, { state: 'owned', windowLabel: label, tabId });
+      return { key, baseline: baseline(disk.get(path)) };
+    },
+    stat_document({ path }) {
+      const file = disk.get(path);
+      return file ? baseline(file) : null;
+    },
+    watch({ path, windowLabel: label }) { watchers.set(path, label); },
+    unwatch({ path }) { watchers.delete(path); },
+    write_recovery({ record }) { records.set(record.docId, structuredClone(record)); },
+    delete_recovery({ docId, version }) {
+      const record = records.get(docId);
+      if (record && record.version <= version) records.delete(docId);
+    },
+    preserve_draft({ docId, suggestedName, text }) {
+      const stamp = new Date().toISOString().slice(0, 19).replace('T', ' ').replace(/:/g, '-');
+      let path = `/memory/Recovered/${suggestedName} ${stamp} ${docId.slice(0, 8)}.md`;
+      for (let n = 2; disk.has(path); n++) path = path.replace(/( \d+)?\.md$/, ` ${n}.md`);
+      put(path, text);
+      addRecent(path);
+      return { path };
+    },
+    take_recovery() { return [...records.values()].map((record) => ({ record, disposition: classify(record) })); },
+    report_layout({ seq, snapshot }) {
+      if (seq > layout.seq) layout = { seq, snapshot: structuredClone(snapshot) };
+    },
+    get_window_init() {
+      const entries = commands.take_recovery();
+      for (const entry of entries) if (entry.disposition === 'discard') records.delete(entry.record.docId);
+      const pendingOpens = state.pendingOpens.splice(0);
+      return { snapshot: layout.snapshot, recovery: entries.filter((entry) => entry.disposition !== 'discard'), pendingOpens, prefs: prefState };
+    },
+    get_prefs() { return prefState; },
+    update_prefs({ patch }) {
+      const values = { ...prefState.values, ...patch };
+      for (const [key, value] of Object.entries(patch)) if (value === null) delete values[key];
+      prefState = { rev: prefState.rev + 1, values };
+      emit('prefs-changed', prefState);
+      return prefState;
+    },
+    add_recent_file({ path }) { return addRecent(path); },
+    get_recent_files() { return recentState; },
+    remember_position({ path, offset }) { positions.set(path, offset); },
+    get_position({ path }) { return positions.get(path) ?? null; },
+    open_external({ url }) { window.open(url, '_blank', 'noopener'); },
+    reveal_in_folder() {},
+    open_with_system() {},
+    set_title({ title }) { document.title = title; },
+    focus_window() {},
+    app_version() { return '0.4.2'; },
+    resolve_asset({ docPath, src }) { return normalize(/^\//.test(src) ? src : dirname(docPath) + '/' + src); },
+    list_markdown({ path }) { return tree(normalize(path)); },
+    is_dir({ path }) {
+      const folder = normalize(path);
+      return [...disk.keys()].some((item) => item.startsWith(folder + '/'));
+    },
+    request_quit({ reason } = {}) {
+      if (quitting) return;
+      quitting = true;
+      (async () => {
+        const prepared = await lifecycle('quit-prepare');
+        if (!prepared.ok) { quitting = false; emit('lifecycle', { kind: 'quit-abort', id: ++lifecycleId }); return; }
+        commands.report_layout({ seq: prepared.seq, snapshot: prepared.snapshot });
+        await lifecycle('quit-commit');
+        releaseWindow();
+        state.quit = reason ?? true;
+      })();
+    },
+    lifecycle_reply({ id, reply: answer }) {
+      if (!waiting.has(id)) throw fail('stale');
+      state.replies.push({ id, ...answer });
+      waiting.get(id).resolve(answer);
+    },
+  };
+
+  async function invoke(cmd, args = {}) {
+    state.calls.push({ cmd, args });
+    const hold = holds.get(cmd);
+    if (hold) await hold.promise;
+    const failure = failures.get(cmd);
+    if (failure) { failures.delete(cmd); throw failure; }
+    if (!commands[cmd]) throw fail('unknown-command', { message: cmd });
+    return structuredClone(commands[cmd](args) ?? null);
+  }
+
+  return {
+    windowLabel,
+    invoke,
+    async listen(event, handler) {
+      if (!listeners.has(event)) listeners.set(event, new Set());
+      listeners.get(event).add(handler);
+      return () => listeners.get(event).delete(handler);
+    },
+
+    async openDialog() {
+      const path = window.prompt('Open', '/memory/');
+      return path || null;
+    },
+    async saveDialog(defaultName) {
+      const name = window.prompt('Save as', defaultName);
+      if (!name) return null;
+      return name.startsWith('/') ? name : '/memory/' + name;
+    },
+    async folderDialog() {
+      const path = window.prompt('Open folder', '/memory');
+      return path || null;
+    },
+    async ask3(message, detail, labels) {
+      if (window.confirm(`${message}\n\n${detail}\n\nOK = ${labels.yes}`)) return 'yes';
+      return window.confirm(labels.no + '?') ? 'no' : 'cancel';
+    },
+    async confirm(text) { return window.confirm(text); },
+    async message(text) { window.alert(text); },
+    assetURL(path) { return disk.get(path)?.data ?? null; },
+    onDrop(handler) {
+      window.addEventListener('dragover', (event) => event.preventDefault());
+      window.addEventListener('drop', async (event) => {
+        event.preventDefault();
+        const paths = [];
+        for (const file of event.dataTransfer?.files ?? []) {
+          const path = '/memory/' + file.name;
+          put(path, await file.text());
+          paths.push(path);
+        }
+        if (paths.length) handler(paths);
+      });
+    },
+
+    // ------------------------------------------------ test and preview controls
+
+    state,
+    /** Calls to `cmd` wait until `resume(cmd)`. */
+    hold(cmd) { holds.set(cmd, deferred()); },
+    resume(cmd) { holds.get(cmd)?.resolve(); holds.delete(cmd); },
+    /** The next call to `cmd` rejects with `{ code }`. */
+    failNext(cmd, code, extra) { failures.set(cmd, fail(code, extra)); },
+    file(path) { return disk.get(path) ?? null; },
+    files() { return [...disk.keys()]; },
+    writeFile(path, text, options) { put(path, text, options); },
+    /** Another program changed the file. */
+    externalWrite(path, text) {
+      put(path, text);
+      if (watchers.has(path)) emit('file-changed', { path, baseline: baseline(disk.get(path)) });
+    },
+    owner(path) { return registry.get(normalize(path)) ?? null; },
+    recovery(docId) { return records.get(docId) ?? null; },
+    recoveryRecords() { return [...records.values()]; },
+    session() { return layout; },
+    emit,
+    lifecycle,
+    /** quit-abort and close-abort expect no reply. */
+    abort(kind, extra = {}) {
+      if (kind === 'close-abort') emit('close-abort', { id: ++lifecycleId, ...extra });
+      else emit('lifecycle', { kind, id: ++lifecycleId });
+    },
+    /** The title bar's close button. Resolves with the window's reply. */
+    async requestClose() {
+      const answer = await lifecycle('close-window');
+      if (answer.ok) {
+        releaseWindow();
+        commands.report_layout({ seq: answer.seq, snapshot: answer.snapshot });
+        state.closed = true;
+      }
+      return answer;
+    },
+  };
+}

@@ -1,0 +1,290 @@
+// One open document (contract.md §8). Its text, version and undo history live in this window.
+// Everything that touches the disk or the recovery record runs on the document's own chain,
+// one operation at a time, so a save, a save-as, a reload and a close never overlap.
+
+export const AUTOSAVE_DELAY = 900;
+export const RECOVERY_IDLE = 1000;
+export const RECOVERY_MAX = 5000;
+
+export class Document {
+  origin = $state('welcome');
+  kind = $state('markdown');
+  path = $state(null);
+  text = $state('');
+  version = $state(0);
+  savedVersion = $state(0);
+  conflict = $state(null);
+  frozen = $state(false);
+  saving = $state(false);
+  savedAt = $state(null);
+  /** The file this untitled copy was recovered from. */
+  recoveredFrom = $state(null);
+  key = null;
+  lineEnding = 'lf';
+  baseline = null;
+  /** Version in the recovery record on disk; null when there is none. */
+  recoveryVersion = null;
+  /** Bumped by discard and reload: saves queued before that are skipped. */
+  saveGeneration = 0;
+
+  #platform;
+  #windowLabel;
+  #notify;
+  #onReplace;
+  #chain = Promise.resolve();
+  #autosaveTimer = null;
+  #recoveryIdle = null;
+  #recoveryMax = null;
+  #hasRecord = false;
+
+  constructor({ platform, windowLabel, notify, onReplace, docId = crypto.randomUUID(), tabId = crypto.randomUUID(),
+    origin, text = '', path = null, key = null, baseline = null, lineEnding = 'lf', version = 0, dirty = false, recoveredFrom = null }) {
+    this.#platform = platform;
+    this.#windowLabel = windowLabel;
+    this.#notify = notify;
+    this.#onReplace = onReplace;
+    this.docId = docId;
+    this.tabId = tabId;
+    this.origin = origin;
+    this.text = text;
+    this.path = path;
+    this.key = key;
+    this.baseline = baseline;
+    this.lineEnding = lineEnding;
+    this.version = version;
+    this.recoveredFrom = recoveredFrom;
+    // A restored draft is unsaved, and its recovery record is still on disk.
+    this.savedVersion = dirty ? -1 : version;
+    if (dirty) { this.recoveryVersion = version; this.#hasRecord = true; }
+  }
+
+  get dirty() { return this.version !== this.savedVersion; }
+
+  #invoke(cmd, args) { return this.#platform.invoke(cmd, args); }
+
+  /** Runs `op` after every operation already queued for this document. */
+  queue(op) {
+    const run = this.#chain.then(op);
+    // The chain only orders operations; each caller still receives its own failure through `run`.
+    this.#chain = run.then(() => {}, () => {});
+    return run;
+  }
+
+  /** Resolves once nothing is queued for this document. */
+  async idle() {
+    let last;
+    do { last = this.#chain; await last; } while (last !== this.#chain);
+  }
+
+  /** A transaction changed the text. Selection, scrolling and mode changes never get here. */
+  edited(text) {
+    this.text = text;
+    this.version++;
+    this.#scheduleRecovery();
+    if (this.path && !this.conflict && !this.frozen) this.#scheduleAutosave();
+  }
+
+  #scheduleAutosave() {
+    clearTimeout(this.#autosaveTimer);
+    this.#autosaveTimer = setTimeout(() => this.save().catch(this.#notify), AUTOSAVE_DELAY);
+  }
+
+  #scheduleRecovery() {
+    if (!this.#hasRecord) { this.#hasRecord = true; this.writeRecovery().catch(this.#notify); return; }
+    clearTimeout(this.#recoveryIdle);
+    this.#recoveryIdle = setTimeout(() => this.writeRecovery().catch(this.#notify), RECOVERY_IDLE);
+    this.#recoveryMax ??= setTimeout(() => this.writeRecovery().catch(this.#notify), RECOVERY_MAX);
+  }
+
+  #clearRecoveryTimers() {
+    clearTimeout(this.#recoveryIdle);
+    clearTimeout(this.#recoveryMax);
+    this.#recoveryIdle = this.#recoveryMax = null;
+  }
+
+  #record(savingAs = null) {
+    return {
+      docId: this.docId, tabId: this.tabId, windowLabel: this.#windowLabel, path: this.path, origin: this.origin, kind: this.kind,
+      baselineHash: this.baseline?.hash ?? null, savingAs, text: this.text, version: this.version, time: Date.now(),
+    };
+  }
+
+  writeRecovery() {
+    this.#clearRecoveryTimers();
+    return this.queue(async () => {
+      if (!this.dirty) return;
+      const record = this.#record();
+      await this.#invoke('write_recovery', { record });
+      this.recoveryVersion = record.version;
+    });
+  }
+
+  /** After the disk holds `version`: the recovery record up to it is no longer needed. */
+  async #forgetRecovery(version) {
+    if (this.recoveryVersion !== null) {
+      await this.#invoke('delete_recovery', { docId: this.docId, version });
+      if (this.recoveryVersion <= version) this.recoveryVersion = null;
+    }
+    if (!this.dirty) { this.#hasRecord = false; this.#clearRecoveryTimers(); }
+  }
+
+  /** Writes the text over the file. `expected` is the baseline the disk must still match. */
+  async #write(expected) {
+    const version = this.version;
+    this.saving = true;
+    try {
+      const { baseline } = await this.#invoke('write_document', { path: this.path, text: this.text, lineEnding: this.lineEnding, expected });
+      this.baseline = baseline;
+      this.savedVersion = version;
+      this.conflict = null;
+      this.savedAt = Date.now();
+    } catch (error) {
+      if (error?.code !== 'conflict') throw error;
+      // Someone else changed the file: stop saving on our own and let the user choose.
+      clearTimeout(this.#autosaveTimer);
+      this.conflict = { disk: error.disk ?? null };
+      return 'conflict';
+    } finally {
+      this.saving = false;
+    }
+    await this.#forgetRecovery(version);
+    return 'saved';
+  }
+
+  /** Saves to the document's file. Skipped when a discard or reload came after it was asked for. */
+  save() {
+    clearTimeout(this.#autosaveTimer);
+    const generation = this.saveGeneration;
+    return this.queue(() => {
+      if (generation !== this.saveGeneration || !this.dirty) return 'skipped';
+      return this.#write(this.baseline);
+    });
+  }
+
+  /** "Keep mine" in a conflict: overwrite whatever is on disk. */
+  overwrite() {
+    clearTimeout(this.#autosaveTimer);
+    return this.queue(() => this.#write(null));
+  }
+
+  saveAs(path) {
+    clearTimeout(this.#autosaveTimer);
+    return this.queue(async () => {
+      if (this.path && this.dirty) {
+        // A crash during the write must not put this text back over the old file.
+        const record = this.#record(path);
+        await this.#invoke('write_recovery', { record });
+        this.recoveryVersion = record.version;
+        this.#hasRecord = true;
+      }
+      const version = this.version;
+      const expected = (await this.#invoke('stat_document', { path })) ?? 'absent';
+      const { key, baseline } = await this.#invoke('save_as', {
+        fromKey: this.key, path, windowLabel: this.#windowLabel, tabId: this.tabId, text: this.text, lineEnding: this.lineEnding, expected,
+      });
+      const previous = this.path;
+      this.path = path;
+      this.key = key;
+      this.baseline = baseline;
+      this.origin = 'file';
+      this.recoveredFrom = null;
+      this.savedVersion = version;
+      this.conflict = null;
+      this.savedAt = Date.now();
+      if (previous && previous !== path) await this.#invoke('unwatch', { path: previous, windowLabel: this.#windowLabel });
+      await this.#invoke('watch', { path, windowLabel: this.#windowLabel });
+      await this.#invoke('add_recent_file', { path });
+      await this.#forgetRecovery(version);
+      return 'saved';
+    });
+  }
+
+  #replace({ text, lineEnding, baseline }) {
+    this.text = text;
+    this.version++;
+    this.savedVersion = this.version;
+    this.lineEnding = lineEnding;
+    this.baseline = baseline;
+    this.conflict = null;
+    this.#onReplace(this);
+  }
+
+  /** Throws away unsaved edits and reads the file again. Saves still waiting are dropped. */
+  reload() {
+    this.saveGeneration++;
+    clearTimeout(this.#autosaveTimer);
+    return this.queue(async () => {
+      this.#replace(await this.#invoke('read_document', { path: this.path }));
+      await this.#forgetRecovery(this.version);
+    });
+  }
+
+  /** The file changed on disk. A clean document follows it; a dirty one finds out when it saves. */
+  externalChange(baseline) {
+    return this.queue(async () => {
+      if (this.baseline?.hash === baseline.hash || this.dirty) return;
+      this.#replace(await this.#invoke('read_document', { path: this.path }));
+    });
+  }
+
+  /** "Don't save" was confirmed: forget the edits for good. */
+  discard() {
+    this.saveGeneration++;
+    clearTimeout(this.#autosaveTimer);
+    return this.queue(async () => {
+      if (this.recoveryVersion !== null) await this.#invoke('delete_recovery', { docId: this.docId, version: this.version });
+      this.recoveryVersion = null;
+      this.#hasRecord = false;
+      this.#clearRecoveryTimers();
+    });
+  }
+
+  /**
+   * The window is closing (contract.md §5): a file saves, untitled text goes to Recovered.
+   * Resolves to true when the work is safe.
+   */
+  preserve(suggestedName) {
+    return this.queue(async () => {
+      if (!this.dirty) return true;
+      if (this.path) return (await this.#write(this.baseline)) === 'saved';
+      const version = this.version;
+      await this.#invoke('preserve_draft', { docId: this.docId, suggestedName, text: this.text });
+      if (this.recoveryVersion !== null) await this.#invoke('delete_recovery', { docId: this.docId, version });
+      this.recoveryVersion = null;
+      this.#hasRecord = false;
+      this.#clearRecoveryTimers();
+      return true;
+    });
+  }
+
+  /** The tab is gone: give up the file and the recovery record. */
+  close() {
+    clearTimeout(this.#autosaveTimer);
+    this.#clearRecoveryTimers();
+    this.saveGeneration++;
+    return this.queue(async () => {
+      if (this.key) await this.#invoke('release', { key: this.key, windowLabel: this.#windowLabel, tabId: this.tabId });
+      if (this.path) await this.#invoke('unwatch', { path: this.path, windowLabel: this.#windowLabel });
+      if (this.recoveryVersion !== null) await this.#invoke('delete_recovery', { docId: this.docId, version: this.version });
+      this.recoveryVersion = null;
+    });
+  }
+
+  /** Hands the file to another window (phase 1 moves tabs between windows). */
+  transfer(toLabel) {
+    return this.queue(async () => {
+      if (this.key) await this.#invoke('transfer_owner', { key: this.key, fromLabel: this.#windowLabel, toLabel, tabId: this.tabId });
+      this.#windowLabel = toLabel;
+    });
+  }
+
+  freeze() {
+    this.frozen = true;
+    clearTimeout(this.#autosaveTimer);
+  }
+
+  unfreeze() {
+    this.frozen = false;
+    if (this.path && this.dirty && !this.conflict) this.#scheduleAutosave();
+  }
+}
