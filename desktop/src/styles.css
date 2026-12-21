@@ -283,6 +283,7 @@ html { overflow: hidden; }
 .markdown code, .markdown kbd, .markdown samp { font-family: var(--mono-font); font-size: 0.86em; }
 .markdown :not(pre) > code { background: var(--inline-code); border-radius: 5px; padding: 0.12em 0.36em; }
 .markdown kbd { display: inline-block; padding: 0.05em 0.4em; border-radius: 5px; border: 1px solid var(--rule); border-bottom-width: 2px; background: var(--code-bg); color: var(--text); font-size: 0.8em; }
+::highlight(find) { background: color-mix(in srgb, #ffd60a 70%, transparent); color: inherit; }
 .markdown mark { background: color-mix(in srgb, #ffd60a 45%, transparent); border-radius: 3px; padding: 0 2px; color: inherit; }
 .markdown details { padding: 0.4em 0.8em; border: 1px solid var(--rule); border-radius: 8px; }
 .markdown summary { cursor: pointer; font-weight: 600; }

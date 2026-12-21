@@ -49,7 +49,7 @@ export function titleOf(doc) {
 /** A tab that only shows the welcome page, a blank page or an untouched note can take the next document. */
 export function reusable(tab) {
   const { doc } = tab;
-  return !doc.dirty && (doc.origin === 'welcome' || doc.origin === 'blank' || doc.origin === 'note');
+  return !doc.dirty && !doc.frozen && (doc.origin === 'welcome' || doc.origin === 'blank' || doc.origin === 'note');
 }
 
 /** The file name offered by Save As and used for recovered drafts. */
@@ -81,10 +81,11 @@ export class Workbench {
   /** Untitled documents answered "Don't save" during a quit that may still be called off. */
   pendingDiscards = new Set();
   #quitSelection = null;
-  /** Tabs with a close under way: a second Ctrl+W on the same tab waits for nothing and does nothing. */
-  #closing = new Set();
-  /** Lifecycle and hand-over events that arrived while the window was still restoring its tabs. */
-  #early = [];
+  /** Settles when the tabs are restored; lifecycle events and opens wait for it, in arrival order. */
+  #started;
+  #start;
+  /** Opens (hand-over, drop, start) run one after another; close and quit wait for them. */
+  #opens = Promise.resolve();
 
   constructor(platform) {
     this.platform = platform;
@@ -92,6 +93,7 @@ export class Workbench {
     this.prefs = new Prefs(platform);
     this.recent = new Recent();
     this.panes = [new Pane()];
+    this.#started = new Promise((resolve) => { this.#start = resolve; });
   }
 
   invoke(cmd, args) { return this.platform.invoke(cmd, args); }
@@ -230,16 +232,15 @@ export class Workbench {
   }
 
   async reload(tab = this.tab) {
-    if (!tab.doc.path) return;
-    if (tab.doc.dirty) {
-      // While the dialog is open an autosave would write the very edits it offers to throw away.
-      tab.doc.pauseAutosave();
-      if (!(await this.platform.confirm(t('¿Descartar tus cambios y volver a cargar el archivo?'), t('Volver a cargar'), t('Cancelar')))) {
-        tab.doc.resumeAutosave();
-        return;
-      }
+    const { doc } = tab;
+    if (!doc.path) return;
+    // Frozen from the question on: an autosave must not write the edits it offers to throw away.
+    doc.freeze();
+    if (doc.dirty && !(await this.platform.confirm(t('¿Descartar tus cambios y volver a cargar el archivo?'), t('Volver a cargar'), t('Cancelar')))) {
+      doc.unfreeze();
+      return;
     }
-    await tab.doc.reload();
+    await doc.reload();
   }
 
   /** Saves a file, or asks about untitled text. Resolves to false when the user cancels. */
@@ -252,36 +253,34 @@ export class Workbench {
       if (answer === 'no') { await doc.discard(); return true; }
       if (answer !== 'yes' || !(await this.saveAs(tab))) return false;
     }
-    // Typing while a save runs leaves newer text behind it: save until the disk has the last of it.
-    while (doc.dirty) if ((await doc.save()) !== 'saved') return false;
-    return true;
+    // The document is frozen, so this saves the last of the text (or finds an autosave already did).
+    await doc.save();
+    return !doc.dirty;
   }
 
   /** Closes a tab after saving or asking. The last tab gives way to the welcome page. */
   async closeTab(tab = this.tab) {
-    if (this.#closing.has(tab)) return false;
-    this.#closing.add(tab);
+    // Frozen: already closing, or the window is closing.
+    if (tab.doc.frozen) return false;
+    this.paneOf(tab).selected = tab;
+    // From Ctrl+W on, the text is what gets saved or thrown away; nothing typed after it is lost.
+    tab.doc.freeze();
+    let closed = false;
     try {
-      const pane = this.paneOf(tab);
-      pane.selected = tab;
       if (!(await this.confirmDiscard(tab))) return false;
-      // Saved to the last keystroke: no more typing into a tab that is going away.
-      const shown = tab === this.tab;
-      if (shown) this.view?.setLocked(true);
-      try {
-        await tab.doc.close();
-      } finally {
-        if (shown) this.view?.setLocked(false);
-      }
-      const index = pane.tabs.indexOf(tab);
-      pane.tabs.splice(index, 1);
-      if (!pane.tabs.length) pane.tabs.push(this.welcomeTab());
-      pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
-      this.reportLayout();
-      return true;
+      await tab.doc.close();
+      closed = true;
     } finally {
-      this.#closing.delete(tab);
+      if (!closed) tab.doc.unfreeze();
     }
+    // Looked up again: the tab may have moved to the other pane meanwhile.
+    const pane = this.paneOf(tab);
+    const index = pane.tabs.indexOf(tab);
+    pane.tabs.splice(index, 1);
+    if (!pane.tabs.length) pane.tabs.push(this.welcomeTab());
+    pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
+    this.reportLayout();
+    return true;
   }
 
   /** Closes a pane without closing its documents: its tabs join the other pane (macOS closePane). */
@@ -390,16 +389,16 @@ export class Workbench {
 
   /** Until the tabs are restored, events wait; then they run in the order they came. */
   #whenReady(handler) {
-    return (event) => { if (this.ready) handler(event); else this.#early.push(() => handler(event)); };
+    return (event) => this.act(this.#started.then(() => handler(event)));
   }
 
   /** Window start (contract.md §4, §6): nothing takes input until this resolves. */
   async init() {
     await this.platform.listen('prefs-changed', (event) => this.prefs.apply(event.payload));
     await this.platform.listen('recent-changed', (event) => this.recent.apply(event.payload));
-    await this.platform.listen('lifecycle', this.#whenReady((event) => this.act(this.onLifecycle(event.payload))));
-    await this.platform.listen('close-abort', this.#whenReady((event) => this.act(this.onLifecycle({ kind: 'close-abort', ...event.payload }))));
-    await this.platform.listen('open-paths', this.#whenReady((event) => this.act(this.openPaths(event.payload.paths))));
+    await this.platform.listen('lifecycle', this.#whenReady((event) => this.onLifecycle(event.payload)));
+    await this.platform.listen('close-abort', this.#whenReady((event) => this.onLifecycle({ kind: 'close-abort', ...event.payload })));
+    await this.platform.listen('open-paths', (event) => this.act(this.openPaths(event.payload.paths)));
     await this.platform.listen('file-changed', (event) => {
       const tab = this.tabs.find((item) => item.doc.path === event.payload.path);
       if (tab) this.act(tab.doc.externalChange(event.payload.baseline));
@@ -436,13 +435,18 @@ export class Workbench {
     }
     this.ready = true;
     this.reportLayout();
-    for (const run of this.#early.splice(0)) run();
+    this.#start();
     await this.openPaths(init.pendingOpens);
   }
 
-  /** Paths handed over at start, by a second instance, or after a quit was called off. */
-  async openPaths(paths) {
-    for (const path of paths) await this.openPath(path);
+  /** Paths handed over at start, by a second instance, dropped, or kept while a quit was called off. */
+  openPaths(paths) {
+    const run = this.#opens.then(() => this.#started).then(async () => {
+      for (const path of paths) await this.openPath(path);
+    });
+    // The chain only orders opens; each caller still receives its own failure through `run`.
+    this.#opens = run.catch(() => {});
+    return run;
   }
 
   // ------------------------------------------------------------ close and quit (contract.md §5)
@@ -460,6 +464,8 @@ export class Workbench {
   }
 
   async #idle() {
+    // An open under way becomes a tab first, so the snapshot and the saves include it.
+    await this.#opens;
     await Promise.all(this.tabs.map((tab) => tab.doc.idle()));
   }
 

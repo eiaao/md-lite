@@ -265,13 +265,45 @@ export class PaneView {
     this.findOpen = true;
   }
 
+  /** The last reading-mode hit: its offset in the page text, valid while that text is unchanged. */
+  #findHit = null;
+
+  /**
+   * Finds `term` in the page, after (or before) the last hit, wrapping around. The page is
+   * searched itself: window.find also matches the find box, which comes first in the document.
+   */
   findInReader(term, backwards = false) {
     if (!term) return false;
-    const selection = window.getSelection();
-    if (selection && !this.article.contains(selection.anchorNode)) selection.removeAllRanges();
-    const found = typeof window.find === 'function' && window.find(term, false, backwards, true, false, false, false);
-    this.findStatus = found ? '' : t('Sin resultados');
-    return found;
+    const nodes = [];
+    let text = '';
+    const walker = document.createTreeWalker(this.article, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) { nodes.push({ node, start: text.length }); text += node.data; }
+    const haystack = text.toLowerCase();
+    const needle = term.toLowerCase();
+    const starts = [];
+    for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + 1)) starts.push(i);
+    if (!starts.length) { this.findStatus = t('Sin resultados'); return false; }
+    const last = this.#findHit?.text === text ? this.#findHit.start : null;
+    const start = backwards
+      ? (last === null ? starts.at(-1) : starts.findLast((i) => i < last) ?? starts.at(-1))
+      : (last === null ? starts[0] : starts.find((i) => i > last) ?? starts[0]);
+    this.#findHit = { text, start };
+    // The text node a match starts in, and the one its last character is in.
+    const point = (offset, within) => {
+      const { node, start: from } = nodes.findLast((item) => (within ? item.start < offset : item.start <= offset));
+      return [node, offset - from];
+    };
+    const range = document.createRange();
+    range.setStart(...point(start, false));
+    range.setEnd(...point(start + needle.length, true));
+    // A highlight survives the focus going back to the find box; a selection would not.
+    if (globalThis.CSS?.highlights) CSS.highlights.set('find', new Highlight(range));
+    else { const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); }
+    const box = range.getBoundingClientRect();
+    const view = this.reader.getBoundingClientRect();
+    if (box.top < view.top || box.bottom > view.bottom) this.reader.scrollTop += box.top - view.top - view.height / 3;
+    this.findStatus = '';
+    return true;
   }
 
   findNext(backwards = false) {

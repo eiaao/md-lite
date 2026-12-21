@@ -4,9 +4,21 @@ import { AUTOSAVE_DELAY, RECOVERY_IDLE, RECOVERY_MAX } from '../../src/lib/docum
 import { createMemoryPlatform } from '../../src/platform/memory.js';
 import { Workbench } from '../../src/lib/workbench.svelte.js';
 import { linkedPath } from '../../src/lib/paths.js';
+import { createEditor } from '../../src/editor.js';
 import { setup, openFile, until, settle, calls } from './helpers.js';
 
 afterEach(() => { vi.useRealTimers(); });
+
+/** An editor showing `doc`, wired as the app wires it: text changes reach `doc.edited`. */
+function boundEditor(doc) {
+  const parent = document.createElement('div');
+  document.body.append(parent);
+  const editor = createEditor(parent, { onChange: (owner, update) => owner.edited(update.state.doc.toString()) });
+  editor.restore(editor.createState(doc.text, doc, 'source'), 'source');
+  return editor;
+}
+
+const type = (editor, text) => editor.view.dispatch({ changes: { from: 0, insert: text } });
 
 const sessionWith = (...paths) => ({
   panes: [{ tabs: paths.map((path, i) => ({ tabId: `t-${i}`, path, link: null, origin: 'file', mode: 'read', scroll: 0 })), selected: 't-0' }],
@@ -15,18 +27,25 @@ const sessionWith = (...paths) => ({
 });
 
 describe('reading the file while the user types', () => {
-  it('#1 typing during "discard and reload" is kept', async () => {
+  it('#1 r2: from "discard and reload" on, typing does not get in, even while the reload waits its turn', async () => {
     const { platform, workbench } = await setup();
     const { doc } = await openFile(workbench, '/docs/a.md');
-    doc.edited('mine');
-    platform.hold('read_document');
+    const editor = boundEditor(doc);
+    platform.hold('write_recovery');
+    type(editor, 'mine ');
     const reloading = doc.reload();
-    await until(() => calls(platform, 'read_document').length === 2, 'reload reads');
-    doc.edited('typed after confirming');
-    platform.resume('read_document');
+    type(editor, 'typed while queued ');
+    // Refused at once, not shown and then wiped by the reload.
+    expect(editor.text).toBe('mine alpha\n');
+    expect(doc.version).toBe(1);
+    platform.resume('write_recovery');
     await reloading;
-    expect(doc.text).toBe('typed after confirming');
-    expect(doc.dirty).toBe(true);
+    expect(doc.text).toBe('alpha\n');
+    expect(doc.dirty).toBe(false);
+    // The app shows the reloaded text in a fresh state (view.documentReplaced); typing works again.
+    editor.restore(editor.createState(doc.text, doc, 'source'), 'source');
+    type(editor, 'after ');
+    expect(doc.text).toBe('after alpha\n');
   });
 
   it('#1 typing while an outside change is read is kept and the next save is a conflict', async () => {
@@ -45,18 +64,68 @@ describe('reading the file while the user types', () => {
 });
 
 describe('closing a tab', () => {
-  it('#2 typing while Ctrl+W saves reaches the disk before the tab goes', async () => {
+  it('#2 from Ctrl+W on, typing does not get in; what was typed before is saved', async () => {
     const { platform, workbench } = await setup();
     const tab = await openFile(workbench, '/docs/a.md');
-    tab.doc.edited('first');
+    const editor = boundEditor(tab.doc);
+    type(editor, 'first ');
     platform.hold('write_document');
     const closing = workbench.closeTab(tab);
     await until(() => calls(platform, 'write_document').length === 1, 'save starts');
-    tab.doc.edited('second');
+    type(editor, 'second ');
     platform.resume('write_document');
     expect(await closing).toBe(true);
-    expect(platform.file('/docs/a.md').text).toBe('second');
+    expect(platform.file('/docs/a.md').text).toBe('first alpha\n');
+    expect(editor.text).toBe('first alpha\n');
     expect(workbench.tabs).not.toContain(tab);
+  });
+
+  it('#2 r2: "Don\'t save" on a draft: typing during the discard does not get in', async () => {
+    const { platform, workbench } = await setup();
+    const tab = workbench.newNote();
+    const editor = boundEditor(tab.doc);
+    type(editor, 'draft ');
+    await tab.doc.idle();
+    platform.ask3 = vi.fn(async () => 'no');
+    platform.hold('delete_recovery');
+    const closing = workbench.closeTab(tab);
+    await until(() => calls(platform, 'delete_recovery').length === 1, 'discard starts');
+    type(editor, 'more ');
+    platform.resume('delete_recovery');
+    expect(await closing).toBe(true);
+    expect(editor.text).not.toContain('more');
+    expect(platform.recovery(tab.doc.docId)).toBeNull();
+  });
+
+  it('#11 r2: Ctrl+W while an autosave is writing closes once it is done', async () => {
+    const { platform, workbench } = await setup();
+    const tab = await openFile(workbench, '/docs/a.md');
+    tab.doc.edited('edited');
+    platform.hold('write_document');
+    const autosave = tab.doc.save();
+    await until(() => calls(platform, 'write_document').length === 1, 'autosave writes');
+    const closing = workbench.closeTab(tab);
+    platform.resume('write_document');
+    await autosave;
+    expect(await closing).toBe(true);
+    expect(workbench.tabs).not.toContain(tab);
+  });
+
+  it('#3 r2: a tab being closed is not taken over by the next new note', async () => {
+    const { workbench } = await setup();
+    const first = workbench.tab;
+    const draft = workbench.newTab();
+    draft.doc.edited('keep me');
+    workbench.select(first);
+    let release;
+    first.doc.queue(() => new Promise((resolve) => { release = resolve; }));
+    const closing = workbench.closeTab(first);
+    workbench.select(first);
+    const note = workbench.newNote();
+    await until(() => release, 'chain busy');
+    release();
+    expect(await closing).toBe(true);
+    expect(workbench.tabs).toEqual([draft, note]);
   });
 
   it('#3 a second Ctrl+W on the same tab does not close another one', async () => {
@@ -92,6 +161,25 @@ describe('dialogs and autosave', () => {
     await reloading;
     expect(platform.file('/docs/a.md').text).toBe('alpha\n');
     expect(tab.doc.text).toBe('alpha\n');
+  });
+
+  it('#4 r2: an autosave already queued when Ctrl+R asks is void', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { platform, workbench } = await setup();
+    const tab = await openFile(workbench, '/docs/a.md');
+    platform.hold('write_recovery');
+    tab.doc.edited('to be thrown away');
+    vi.advanceTimersByTime(AUTOSAVE_DELAY);
+    let answer;
+    platform.confirm = () => new Promise((resolve) => { answer = resolve; });
+    const reloading = workbench.reload(tab);
+    platform.resume('write_recovery');
+    await until(() => answer, 'dialog');
+    await settle();
+    answer(true);
+    await reloading;
+    expect(calls(platform, 'write_document')).toHaveLength(0);
+    expect(platform.file('/docs/a.md').text).toBe('alpha\n');
   });
 
   it('#4 cancelling the dialog lets autosave go on', async () => {
@@ -203,6 +291,33 @@ describe('window start', () => {
     expect(workbench.tabs.map((tab) => tab.doc.path)).toEqual(['/docs/a.md', '/docs/b.md']);
   });
 
+  it('#15 r2: a close that comes after a hand-over during restore waits for that file', async () => {
+    const platform = createMemoryPlatform({ files: { '/docs/a.md': 'alpha', '/docs/b.md': 'beta' }, session: sessionWith('/docs/a.md') });
+    platform.hold('read_document');
+    const workbench = new Workbench(platform);
+    const starting = workbench.init();
+    await until(() => calls(platform, 'read_document').length === 1, 'restore reads');
+    platform.emit('open-paths', { paths: ['/docs/b.md'] });
+    const closing = platform.requestClose();
+    platform.resume('read_document');
+    await starting;
+    const reply = await closing;
+    expect(reply.snapshot.panes[0].tabs.map((tab) => tab.path)).toEqual(['/docs/a.md', '/docs/b.md']);
+  });
+
+  it('#15 r2: a file dropped during restore opens after the restored tabs', async () => {
+    const platform = createMemoryPlatform({ files: { '/docs/a.md': 'alpha', '/docs/b.md': 'beta' }, session: sessionWith('/docs/a.md') });
+    platform.hold('read_document');
+    const workbench = new Workbench(platform);
+    const starting = workbench.init();
+    await until(() => calls(platform, 'read_document').length === 1, 'restore reads');
+    const dropped = workbench.openPaths(['/docs/b.md']);
+    platform.resume('read_document');
+    await starting;
+    await dropped;
+    expect(workbench.tabs.map((tab) => tab.doc.path)).toEqual(['/docs/a.md', '/docs/b.md']);
+  });
+
   it('#24 restoring the session leaves the recent files as they were', async () => {
     const platform = createMemoryPlatform({ files: { '/docs/a.md': 'alpha' }, session: sessionWith('/docs/a.md') });
     const workbench = new Workbench(platform);
@@ -220,5 +335,8 @@ describe('#22 local Markdown links', () => {
     expect(linkedPath('C:\\docs\\readme.md', 'sub/x.md')).toBe('C:\\docs\\sub\\x.md');
     expect(linkedPath('C:\\docs\\a\\readme.md', '..\\x.md')).toBe('C:\\docs\\x.md');
     expect(linkedPath('\\\\server\\share\\readme.md', 'x.md')).toBe('\\\\server\\share\\x.md');
+    expect(linkedPath('\\\\server\\share\\a\\readme.md', '..\\..\\x.md')).toBe('\\\\server\\share\\x.md');
+    expect(linkedPath('C:\\docs\\readme.md', '//server/share/next.md')).toBe('\\\\server\\share\\next.md');
+    expect(linkedPath('/docs/a/readme.md', '/docs/../next.md')).toBe('/next.md');
   });
 });

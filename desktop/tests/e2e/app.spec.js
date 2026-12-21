@@ -167,21 +167,29 @@ test.describe('G7 sidebar', () => {
 
 test.describe('G8 find', () => {
   test('G8 the reading find bar and the editor search panel', async ({ app, page }) => {
-    await app.open('/docs/find.md', '# Find\n\nneedle one\n\nneedle two\n');
+    await app.open('/docs/find.md', '# Find\n\nneedle one\n\nneedle two\n\nneedle three\n');
     await page.keyboard.press(`${mod}+f`);
     await expect(page.locator('#findbar')).toBeVisible();
     await expect(page.locator('#find-input')).toBeFocused();
     await page.keyboard.type('needle');
+    // Which of the three paragraphs holds the reading selection.
+    const hit = () => page.evaluate(() => [...(CSS.highlights.get('find') ?? [])][0]?.startContainer.parentElement.closest('p')?.textContent ?? null);
     await page.keyboard.press('Enter');
-    await expect(page.locator('#find-status')).toHaveText('');
+    await expect.poll(hit).toBe('needle one');
+    await page.keyboard.press('Enter');
+    await expect.poll(hit).toBe('needle two');
     await page.keyboard.press('Shift+Enter');
+    await expect.poll(hit).toBe('needle one');
     await page.keyboard.press('F3');
+    await expect.poll(hit).toBe('needle two');
     await page.keyboard.press('Shift+F3');
+    await expect.poll(hit).toBe('needle one');
     await page.keyboard.press(`${mod}+g`);
+    await expect.poll(hit).toBe('needle two');
     await expect(page.locator('#find-status')).toHaveText('');
-    expect(await page.evaluate(() => window.getSelection().toString())).toBe('needle');
     await page.locator('#find-input').press('Escape');
     await expect(page.locator('#findbar')).toBeHidden();
+    expect(await page.evaluate(() => CSS.highlights.has('find'))).toBe(false);
 
     await page.keyboard.press(`${mod}+2`);
     await page.locator('.cm-content').click();
@@ -189,16 +197,30 @@ test.describe('G8 find', () => {
     await page.keyboard.press(`${mod}+f`);
     await expect(page.locator('.cm-search')).toBeVisible();
     await expect(page.locator('#findbar')).toBeHidden();
-    await page.locator('.cm-search input[name="search"]').pressSequentially('needle');
+    const field = page.locator('.cm-search input[name="search"]');
+    await field.pressSequentially('needle');
+    // Match starts: one at 8, two at 20, three at 32.
     const caret = () => page.evaluate(() => window.mdlite.view.editor.view.state.selection.main.from);
-    await page.locator('.cm-search input[name="search"]').press('Enter');
+    await field.press('Enter');
+    await expect.poll(caret).toBe(8);
+    await field.press('Enter');
+    await expect.poll(caret).toBe(20);
+    await field.press('Shift+Enter');
     await expect.poll(caret).toBe(8);
     await page.keyboard.press('F3');
     await expect.poll(caret).toBe(20);
+    await page.keyboard.press('F3');
+    await expect.poll(caret).toBe(32);
     await page.keyboard.press('Shift+F3');
-    await expect.poll(caret).toBe(8);
+    await expect.poll(caret).toBe(20);
+    await page.keyboard.press(`${mod}+g`);
+    await expect.poll(caret).toBe(32);
+    await field.press('Escape');
+    await expect(page.locator('.cm-search')).toBeHidden();
 
     // #25: Ctrl+W closes the editor's find panel first, not the document.
+    await page.keyboard.press(`${mod}+f`);
+    await expect(page.locator('.cm-search')).toBeVisible();
     await page.keyboard.press(`${mod}+w`);
     await expect(page.locator('.cm-search')).toBeHidden();
     await expect(page.locator('#doc-title')).toHaveText('find');

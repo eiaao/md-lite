@@ -191,12 +191,12 @@ export class Document {
       this.savedVersion = version;
       this.conflict = null;
       this.savedAt = Date.now();
+      // Typed while the file was being created: those edits now have a file to go to.
+      this.#resumeAutosave();
       if (previous && previous !== path) await this.#invoke('unwatch', { path: previous, windowLabel: this.#windowLabel });
       await this.#invoke('watch', { path, windowLabel: this.#windowLabel });
       await this.#invoke('add_recent_file', { path });
       await this.#forgetRecovery(version);
-      // Typed while the file was being created: those edits now have a file to go to.
-      this.resumeAutosave();
       return 'saved';
     });
   }
@@ -211,18 +211,13 @@ export class Document {
     this.#onReplace(this);
   }
 
-  /** Throws away unsaved edits and reads the file again. Saves still waiting are dropped. */
+  /** Throws away unsaved edits and reads the file again. The text is fixed until the file is back. */
   reload() {
-    this.saveGeneration++;
-    clearTimeout(this.#autosaveTimer);
+    this.freeze();
     return this.queue(async () => {
-      const version = this.version;
-      const loaded = await this.#invoke('read_document', { path: this.path });
-      // Typed while the file was read: that is new work and stays; the next save checks the disk.
-      if (this.version !== version) return;
-      this.#replace(loaded);
+      this.#replace(await this.#invoke('read_document', { path: this.path }));
       await this.#forgetRecovery(this.version);
-    });
+    }).finally(() => this.unfreeze());
   }
 
   /** The file changed on disk. A clean document follows it; a dirty one finds out when it saves. */
@@ -290,20 +285,23 @@ export class Document {
     });
   }
 
-  /** A dialog is deciding what happens to the edits ("discard and reload?"): nothing saves meanwhile. */
-  pauseAutosave() { clearTimeout(this.#autosaveTimer); }
-
-  resumeAutosave() {
+  #resumeAutosave() {
     if (this.path && this.dirty && !this.conflict && !this.frozen) this.#scheduleAutosave();
   }
 
+  /**
+   * The text is fixed while something decides its fate: closing the window or the tab, quitting,
+   * "discard and reload". The editor drops text changes to a frozen document (editor.js), and
+   * saves already queued are void: whoever froze it saves what has to be saved.
+   */
   freeze() {
     this.frozen = true;
+    this.saveGeneration++;
     clearTimeout(this.#autosaveTimer);
   }
 
   unfreeze() {
     this.frozen = false;
-    this.resumeAutosave();
+    this.#resumeAutosave();
   }
 }

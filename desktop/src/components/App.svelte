@@ -208,7 +208,7 @@
     const pin = () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); };
     window.addEventListener('scroll', pin);
     window.addEventListener('focus', () => { if (wb.workspace) wb.act(wb.refreshWorkspace()); });
-    wb.platform.onDrop((paths) => wb.act((async () => { for (const path of paths) await wb.openPath(path); })()));
+    wb.platform.onDrop((paths) => wb.act(wb.openPaths(paths)));
     wb.act((async () => {
       await wb.init();
       const values = wb.prefs.values;

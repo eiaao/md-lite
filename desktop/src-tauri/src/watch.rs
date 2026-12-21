@@ -52,8 +52,15 @@ impl Watcher {
         Ok(Watcher { watcher: Mutex::new(watcher), folders: Mutex::default(), subscriptions })
     }
 
+    /// The file events will name, and its folder. A symbolic link is followed: the file it points
+    /// to is the one other programs change.
     fn located(path: &str) -> AppResult<(PathBuf, PathBuf)> {
         let path = pathkey::normalize(path)?;
+        if let Ok(real) = std::fs::canonicalize(&path) {
+            if let Some(folder) = real.parent() {
+                return Ok((real.clone(), folder.to_path_buf()));
+            }
+        }
         let name = path.file_name().ok_or_else(|| AppError::invalid(format!("not a file path: {}", path.display())))?;
         let parent = path.parent().ok_or_else(|| AppError::invalid(format!("not a file path: {}", path.display())))?;
         let folder = std::fs::canonicalize(parent).map_err(|e| AppError::io_at(e, parent.display()))?;
@@ -114,6 +121,21 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_watched_where_its_file_lives() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("x")).unwrap();
+        std::fs::create_dir(dir.path().join("y")).unwrap();
+        let real = dir.path().join("y/real.md");
+        std::fs::write(&real, "a").unwrap();
+        let link = dir.path().join("x/link.md");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (file, folder) = Watcher::located(&link.to_string_lossy()).unwrap();
+        assert_eq!(file, std::fs::canonicalize(&real).unwrap());
+        assert_eq!(folder, std::fs::canonicalize(dir.path().join("y")).unwrap());
+    }
 
     #[test]
     fn unwatch_after_the_folder_is_gone() {

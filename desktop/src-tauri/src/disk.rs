@@ -137,10 +137,14 @@ pub fn stat(path: &Path) -> AppResult<Option<Baseline>> {
 /// Writes `text` (with `\n` turned back into `line_ending`) after checking the disk against
 /// `expected`. The caller holds the path key's lock.
 pub fn write_document(path: &Path, text: &str, line_ending: LineEnding, expected: &Expected) -> AppResult<Baseline> {
-    // A symbolic link stays a link: the file it points to is the one replaced.
+    // A symbolic link stays a link: the file it points to is the one replaced, even when that
+    // file is gone ("keep mine" after it was deleted).
     let path = &match fs::canonicalize(path) {
         Ok(real) => real,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => path.to_path_buf(),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => match fs::read_link(path) {
+            Ok(target) => path.parent().map_or(target.clone(), |dir| dir.join(&target)),
+            Err(_) => path.to_path_buf(),
+        },
         Err(err) => return Err(AppError::io_at(err, path.display())),
     };
     let disk = stat(path)?;
@@ -151,9 +155,10 @@ pub fn write_document(path: &Path, text: &str, line_ending: LineEnding, expected
         (Expected::Baseline(base), Some(disk)) if disk.hash != base.hash => return Err(AppError::conflict(Some(disk.clone()))),
         _ => {}
     }
-    // Renaming over a read-only file works wherever its folder is writable; the user meant "keep".
-    if disk.is_some() && fs::metadata(path).map_err(|e| AppError::io_at(e, path.display()))?.permissions().readonly() {
-        return Err(AppError::io_at(io::Error::from(io::ErrorKind::PermissionDenied), path.display()));
+    // Renaming over a file works wherever its folder is writable, even when this user may not
+    // write the file itself (read-only, someone else's). Opening it for writing asks the OS.
+    if disk.is_some() {
+        OpenOptions::new().write(true).open(path).map_err(|e| AppError::io_at(e, path.display()))?;
     }
     let bytes = match line_ending {
         LineEnding::Lf => text.as_bytes().to_vec(),
@@ -311,6 +316,36 @@ mod tests {
         let err = write_document(&target, "new", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap_err();
         assert_eq!(err.code, "permission-denied");
         assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    // T3 for a file this user only reads (0464: the group may write, the owner may not).
+    #[cfg(unix)]
+    #[test]
+    fn file_this_user_may_not_write_is_permission_denied() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("group.md");
+        fs::write(&target, "keep").unwrap();
+        let read = read_document(&target).unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o464)).unwrap();
+        let err = write_document(&target, "new", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap_err();
+        assert_eq!(err.code, "permission-denied");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+    }
+
+    // "Keep mine" through a link whose file was deleted writes the file again; the link stays.
+    #[cfg(unix)]
+    #[test]
+    fn overwrite_through_dangling_symlink_recreates_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.md");
+        let link = dir.path().join("link.md");
+        fs::write(&real, "old").unwrap();
+        std::os::unix::fs::symlink("real.md", &link).unwrap();
+        fs::remove_file(&real).unwrap();
+        write_document(&link, "mine", LineEnding::Lf, &Expected::Any).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(fs::read_to_string(&real).unwrap(), "mine");
     }
 
     // A save through a symbolic link updates the file it points to and keeps the link.

@@ -363,6 +363,8 @@ export function editorExtensions({ owner, mode = 'edit', locked = false, onChang
     modeSlot.of(modeExtension(mode === 'split' ? 'source' : mode)),
     lockSlot.of(lockExtension(locked)),
     EditorView.contentAttributes.of({ spellcheck: 'true', autocapitalize: 'off' }),
+    // A frozen document's text is being saved, kept or thrown away: no change gets in meanwhile.
+    EditorState.transactionFilter.of((tr) => (tr.docChanged && tr.startState.facet(ownerFacet)?.frozen ? [] : tr)),
     EditorView.updateListener.of((update) => { if (update.docChanged) onChange(update.state.facet(ownerFacet), update); }),
   ];
 }
