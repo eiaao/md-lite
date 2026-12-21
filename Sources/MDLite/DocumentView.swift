@@ -46,21 +46,12 @@ final class DocumentContainerView: NSView {
 
     override func layout() {
         super.layout()
+        // Taken before the panes change size, and placed again once they have, against the final view.
+        let editorOrigin = (editorPane as? NSScrollView)?.contentView.bounds.origin
         let size = bounds.size
         editorPane.isHidden = mode == .read
         readerPane.isHidden = mode == .edit || mode == .source
         divider.isHidden = mode != .split
-        // Split view lets the source scroll past its end, as VS Code does, so any heading can reach the top
-        // and the reading side, which follows it, can show that heading too.
-        if let scroll = editorPane as? NSScrollView {
-            let bottom = mode == .split ? max(0, size.height - scroll.contentInsets.top - 40) : 0
-            if scroll.contentInsets.bottom != bottom {
-                scroll.contentInsets.bottom = bottom
-                scroll.tile()
-                scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(scroll.contentView.bounds).origin)
-                scroll.reflectScrolledClipView(scroll.contentView)
-            }
-        }
         switch mode {
         case .read: readerPane.frame = bounds
         case .edit, .source: editorPane.frame = bounds
@@ -69,6 +60,18 @@ final class DocumentContainerView: NSView {
             editorPane.frame = NSRect(x: 0, y: 0, width: x, height: size.height)
             divider.frame = NSRect(x: x - 3, y: 0, width: 7, height: size.height)
             readerPane.frame = NSRect(x: x + 1, y: 0, width: max(0, size.width - x - 1), height: size.height)
+        }
+        // Split view lets the source scroll past its end, as VS Code does, so any heading can reach the top
+        // and the reading side, which follows it, can show that heading too.
+        if let scroll = editorPane as? NSScrollView, let editorOrigin {
+            let bottom = mode == .split ? max(0, size.height - scroll.contentInsets.top - 40) : 0
+            if scroll.contentInsets.bottom != bottom {
+                scroll.contentInsets.bottom = bottom
+                scroll.tile()
+            }
+            let clip = scroll.contentView
+            clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: editorOrigin, size: clip.bounds.size)).origin)
+            scroll.reflectScrolledClipView(clip)
         }
     }
 }
@@ -176,6 +179,8 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
         for scroll in [readerScroll, editorScroll] where scroll.contentInsets.top != store.topInset {
             let atTop = scroll.contentView.bounds.minY <= -scroll.contentInsets.top + 1
             scroll.contentInsets.top = store.topInset
+            // The room past the end of the split source depends on the top.
+            container.needsLayout = true
             scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
             // The clip view only accepts the new top once the scroll view has re-tiled.
             scroll.tile()
