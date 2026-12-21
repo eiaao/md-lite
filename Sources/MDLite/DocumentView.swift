@@ -248,7 +248,7 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
         let old = mode
         mode = new
         var anchor: Int?
-        if let old { anchor = old == .read ? sourceOffsetAtReaderTop() : editor.topVisibleCharacter() }
+        if let old { anchor = readsFromReader(old) ? sourceOffsetAtReaderTop() : editor.topVisibleCharacter() }
         container.mode = new
         container.layoutSubtreeIfNeeded()
         if new == .read {
@@ -265,6 +265,12 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
             if new == .split { DispatchQueue.main.async { self.syncReaderToEditor() } }
         }
         updateSpy()
+    }
+
+    /// Where "the place the reader is at" is read from. In Markdown split view that is the rendered side:
+    /// an outline jump near the end leaves it past the editor, which stops at its last screen.
+    private func readsFromReader(_ mode: DocumentMode) -> Bool {
+        mode == .read || mode == .split && store.kind.isMarkdown
     }
 
     /// Split view: the reading pane follows the editor.
@@ -501,8 +507,8 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
     private func updateSpy() {
         if let file = store.fileURL, store.kind != .log {
             // Markdown maps the rendered text back to its source; other files read as they are.
-            let offset = store.mode == .read ? (store.kind.isMarkdown ? sourceOffsetAtReaderTop() : reader.topVisibleCharacter())
-                                             : editor.topVisibleCharacter()
+            let offset = !readsFromReader(store.mode) ? editor.topVisibleCharacter()
+                : store.kind.isMarkdown ? sourceOffsetAtReaderTop() : reader.topVisibleCharacter()
             ReadingPositions.remember(offset, for: file)
         }
         let outline = store.rendered.outline

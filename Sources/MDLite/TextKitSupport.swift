@@ -152,7 +152,8 @@ final class MDLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     // MARK: Line layout
 
     /// An editor image is drawn in the room above its line, scaled down to the column; the room is worked
-    /// out here, at layout, so it follows the column as it narrows or widens.
+    /// out here, at layout, so it follows the column as it narrows or widens. Implementing this replaces
+    /// the paragraph style's spacing for every paragraph, so the others answer with their own.
     func layoutManager(_ layoutManager: NSLayoutManager, paragraphSpacingBeforeGlyphAt glyphIndex: Int,
                        withProposedLineFragmentRect rect: NSRect) -> CGFloat {
         guard let storage = textStorage, let container = textContainers.first else { return 0 }
@@ -163,7 +164,11 @@ final class MDLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
         storage.enumerateAttribute(.mdBlocks, in: line) { value, _, stop in
             if let found = (value as? [MDBlockDecoration])?.first(where: { $0.kind == .image }) { image = found; stop.pointee = true }
         }
-        guard let image else { return 0 }
+        guard let image else {
+            // As TextKit does on its own: no space above the first paragraph of the text.
+            guard character > 0 else { return 0 }
+            return (storage.attribute(.paragraphStyle, at: character, effectiveRange: nil) as? NSParagraphStyle)?.paragraphSpacingBefore ?? 0
+        }
         let width = max(0, container.size.width - container.lineFragmentPadding * 2 - image.indent)
         let scale = min(1, width / max(1, image.imageSize.width))
         return image.imageSize.height * scale + 14
