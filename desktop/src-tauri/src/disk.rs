@@ -1,0 +1,334 @@
+//! Reading and writing documents (contract section 2): text check, baselines, private temporary
+//! files, permissions, line endings, and one lock per path key.
+
+use crate::error::{AppError, AppResult};
+use crate::pathkey;
+use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
+
+pub const MAX_TEXT: u64 = 5_000_000;
+const MARKDOWN: [&str; 4] = ["md", "markdown", "mdown", "mkd"];
+
+/// What a document was read or written against. `mtimeNs` is a decimal string because
+/// nanoseconds since 1970 do not fit in a JavaScript number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Baseline {
+    pub file_id: String,
+    pub size: u64,
+    pub mtime_ns: String,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LineEnding {
+    Lf,
+    Crlf,
+}
+
+/// The `expected` argument: a baseline, `"absent"` (the target must not exist), or `null`
+/// (overwrite whatever is there, only after the user chose to).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Expected {
+    Baseline(Baseline),
+    Absent,
+    Any,
+}
+
+impl<'de> Deserialize<'de> for Expected {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::Null => Ok(Expected::Any),
+            serde_json::Value::String(s) if s == "absent" => Ok(Expected::Absent),
+            value @ serde_json::Value::Object(_) => serde_json::from_value(value).map(Expected::Baseline).map_err(D::Error::custom),
+            other => Err(D::Error::custom(format!("expected must be a baseline, \"absent\" or null, got {other}"))),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadResult {
+    pub text: String,
+    pub line_ending: LineEnding,
+    pub baseline: Baseline,
+    /// `markdown` for Markdown extensions, otherwise `text` (other kinds arrive in phase 1).
+    pub kind: &'static str,
+    pub size: u64,
+}
+
+/// TextDetection.swift `decodeText`, over the whole file: valid UTF-8, not a PDF or binary plist,
+/// and no control bytes other than tab, line feed, form feed, carriage return and escape.
+pub fn is_text(bytes: &[u8]) -> bool {
+    !bytes.starts_with(b"%PDF-")
+        && !bytes.starts_with(b"bplist00")
+        && !bytes.iter().any(|&b| b < 0x20 && ![9, 10, 12, 13, 27].contains(&b))
+        && std::str::from_utf8(bytes).is_ok()
+}
+
+pub fn hash(bytes: &[u8]) -> String {
+    format!("{:016x}", xxhash_rust::xxh3::xxh3_64(bytes))
+}
+
+fn baseline_of(file: &File, bytes: &[u8]) -> io::Result<Baseline> {
+    let meta = file.metadata()?;
+    let mtime = meta.modified()?.duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    Ok(Baseline { file_id: pathkey::file_id(file)?, size: meta.len(), mtime_ns: mtime.to_string(), hash: hash(bytes) })
+}
+
+/// Reads at most `MAX_TEXT` bytes; `None` when the file is larger.
+fn read_limited(file: &mut File) -> io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    file.take(MAX_TEXT + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= MAX_TEXT).then_some(bytes))
+}
+
+pub fn read_document(path: &Path) -> AppResult<ReadResult> {
+    let at = |e| AppError::io_at(e, path.display());
+    let mut file = File::open(path).map_err(at)?;
+    let meta = file.metadata().map_err(at)?;
+    if !meta.is_file() {
+        return Err(AppError::new("not-a-file", path.display().to_string()));
+    }
+    if meta.len() > MAX_TEXT {
+        return Err(AppError::new("too-large", path.display().to_string()));
+    }
+    let bytes = read_limited(&mut file).map_err(at)?.ok_or_else(|| AppError::new("too-large", path.display().to_string()))?;
+    if !is_text(&bytes) {
+        return Err(AppError::new("not-text", path.display().to_string()));
+    }
+    let baseline = baseline_of(&file, &bytes).map_err(at)?;
+    let text = String::from_utf8(bytes).expect("is_text checked UTF-8");
+    let first_newline = text.find('\n');
+    let line_ending = match first_newline {
+        Some(i) if i > 0 && text.as_bytes()[i - 1] == b'\r' => LineEnding::Crlf,
+        _ => LineEnding::Lf,
+    };
+    let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    Ok(ReadResult {
+        text: text.replace("\r\n", "\n"),
+        line_ending,
+        size: baseline.size,
+        baseline,
+        kind: if MARKDOWN.contains(&extension.as_str()) { "markdown" } else { "text" },
+    })
+}
+
+/// The file as it is now, or `None` when it does not exist.
+pub fn stat(path: &Path) -> AppResult<Option<Baseline>> {
+    let at = |e| AppError::io_at(e, path.display());
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(at(err)),
+    };
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).map_err(at)?;
+    Ok(Some(baseline_of(&file, &bytes).map_err(at)?))
+}
+
+/// Writes `text` (with `\n` turned back into `line_ending`) after checking the disk against
+/// `expected`. The caller holds the path key's lock.
+pub fn write_document(path: &Path, text: &str, line_ending: LineEnding, expected: &Expected) -> AppResult<Baseline> {
+    match expected {
+        Expected::Any => {}
+        Expected::Absent => {
+            if let Some(disk) = stat(path)? {
+                return Err(AppError::conflict(Some(disk)));
+            }
+        }
+        Expected::Baseline(base) => match stat(path)? {
+            None => return Err(AppError::conflict(None)),
+            Some(disk) => {
+                let unchanged = disk.file_id == base.file_id && disk.size == base.size && disk.mtime_ns == base.mtime_ns;
+                if !unchanged && disk.hash != base.hash {
+                    return Err(AppError::conflict(Some(disk)));
+                }
+            }
+        },
+    }
+    let bytes = match line_ending {
+        LineEnding::Lf => text.as_bytes().to_vec(),
+        LineEnding::Crlf => text.replace('\n', "\r\n").into_bytes(),
+    };
+    atomic_replace(path, &bytes, || Ok(())).map_err(|e| AppError::io_at(e, path.display()))?;
+    let file = File::open(path).map_err(|e| AppError::io_at(e, path.display()))?;
+    baseline_of(&file, &bytes).map_err(|e| AppError::io_at(e, path.display()))
+}
+
+/// Writes `bytes` to a temporary file created with `create_new` beside `target`, copies the
+/// target's permissions (Unix), and renames it over the target. Only that temporary file is
+/// ever removed. `before_replace` runs between writing and renaming (a seam for tests).
+pub fn atomic_replace(target: &Path, bytes: &[u8], before_replace: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let dir = target.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent folder"))?;
+    let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let temporary = dir.join(format!(".{}.{}.mdlite-tmp", name.to_string_lossy(), uuid::Uuid::new_v4().simple()));
+    let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        #[cfg(unix)]
+        match fs::metadata(target) {
+            Ok(meta) => file.set_permissions(meta.permissions())?,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        file.sync_all()?;
+        drop(file);
+        before_replace()?;
+        fs::rename(&temporary, target)
+    })();
+    if result.is_err() {
+        // The write already failed; that error is the one to report.
+        let _ = fs::remove_file(&temporary);
+    }
+    result
+}
+
+/// One lock per key, so reads and writes of one path run one at a time.
+#[derive(Default)]
+pub struct KeyLocks(Mutex<HashMap<String, Arc<Mutex<()>>>>);
+
+impl KeyLocks {
+    pub fn get(&self, key: &str) -> Arc<Mutex<()>> {
+        self.0.lock().expect("key lock table").entry(key.to_string()).or_default().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    // W1: the old fixed temporary name and unrelated files are left alone; no temporary remains.
+    #[test]
+    fn w1_existing_temporaries_and_other_files_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("x.md");
+        fs::write(&target, "old").unwrap();
+        fs::write(dir.path().join(".x.md.mdlite-tmp"), "someone else's").unwrap();
+        fs::write(dir.path().join("notes.txt"), "keep").unwrap();
+        write_document(&target, "new", LineEnding::Lf, &Expected::Any).unwrap();
+        assert_eq!(fs::read_to_string(dir.path().join(".x.md.mdlite-tmp")).unwrap(), "someone else's");
+        assert_eq!(fs::read_to_string(dir.path().join("notes.txt")).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        assert_eq!(names(dir.path()), [".x.md.mdlite-tmp", "notes.txt", "x.md"]);
+    }
+
+    // W2: CRLF reads as `\n` and writes back byte for byte.
+    #[test]
+    fn w2_crlf_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("crlf.md");
+        let original = b"# Title\r\n\r\nline one\r\nline two\r\n".to_vec();
+        fs::write(&target, &original).unwrap();
+        let read = read_document(&target).unwrap();
+        assert_eq!(read.line_ending, LineEnding::Crlf);
+        assert_eq!(read.text, "# Title\n\nline one\nline two\n");
+        assert_eq!(read.kind, "markdown");
+        write_document(&target, &read.text, read.line_ending, &Expected::Baseline(read.baseline)).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), original);
+    }
+
+    // W3: permissions survive the replace.
+    #[cfg(unix)]
+    #[test]
+    fn w3_unix_mode_preserved() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("run.sh");
+        fs::write(&target, "echo hi\n").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
+        let read = read_document(&target).unwrap();
+        write_document(&target, "echo bye\n", read.line_ending, &Expected::Baseline(read.baseline)).unwrap();
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
+    }
+
+    // W4: an outside change after reading is a conflict and the disk keeps the outside version.
+    #[test]
+    fn w4_outside_change_is_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.md");
+        fs::write(&target, "mine").unwrap();
+        let read = read_document(&target).unwrap();
+        fs::write(&target, "theirs, longer").unwrap();
+        let err = write_document(&target, "edited", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        let disk = err.disk.unwrap().unwrap();
+        assert_eq!(disk.hash, hash(b"theirs, longer"));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "theirs, longer");
+    }
+
+    // W4 boundary: a touch that keeps the content is not a conflict (hash decides).
+    #[test]
+    fn w4_same_content_new_mtime_is_not_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.md");
+        fs::write(&target, "same").unwrap();
+        let read = read_document(&target).unwrap();
+        atomic_replace(&target, b"same", || Ok(())).unwrap();
+        write_document(&target, "edited", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "edited");
+    }
+
+    // W5: "absent" when the target exists.
+    #[test]
+    fn w5_absent_but_exists_is_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("b.md");
+        fs::write(&target, "there").unwrap();
+        let err = write_document(&target, "new", LineEnding::Lf, &Expected::Absent).unwrap_err();
+        assert_eq!(err.code, "conflict");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "there");
+        let fresh = dir.path().join("c.md");
+        write_document(&fresh, "new", LineEnding::Lf, &Expected::Absent).unwrap();
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), "new");
+    }
+
+    // W6: a NUL after the first 4 KB, and the size limit.
+    #[test]
+    fn w6_late_nul_and_too_large() {
+        let dir = tempfile::tempdir().unwrap();
+        let late = dir.path().join("late.md");
+        let mut bytes = "text line\n".repeat(500).into_bytes();
+        bytes.push(0);
+        fs::write(&late, &bytes).unwrap();
+        assert_eq!(read_document(&late).unwrap_err().code, "not-text");
+
+        let big = dir.path().join("big.md");
+        fs::write(&big, vec![b'a'; MAX_TEXT as usize + 1]).unwrap();
+        assert_eq!(read_document(&big).unwrap_err().code, "too-large");
+        let edge = dir.path().join("edge.md");
+        fs::write(&edge, vec![b'a'; MAX_TEXT as usize]).unwrap();
+        assert!(read_document(&edge).is_ok());
+    }
+
+    #[test]
+    fn text_detection_follows_text_detection_swift() {
+        assert!(is_text(b"tab\tff\x0cesc\x1b\r\n"));
+        assert!(!is_text(b"%PDF-1.7"));
+        assert!(!is_text(b"bplist00"));
+        assert!(!is_text(b"bell\x07"));
+        assert!(!is_text(&[0xff, 0xfe]));
+    }
+
+    #[test]
+    fn expected_argument_forms() {
+        assert_eq!(serde_json::from_str::<Expected>("null").unwrap(), Expected::Any);
+        assert_eq!(serde_json::from_str::<Expected>("\"absent\"").unwrap(), Expected::Absent);
+        assert!(serde_json::from_str::<Expected>("\"present\"").is_err());
+        let base = r#"{"fileId":"1:2","size":3,"mtimeNs":"4","hash":"5"}"#;
+        assert!(matches!(serde_json::from_str::<Expected>(base).unwrap(), Expected::Baseline(_)));
+    }
+}
