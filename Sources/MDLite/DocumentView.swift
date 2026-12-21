@@ -50,6 +50,17 @@ final class DocumentContainerView: NSView {
         editorPane.isHidden = mode == .read
         readerPane.isHidden = mode == .edit || mode == .source
         divider.isHidden = mode != .split
+        // Split view lets the source scroll past its end, as VS Code does, so any heading can reach the top
+        // and the reading side, which follows it, can show that heading too.
+        if let scroll = editorPane as? NSScrollView {
+            let bottom = mode == .split ? max(0, size.height - scroll.contentInsets.top - 40) : 0
+            if scroll.contentInsets.bottom != bottom {
+                scroll.contentInsets.bottom = bottom
+                scroll.tile()
+                scroll.contentView.scroll(to: scroll.contentView.constrainBoundsRect(scroll.contentView.bounds).origin)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+        }
         switch mode {
         case .read: readerPane.frame = bounds
         case .edit, .source: editorPane.frame = bounds
@@ -110,9 +121,6 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
     private var restyleWork: DispatchWorkItem?
     private var spyScheduled = false
     private var syncScheduled = false
-    /// Set while a jump moves the editor itself. Split view then places each side on the target, and the
-    /// editor's scroll must not pull the reader back to wherever the editor's top ended up.
-    private var placingBothSides = false
     /// The comparison each view is marked from, and for the reading view also the render.
     private var editorMarked: GitLineResult?
     private var readerMarked: (result: GitLineResult, render: Int)?
@@ -167,7 +175,7 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
         // The document runs under the floating bars; its first line waits below them.
         for scroll in [readerScroll, editorScroll] where scroll.contentInsets.top != store.topInset {
             let atTop = scroll.contentView.bounds.minY <= -scroll.contentInsets.top + 1
-            scroll.contentInsets = NSEdgeInsets(top: store.topInset, left: 0, bottom: 0, right: 0)
+            scroll.contentInsets.top = store.topInset
             scroll.scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
             // The clip view only accepts the new top once the scroll view has re-tiled.
             scroll.tile()
@@ -248,7 +256,7 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
         let old = mode
         mode = new
         var anchor: Int?
-        if let old { anchor = readsFromReader(old) ? sourceOffsetAtReaderTop() : editor.topVisibleCharacter() }
+        if let old { anchor = old == .read ? sourceOffsetAtReaderTop() : editor.topVisibleCharacter() }
         container.mode = new
         container.layoutSubtreeIfNeeded()
         if new == .read {
@@ -265,12 +273,6 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
             if new == .split { DispatchQueue.main.async { self.syncReaderToEditor() } }
         }
         updateSpy()
-    }
-
-    /// Where "the place the reader is at" is read from. In Markdown split view that is the rendered side:
-    /// an outline jump near the end leaves it past the editor, which stops at its last screen.
-    private func readsFromReader(_ mode: DocumentMode) -> Bool {
-        mode == .read || mode == .split && store.kind.isMarkdown
     }
 
     /// Split view: the reading pane follows the editor.
@@ -307,7 +309,7 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
                     let target = self.store.kind.isMarkdown ? self.store.rendered.renderedOffset(forSource: offset) : offset
                     self.reader.scrollCharacterToTop(target)
                 }
-                if self.store.mode != .read { self.scrollEditorOnly(to: offset) }
+                if self.store.mode != .read { self.editor.scrollCharacterToTop(offset) }
             }
             go()
             DispatchQueue.main.async(execute: go)
@@ -323,17 +325,11 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
             if store.mode != .read {
                 let location = min(item.source, (editor.string as NSString).length)
                 editor.setSelectedRange(NSRange(location: location, length: 0))
-                scrollEditorOnly(to: location)
+                editor.scrollCharacterToTop(location)
             }
         case .none:
             break
         }
-    }
-
-    private func scrollEditorOnly(to offset: Int) {
-        placingBothSides = true
-        defer { placingBothSides = false }
-        editor.scrollCharacterToTop(offset)
     }
 
     // MARK: Editor styling
@@ -487,7 +483,7 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
             let height = clip.documentView?.frame.height ?? 0
             store.followsEnd = clip.bounds.maxY >= height - 40
         }
-        if store.mode == .split, (notification.object as? NSView) === editorScroll.contentView, !syncScheduled, !placingBothSides {
+        if store.mode == .split, (notification.object as? NSView) === editorScroll.contentView, !syncScheduled {
             syncScheduled = true
             DispatchQueue.main.async { [weak self] in
                 self?.syncScheduled = false
@@ -507,16 +503,14 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
     private func updateSpy() {
         if let file = store.fileURL, store.kind != .log {
             // Markdown maps the rendered text back to its source; other files read as they are.
-            let offset = !readsFromReader(store.mode) ? editor.topVisibleCharacter()
-                : store.kind.isMarkdown ? sourceOffsetAtReaderTop() : reader.topVisibleCharacter()
+            let offset = store.mode == .read ? (store.kind.isMarkdown ? sourceOffsetAtReaderTop() : reader.topVisibleCharacter())
+                                             : editor.topVisibleCharacter()
             ReadingPositions.remember(offset, for: file)
         }
         let outline = store.rendered.outline
         guard !outline.isEmpty else { store.setCurrentHeading(nil, progress: progress()); return }
         let heading: Int?
-        // Split view highlights what the reading side shows: the outline sits beside it, and after a jump
-        // near the end the editor stops short of where the reader went.
-        if store.mode == .read || store.mode == .split {
+        if store.mode == .read {
             let index = reader.topVisibleCharacter() + 1
             heading = outline.last(where: { $0.range.location <= index })?.id ?? outline.first?.id
         } else {

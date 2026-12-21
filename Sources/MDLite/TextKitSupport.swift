@@ -575,7 +575,7 @@ final class MDTextView: NSTextView {
         layout.ensureLayout(forGlyphRange: NSRange(location: 0, length: min(layout.numberOfGlyphs, glyph + 1)))
         _ = container
         let line = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: nil)
-        let maxY = max(-top, frame.height - scroll.contentView.bounds.height)
+        let maxY = max(-top, frame.height + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
         let y = min(maxY, max(-top, line.minY + textContainerOrigin.y - offset - top))
         scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
         scroll.reflectScrolledClipView(scroll.contentView)
