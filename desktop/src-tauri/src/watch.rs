@@ -75,10 +75,10 @@ impl Watcher {
         Ok(())
     }
 
+    /// Looks the subscription up by the path it was made with: the folder may be gone by now.
     pub fn unwatch(&self, path: &str, window: &str) -> AppResult<()> {
-        let (file, _) = Self::located(path)?;
         let mut subs = self.subscriptions.lock().expect("watch");
-        if let Some(i) = subs.iter().position(|s| s.file == file && s.window == window) {
+        if let Some(i) = subs.iter().position(|s| s.path == path && s.window == window) {
             let sub = subs.remove(i);
             drop(subs);
             self.drop_folder(&sub.file);
@@ -108,5 +108,24 @@ impl Watcher {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unwatch_after_the_folder_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sub");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("a.md").to_string_lossy().into_owned();
+        let watcher = Watcher::new(|_, _| {}).unwrap();
+        watcher.watch(&path, "doc-a").unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        watcher.unwatch(&path, "doc-a").unwrap();
+        assert!(watcher.subscriptions.lock().unwrap().is_empty());
+        assert!(watcher.folders.lock().unwrap().is_empty());
     }
 }

@@ -142,6 +142,7 @@ const english = {
   'Usar el del disco': 'Use the one on disk',
   'El archivo se está abriendo o guardando. Inténtalo de nuevo.': 'The file is being opened or saved. Try again.',
   'No se pudo cerrar la ventana': 'The window could not be closed',
+  'No se pudo salir': 'Could not quit',
   'No se pudo guardar la copia de recuperación': 'The recovery copy could not be saved',
   'El archivo no es texto.': 'The file is not text.',
 };

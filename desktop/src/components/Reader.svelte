@@ -1,4 +1,5 @@
 <script>
+  import { linkedPath } from '../lib/paths.js';
   import { getContext } from 'svelte';
   import { t } from '../i18n.svelte.js';
   let { reader = $bindable(), article = $bindable(), hidden } = $props();
@@ -33,9 +34,7 @@
     }
     if (/^(https?:|mailto:)/i.test(href)) { await wb.invoke('open_external', { url: href }); return; }
     const path = wb.doc.path;
-    if (path && /\.(md|markdown|mdown|mkd)(#.*)?$/i.test(href)) {
-      await wb.openPath(await wb.invoke('resolve_asset', { docPath: path, src: decodeURIComponent(href.split('#')[0]) }));
-    }
+    if (path && /\.(md|markdown|mdown|mkd)(#.*)?$/i.test(href)) await wb.openPath(linkedPath(path, decodeURIComponent(href.split('#')[0])));
   }
 </script>
 

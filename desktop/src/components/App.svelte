@@ -195,6 +195,7 @@
         const open = document.querySelector('dialog[open]');
         if (open) { open.close(); return; }
         if (view.findOpen) { view.findOpen = false; return; }
+        if (mode !== 'read' && view.editor.closeFind()) return;
         wb.act(wb.closeTab());
       });
       default: return;

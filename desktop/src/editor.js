@@ -3,7 +3,7 @@ import { EditorView, keymap, drawSelection, dropCursor, ViewPlugin, Decoration, 
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, HighlightStyle, syntaxTree } from '@codemirror/language';
-import { search, searchKeymap, openSearchPanel, highlightSelectionMatches, findNext, findPrevious } from '@codemirror/search';
+import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches, findNext, findPrevious } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import { t } from './i18n.svelte.js';
 
@@ -413,6 +413,8 @@ export function createEditor(parent, { onChange }) {
     undo() { undo(view); },
     redo() { redo(view); },
     find() { openSearchPanel(view); },
+    /** Closes the find panel; false when it was not open. */
+    closeFind() { return searchPanelOpen(view.state) && closeSearchPanel(view); },
     findNext() { findNext(view); },
     findPrevious() { findPrevious(view); },
     toggleTask(lineIndex) {

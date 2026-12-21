@@ -8,5 +8,6 @@ export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 
 export function createPlatform() {
   if (isTauri) return createTauriPlatform();
-  return createMemoryPlatform({ files: { '/memory/sample.md': welcome.en } });
+  // Tests may set `window.__MDLITE_MEMORY__` (preferences, files) before the page loads.
+  return createMemoryPlatform({ files: { '/memory/sample.md': welcome.en }, ...window.__MDLITE_MEMORY__ });
 }

@@ -74,8 +74,28 @@ test.describe('G5 files', () => {
     });
     await expect(page.locator('#doc-title')).toHaveText('dropped');
     await app.write('/ws/one.md', '# One');
-    await page.evaluate(() => window.mdlite.workbench.openPath('/ws'));
+    await page.evaluate(() => window.mdlite.platform.drop(['/ws']));
     await expect(page.locator('#workspace-name')).toHaveText('ws');
+  });
+
+  test('#22 a local Markdown link opens the linked file', async ({ app, page }) => {
+    await app.write('/docs/sub/next.md', '# Next\n');
+    await app.open('/docs/a.md', '[next chapter](sub/next.md)\n');
+    await page.locator('#doc a', { hasText: 'next chapter' }).click();
+    await expect(page.locator('#doc-title')).toHaveText('next');
+  });
+
+  test('#23 after Save As into another folder, relative images come from the new folder', async ({ app, page }) => {
+    await page.evaluate(() => {
+      window.mdlite.platform.writeFile('/x/pic.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' });
+      window.mdlite.platform.writeFile('/y/pic.png', '', { data: 'data:image/png;base64,iVBORw0KGgo=' });
+    });
+    await app.open('/x/doc.md', '![p](pic.png)\n');
+    await expect(page.locator('#doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/gif/);
+    answer(page, '/y/doc.md');
+    await page.keyboard.press(`${mod}+Shift+s`);
+    await expect(page.locator('#doc-title')).toHaveText('doc');
+    await expect(page.locator('#doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/png/);
   });
 });
 
@@ -156,6 +176,7 @@ test.describe('G8 find', () => {
     await expect(page.locator('#find-status')).toHaveText('');
     await page.keyboard.press('Shift+Enter');
     await page.keyboard.press('F3');
+    await page.keyboard.press('Shift+F3');
     await page.keyboard.press(`${mod}+g`);
     await expect(page.locator('#find-status')).toHaveText('');
     expect(await page.evaluate(() => window.getSelection().toString())).toBe('needle');
@@ -164,9 +185,23 @@ test.describe('G8 find', () => {
 
     await page.keyboard.press(`${mod}+2`);
     await page.locator('.cm-content').click();
+    await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ selection: { anchor: 0 } }));
     await page.keyboard.press(`${mod}+f`);
     await expect(page.locator('.cm-search')).toBeVisible();
     await expect(page.locator('#findbar')).toBeHidden();
+    await page.locator('.cm-search input[name="search"]').pressSequentially('needle');
+    const caret = () => page.evaluate(() => window.mdlite.view.editor.view.state.selection.main.from);
+    await page.locator('.cm-search input[name="search"]').press('Enter');
+    await expect.poll(caret).toBe(8);
+    await page.keyboard.press('F3');
+    await expect.poll(caret).toBe(20);
+    await page.keyboard.press('Shift+F3');
+    await expect.poll(caret).toBe(8);
+
+    // #25: Ctrl+W closes the editor's find panel first, not the document.
+    await page.keyboard.press(`${mod}+w`);
+    await expect(page.locator('.cm-search')).toBeHidden();
+    await expect(page.locator('#doc-title')).toHaveText('find');
   });
 });
 
@@ -225,6 +260,18 @@ test('G10 focus mode and the status bar', async ({ app, page }) => {
 });
 
 test.describe('G11 window', () => {
+  test('G9 with updates on, a start a day after the last check asks GitHub', async ({ app, page }) => {
+    let url = null;
+    await page.route('https://api.github.com/**', (route) => {
+      url = route.request().url();
+      route.fulfill({ json: { tag_name: 'v0.0.1', html_url: 'https://github.com/eiaao/md-lite/releases/tag/v0.0.1' } });
+    });
+    await page.addInitScript(() => { window.__MDLITE_MEMORY__ = { prefs: { updates: true, lastUpdateCheck: 0 } }; });
+    await page.reload();
+    await page.waitForFunction(() => window.mdlite?.workbench.ready);
+    await expect.poll(() => url).toBe('https://api.github.com/repos/eiaao/md-lite/releases/latest');
+  });
+
   test('G11 update check asks eiaao/md-lite', async ({ app, page }) => {
     let url = null;
     await page.route('https://api.github.com/**', (route) => {

@@ -86,6 +86,10 @@ impl<S: SessionSink> Coordinator<S> {
     pub fn new(sink: S, mut session: SessionData, pending_opens: Vec<String>) -> Self {
         let mut pending = std::mem::take(&mut session.pending_opens);
         pending.extend(pending_opens);
+        // Front ends count seq from 1 in every run; the last run's numbers only order the last run.
+        for window in &mut session.windows {
+            window.seq = 0;
+        }
         Coordinator {
             sink,
             session,
@@ -153,7 +157,8 @@ impl<S: SessionSink> Coordinator<S> {
 
     /// The window's close button. The caller has already prevented the native close.
     pub fn close_requested(&mut self, label: &str) -> Vec<Effect> {
-        if !self.windows.iter().any(|w| w == label) {
+        // A window still loading has no listener to answer; the user can ask again in a moment.
+        if !self.initialized.iter().any(|w| w == label) {
             return Vec::new();
         }
         match &self.phase {
@@ -345,6 +350,10 @@ impl<S: SessionSink> Coordinator<S> {
     }
 
     fn start_quit(&mut self, reason: QuitReason) -> Vec<Effect> {
+        // As with close: a window still loading could not answer quit-prepare.
+        if self.windows.iter().any(|w| !self.initialized.contains(w)) {
+            return Vec::new();
+        }
         let order = self.windows.clone();
         let Some(first) = order.first().cloned() else { return self.commit(reason, Vec::new()) };
         let event = self.event("quit-prepare", None);
@@ -537,6 +546,30 @@ mod tests {
         assert!(sends(&effects, "quit-commit").is_empty());
         assert!(!effects.contains(&Effect::Exit));
         assert!(matches!(&effects[0], Effect::Send(_, e) if e.message.as_deref().unwrap().contains("disk full")));
+    }
+
+    // Each run counts seq from 1 again: the last run's numbers do not lock out this run's layouts.
+    #[test]
+    fn layouts_from_a_new_run_are_accepted() {
+        let mut saved = SessionData::default();
+        saved.accept("doc-a", 100, snapshot(&[("old", None)]));
+        let mut c = Coordinator::new(Sink::default(), saved, Vec::new());
+        c.window_created("doc-a");
+        c.window_initialized("doc-a");
+        c.report_layout("doc-a", 1, snapshot(&[("new", None)]));
+        c.flush_session().unwrap();
+        assert_eq!(c.sink.writes.last().unwrap().windows[0].snapshot.panes[0].tabs[0].tab_id, "new");
+    }
+
+    // A window still loading cannot answer: close and quit wait until it can (asked again).
+    #[test]
+    fn close_and_quit_ignore_a_window_not_yet_initialized() {
+        let mut c = coordinator(&["doc-a"]);
+        c.window_created("doc-b");
+        assert!(c.close_requested("doc-b").is_empty());
+        assert!(c.request_quit(QuitReason::Normal).is_empty());
+        c.window_initialized("doc-b");
+        sent(&c.close_requested("doc-b"), "doc-b", "close-window");
     }
 
     // L5: a quit reply carrying an older seq than reported does not replace the layout.

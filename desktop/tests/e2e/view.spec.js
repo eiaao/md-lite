@@ -108,6 +108,11 @@ test.describe('G3 editor', () => {
     expect(await app.editorText()).toContain('- item\n- next');
     await page.keyboard.press('Tab');
     expect(await app.editorText()).toMatch(/\n\s+- next/);
+    await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ changes: { from: 0, to: window.mdlite.view.editor.view.state.doc.length, insert: '' } }));
+    await page.keyboard.type('> quoted');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('more');
+    expect(await app.editorText()).toBe('> quoted\n> more');
 
     const expectations = {
       heading1: /^# /m, heading2: /^## /m, heading3: /^### /m, bold: /\*\*/, italic: /\*/, strikethrough: /~~/, code: /`/,

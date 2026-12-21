@@ -81,6 +81,10 @@ export class Workbench {
   /** Untitled documents answered "Don't save" during a quit that may still be called off. */
   pendingDiscards = new Set();
   #quitSelection = null;
+  /** Tabs with a close under way: a second Ctrl+W on the same tab waits for nothing and does nothing. */
+  #closing = new Set();
+  /** Lifecycle and hand-over events that arrived while the window was still restoring its tabs. */
+  #early = [];
 
   constructor(platform) {
     this.platform = platform;
@@ -191,10 +195,11 @@ export class Workbench {
     return { requestId, key: claim.key, result };
   }
 
-  async #install(path, loaded) {
+  /** `remember: false` when restoring the session: reopening is not a new use of the file (macOS does the same). */
+  async #install(path, loaded, { remember = true } = {}) {
     await this.invoke('commit_open', { key: loaded.key, requestId: loaded.requestId });
     await this.invoke('watch', { path, windowLabel: this.windowLabel });
-    await this.invoke('add_recent_file', { path });
+    if (remember) await this.invoke('add_recent_file', { path });
   }
 
   async openPath(path, { newTab = false } = {}) {
@@ -218,13 +223,22 @@ export class Workbench {
     const path = await this.platform.saveDialog(suggestedName(tab.doc) + '.md');
     if (!path) return false;
     await tab.doc.saveAs(path);
+    // Relative images now resolve against the new folder.
+    if (tab === this.tab) this.view?.render();
     this.reportLayout();
     return true;
   }
 
   async reload(tab = this.tab) {
     if (!tab.doc.path) return;
-    if (tab.doc.dirty && !(await this.platform.confirm(t('¿Descartar tus cambios y volver a cargar el archivo?'), t('Volver a cargar'), t('Cancelar')))) return;
+    if (tab.doc.dirty) {
+      // While the dialog is open an autosave would write the very edits it offers to throw away.
+      tab.doc.pauseAutosave();
+      if (!(await this.platform.confirm(t('¿Descartar tus cambios y volver a cargar el archivo?'), t('Volver a cargar'), t('Cancelar')))) {
+        tab.doc.resumeAutosave();
+        return;
+      }
+    }
     await tab.doc.reload();
   }
 
@@ -232,26 +246,42 @@ export class Workbench {
   async confirmDiscard(tab) {
     const { doc } = tab;
     if (!doc.dirty) return true;
-    if (doc.path) return (await doc.save()) !== 'conflict';
-    const answer = await this.platform.ask3(t('¿Guardar los cambios de “%s”?', titleOf(doc)), t('Si no los guardas, se perderán.'),
-      { yes: t('Guardar…'), no: t('No guardar'), cancel: t('Cancelar') });
-    if (answer === 'yes') return this.saveAs(tab);
-    if (answer === 'no') { await doc.discard(); return true; }
-    return false;
+    if (!doc.path) {
+      const answer = await this.platform.ask3(t('¿Guardar los cambios de “%s”?', titleOf(doc)), t('Si no los guardas, se perderán.'),
+        { yes: t('Guardar…'), no: t('No guardar'), cancel: t('Cancelar') });
+      if (answer === 'no') { await doc.discard(); return true; }
+      if (answer !== 'yes' || !(await this.saveAs(tab))) return false;
+    }
+    // Typing while a save runs leaves newer text behind it: save until the disk has the last of it.
+    while (doc.dirty) if ((await doc.save()) !== 'saved') return false;
+    return true;
   }
 
   /** Closes a tab after saving or asking. The last tab gives way to the welcome page. */
   async closeTab(tab = this.tab) {
-    const pane = this.paneOf(tab);
-    pane.selected = tab;
-    if (!(await this.confirmDiscard(tab))) return false;
-    await tab.doc.close();
-    const index = pane.tabs.indexOf(tab);
-    pane.tabs.splice(index, 1);
-    if (!pane.tabs.length) pane.tabs.push(this.welcomeTab());
-    pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
-    this.reportLayout();
-    return true;
+    if (this.#closing.has(tab)) return false;
+    this.#closing.add(tab);
+    try {
+      const pane = this.paneOf(tab);
+      pane.selected = tab;
+      if (!(await this.confirmDiscard(tab))) return false;
+      // Saved to the last keystroke: no more typing into a tab that is going away.
+      const shown = tab === this.tab;
+      if (shown) this.view?.setLocked(true);
+      try {
+        await tab.doc.close();
+      } finally {
+        if (shown) this.view?.setLocked(false);
+      }
+      const index = pane.tabs.indexOf(tab);
+      pane.tabs.splice(index, 1);
+      if (!pane.tabs.length) pane.tabs.push(this.welcomeTab());
+      pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
+      this.reportLayout();
+      return true;
+    } finally {
+      this.#closing.delete(tab);
+    }
   }
 
   /** Closes a pane without closing its documents: its tabs join the other pane (macOS closePane). */
@@ -324,7 +354,7 @@ export class Workbench {
         const loaded = await this.#load(record.path, record.tabId);
         if (loaded) {
           const { lineEnding, baseline, kind } = loaded.result;
-          await this.#install(record.path, loaded);
+          await this.#install(record.path, loaded, { remember: false });
           return this.makeTab({ origin: 'file', kind, path: record.path, key: loaded.key, baseline, lineEnding, ...draft });
         }
       }
@@ -334,7 +364,7 @@ export class Workbench {
       const loaded = await this.#load(ref.path, ref.tabId);
       if (!loaded) return null;
       const { text, lineEnding, baseline, kind } = loaded.result;
-      await this.#install(ref.path, loaded);
+      await this.#install(ref.path, loaded, { remember: false });
       return this.makeTab({ origin: 'file', kind, text, path: ref.path, key: loaded.key, baseline, lineEnding, tabId: ref.tabId, ...view });
     }
     if (ref.origin === 'welcome') return this.makeTab({ origin: 'welcome', text: welcome[currentLanguage()], tabId: ref.tabId, ...view });
@@ -343,13 +373,33 @@ export class Workbench {
     return null;
   }
 
+  /**
+   * One tab of the session. A tab that cannot come back (its folder is gone, say) is reported and
+   * left out, and the rest of the window still opens; recovered text is kept as an untitled copy.
+   */
+  async #restoreOne(ref, entry) {
+    try {
+      return await this.#restoreTab(ref, entry);
+    } catch (error) {
+      this.notify(openError(entry?.record.path ?? ref.path ?? '', error));
+      if (!entry) return null;
+      const { record } = entry;
+      return this.makeTab({ origin: 'note', recoveredFrom: record.path, docId: record.docId, tabId: record.tabId, text: record.text, version: record.version, dirty: true });
+    }
+  }
+
+  /** Until the tabs are restored, events wait; then they run in the order they came. */
+  #whenReady(handler) {
+    return (event) => { if (this.ready) handler(event); else this.#early.push(() => handler(event)); };
+  }
+
   /** Window start (contract.md §4, §6): nothing takes input until this resolves. */
   async init() {
     await this.platform.listen('prefs-changed', (event) => this.prefs.apply(event.payload));
     await this.platform.listen('recent-changed', (event) => this.recent.apply(event.payload));
-    await this.platform.listen('lifecycle', (event) => this.act(this.onLifecycle(event.payload)));
-    await this.platform.listen('close-abort', (event) => this.act(this.onLifecycle({ kind: 'close-abort', ...event.payload })));
-    await this.platform.listen('open-paths', (event) => this.act(this.openPaths(event.payload.paths)));
+    await this.platform.listen('lifecycle', this.#whenReady((event) => this.act(this.onLifecycle(event.payload))));
+    await this.platform.listen('close-abort', this.#whenReady((event) => this.act(this.onLifecycle({ kind: 'close-abort', ...event.payload }))));
+    await this.platform.listen('open-paths', this.#whenReady((event) => this.act(this.openPaths(event.payload.paths))));
     await this.platform.listen('file-changed', (event) => {
       const tab = this.tabs.find((item) => item.doc.path === event.payload.path);
       if (tab) this.act(tab.doc.externalChange(event.payload.baseline));
@@ -365,7 +415,7 @@ export class Workbench {
       for (const ref of saved.tabs) {
         const entry = records.get(ref.tabId);
         records.delete(ref.tabId);
-        const tab = await this.#restoreTab(ref, entry);
+        const tab = await this.#restoreOne(ref, entry);
         if (tab) pane.tabs.push(tab);
       }
       pane.selected = pane.tabs.find((tab) => tab.tabId === saved.selected) ?? pane.tabs[0] ?? null;
@@ -373,7 +423,7 @@ export class Workbench {
     }
     if (!panes.length) panes.push(new Pane());
     for (const entry of records.values()) {
-      const tab = await this.#restoreTab(null, entry);
+      const tab = await this.#restoreOne(null, entry);
       panes[0].tabs.push(tab);
       panes[0].selected ??= tab;
     }
@@ -386,6 +436,7 @@ export class Workbench {
     }
     this.ready = true;
     this.reportLayout();
+    for (const run of this.#early.splice(0)) run();
     await this.openPaths(init.pendingOpens);
   }
 
@@ -417,7 +468,7 @@ export class Workbench {
   async onLifecycle({ kind, id, message }) {
     if (kind === 'close-window') return this.#closeWindow(id);
     if (kind === 'quit-prepare') return this.#quitPrepare(id);
-    if (kind === 'quit-abort') return this.#quitAbort();
+    if (kind === 'quit-abort') return this.#quitAbort(message);
     if (kind === 'quit-commit') return this.#quitCommit(id);
     if (kind === 'close-abort') return this.#closeAbort(message);
     throw new Error(`Unknown lifecycle event: ${kind}`);
@@ -486,23 +537,28 @@ export class Workbench {
       }
     }
     this.#restoreSelection();
-    // A file that could not be saved stays on screen so the user sees which one.
-    if (failedTab) this.paneOf(failedTab).selected = failedTab;
     await this.#reply(id, { ok: outcome === 'ok', snapshot: this.snapshot(), seq: ++this.seq });
-    // The window that called the quit off goes back to work at once; quit-abort repeats this harmlessly.
-    if (outcome !== 'ok') this.#quitAbort();
+    if (outcome === 'ok') return;
+    // The window that called the quit off goes back to work at once (Rust sends quit-abort only to
+    // the windows before it). A file that could not be saved is left on screen.
+    this.#quitAbort();
+    if (failedTab) this.select(failedTab);
   }
 
-  #quitAbort() {
+  #quitAbort(message) {
     this.pendingDiscards.clear();
     if (this.#quitSelection) this.#restoreSelection();
     this.#quitSelection = null;
     this.unfreeze();
+    if (message) this.notify(`${t('No se pudo salir')}: ${message}`);
   }
 
   async #quitCommit(id) {
-    for (const doc of this.pendingDiscards) await doc.discard();
+    // All at once, so no draft's recovery timer fires while another draft is being deleted.
+    const discards = [...this.pendingDiscards].map((doc) => doc.discard());
     this.pendingDiscards.clear();
+    // The quit goes on regardless: a record left behind only brings the draft back next time.
+    for (const result of await Promise.allSettled(discards)) if (result.status === 'rejected') console.error(result.reason);
     await this.#reply(id, { ok: true });
   }
 }

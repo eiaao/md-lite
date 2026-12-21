@@ -42,6 +42,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
   const positions = new Map();
   const holds = new Map();
   const failures = new Map();
+  let dropHandler = null;
   const waiting = new Map();
   let prefState = { rev: 1, values: { ...prefs } };
   let recentState = { rev: 1, files: [...recent] };
@@ -219,7 +220,12 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     set_title({ title }) { document.title = title; },
     focus_window() {},
     app_version() { return '0.4.2'; },
-    resolve_asset({ docPath, src }) { return normalize(/^\//.test(src) ? src : dirname(docPath) + '/' + src); },
+    resolve_asset({ docPath, src }) {
+      const path = normalize(/^\//.test(src) ? src : dirname(docPath) + '/' + src);
+      // As in Rust: images only.
+      if (!/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path)) throw fail('not-an-image', { message: path });
+      return path;
+    },
     list_markdown({ path }) { return tree(normalize(path)); },
     is_dir({ path }) {
       const folder = normalize(path);
@@ -284,6 +290,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     async message(text) { window.alert(text); },
     assetURL(path) { return disk.get(path)?.data ?? null; },
     onDrop(handler) {
+      dropHandler = handler;
       window.addEventListener('dragover', (event) => event.preventDefault());
       window.addEventListener('drop', async (event) => {
         event.preventDefault();
@@ -305,6 +312,8 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     resume(cmd) { holds.get(cmd)?.resolve(); holds.delete(cmd); },
     /** The next call to `cmd` rejects with `{ code }`. */
     failNext(cmd, code, extra) { failures.set(cmd, fail(code, extra)); },
+    /** A native drop of these paths (files or folders), as Tauri reports it. */
+    drop(paths) { dropHandler(paths); },
     file(path) { return disk.get(path) ?? null; },
     files() { return [...disk.keys()]; },
     writeFile(path, text, options) { put(path, text, options); },
@@ -327,7 +336,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     /** quit-abort and close-abort expect no reply. */
     abort(kind, extra = {}) {
       if (kind === 'close-abort') emit('close-abort', { id: ++lifecycleId, ...extra });
-      else emit('lifecycle', { kind, id: ++lifecycleId });
+      else emit('lifecycle', { kind, id: ++lifecycleId, ...extra });
     },
     /** The title bar's close button. Resolves with the window's reply. */
     async requestClose() {

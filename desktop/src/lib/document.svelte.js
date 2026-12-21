@@ -177,10 +177,10 @@ export class Document {
         this.recoveryVersion = record.version;
         this.#hasRecord = true;
       }
-      const version = this.version;
       const expected = (await this.#invoke('stat_document', { path })) ?? 'absent';
+      const { version, text } = this;
       const { key, baseline } = await this.#invoke('save_as', {
-        fromKey: this.key, path, windowLabel: this.#windowLabel, tabId: this.tabId, text: this.text, lineEnding: this.lineEnding, expected,
+        fromKey: this.key, path, windowLabel: this.#windowLabel, tabId: this.tabId, text, lineEnding: this.lineEnding, expected,
       });
       const previous = this.path;
       this.path = path;
@@ -195,6 +195,8 @@ export class Document {
       await this.#invoke('watch', { path, windowLabel: this.#windowLabel });
       await this.#invoke('add_recent_file', { path });
       await this.#forgetRecovery(version);
+      // Typed while the file was being created: those edits now have a file to go to.
+      this.resumeAutosave();
       return 'saved';
     });
   }
@@ -214,7 +216,11 @@ export class Document {
     this.saveGeneration++;
     clearTimeout(this.#autosaveTimer);
     return this.queue(async () => {
-      this.#replace(await this.#invoke('read_document', { path: this.path }));
+      const version = this.version;
+      const loaded = await this.#invoke('read_document', { path: this.path });
+      // Typed while the file was read: that is new work and stays; the next save checks the disk.
+      if (this.version !== version) return;
+      this.#replace(loaded);
       await this.#forgetRecovery(this.version);
     });
   }
@@ -224,7 +230,11 @@ export class Document {
   externalChange(baseline) {
     return this.queue(async () => {
       if (baseline === null || this.baseline?.hash === baseline.hash || this.dirty) return;
-      this.#replace(await this.#invoke('read_document', { path: this.path }));
+      const version = this.version;
+      const loaded = await this.#invoke('read_document', { path: this.path });
+      // Typed while the file was read: keep it; the next save meets the outside change as a conflict.
+      if (this.version !== version) return;
+      this.#replace(loaded);
     });
   }
 
@@ -232,11 +242,12 @@ export class Document {
   discard() {
     this.saveGeneration++;
     clearTimeout(this.#autosaveTimer);
+    // A recovery write that fired during the delete would bring the draft back.
+    this.#clearRecoveryTimers();
     return this.queue(async () => {
       if (this.recoveryVersion !== null) await this.#invoke('delete_recovery', { docId: this.docId, version: this.version });
       this.recoveryVersion = null;
       this.#hasRecord = false;
-      this.#clearRecoveryTimers();
     });
   }
 
@@ -279,6 +290,13 @@ export class Document {
     });
   }
 
+  /** A dialog is deciding what happens to the edits ("discard and reload?"): nothing saves meanwhile. */
+  pauseAutosave() { clearTimeout(this.#autosaveTimer); }
+
+  resumeAutosave() {
+    if (this.path && this.dirty && !this.conflict && !this.frozen) this.#scheduleAutosave();
+  }
+
   freeze() {
     this.frozen = true;
     clearTimeout(this.#autosaveTimer);
@@ -286,6 +304,6 @@ export class Document {
 
   unfreeze() {
     this.frozen = false;
-    if (this.path && this.dirty && !this.conflict) this.#scheduleAutosave();
+    this.resumeAutosave();
   }
 }
