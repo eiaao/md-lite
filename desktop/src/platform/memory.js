@@ -313,6 +313,11 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       put(path, text);
       if (watchers.has(path)) emit('file-changed', { path, baseline: baseline(disk.get(path)) });
     },
+    /** Another program deleted the file. */
+    externalDelete(path) {
+      disk.delete(path);
+      if (watchers.has(path)) emit('file-changed', { path, baseline: null });
+    },
     owner(path) { return registry.get(normalize(path)) ?? null; },
     recovery(docId) { return records.get(docId) ?? null; },
     recoveryRecords() { return [...records.values()]; },

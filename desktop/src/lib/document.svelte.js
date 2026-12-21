@@ -220,9 +220,10 @@ export class Document {
   }
 
   /** The file changed on disk. A clean document follows it; a dirty one finds out when it saves. */
+  /** `baseline` is null when the file was deleted: the text stays, and the next save meets a conflict. */
   externalChange(baseline) {
     return this.queue(async () => {
-      if (this.baseline?.hash === baseline.hash || this.dirty) return;
+      if (baseline === null || this.baseline?.hash === baseline.hash || this.dirty) return;
       this.#replace(await this.#invoke('read_document', { path: this.path }));
     });
   }

@@ -111,6 +111,24 @@ describe('document chain', () => {
   });
 });
 
+describe('file deleted by another program', () => {
+  it('keeps the text and turns the next save into a conflict instead of throwing', async () => {
+    const { platform, workbench } = await setup();
+    const { doc } = await openFile(workbench, '/docs/a.md');
+    const notified = vi.spyOn(workbench, 'notify');
+    platform.externalDelete('/docs/a.md');
+    await doc.idle();
+    await settle();
+    expect(notified).not.toHaveBeenCalled();
+    expect(doc.text).toBe('alpha\n');
+    doc.edited('mine');
+    await doc.save();
+    expect(doc.conflict).not.toBeNull();
+    expect(doc.conflict.disk).toBeNull();
+    expect(doc.dirty).toBe(true);
+  });
+});
+
 describe('editor transactions', () => {
   function mountEditor() {
     const parent = document.createElement('div');
