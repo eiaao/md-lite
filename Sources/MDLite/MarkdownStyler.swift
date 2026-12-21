@@ -370,8 +370,8 @@ final class MarkdownStyler {
             decoration.indent = context.indent
             decoration.range = content(of: line)
             result.decorations.append(decoration)
+            // The room above the line is left to MDLayoutManager, which knows how wide the column is now.
             let style = paragraph(indent: context.indent)
-            style.paragraphSpacingBefore = height + 14
             style.paragraphSpacing = size * 0.4
             span(line, [.paragraphStyle: style, .foregroundColor: NSColor.tertiaryLabelColor])
             conceal(content(of: line), scope: line, collapse: true)

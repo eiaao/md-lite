@@ -149,6 +149,26 @@ final class MDLayoutManager: NSLayoutManager, NSLayoutManagerDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    // MARK: Line layout
+
+    /// An editor image is drawn in the room above its line, scaled down to the column; the room is worked
+    /// out here, at layout, so it follows the column as it narrows or widens.
+    func layoutManager(_ layoutManager: NSLayoutManager, paragraphSpacingBeforeGlyphAt glyphIndex: Int,
+                       withProposedLineFragmentRect rect: NSRect) -> CGFloat {
+        guard let storage = textStorage, let container = textContainers.first else { return 0 }
+        let character = characterIndexForGlyph(at: glyphIndex)
+        guard character < storage.length else { return 0 }
+        let line = (storage.string as NSString).lineRange(for: NSRange(location: character, length: 0))
+        var image: MDBlockDecoration?
+        storage.enumerateAttribute(.mdBlocks, in: line) { value, _, stop in
+            if let found = (value as? [MDBlockDecoration])?.first(where: { $0.kind == .image }) { image = found; stop.pointee = true }
+        }
+        guard let image else { return 0 }
+        let width = max(0, container.size.width - container.lineFragmentPadding * 2 - image.indent)
+        let scale = min(1, width / max(1, image.imageSize.width))
+        return image.imageSize.height * scale + 14
+    }
+
     // MARK: Glyph generation
 
     func layoutManager(_ layoutManager: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>,
@@ -526,9 +546,10 @@ final class MDTextView: NSTextView {
 
     func topVisibleCharacter() -> Int {
         guard let layout = layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else { return 0 }
-        // The first line actually readable sits just below the floating bars.
+        // The first line actually readable sits just below the floating bars. Probe just inside the line
+        // scrollCharacterToTop places there (14 pt down): probing above it read the end of the section before.
         let clipTop = enclosingScrollView?.contentView.bounds.minY ?? visibleRect.minY
-        let point = NSPoint(x: 8, y: max(0, clipTop + coveredTop) - textContainerOrigin.y + 12)
+        let point = NSPoint(x: 8, y: max(0, clipTop + coveredTop) - textContainerOrigin.y + 15)
         let glyph = layout.glyphIndex(for: point, in: container)
         return min(storage.length - 1, layout.characterIndexForGlyph(at: glyph))
     }

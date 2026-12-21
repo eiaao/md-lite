@@ -110,6 +110,9 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
     private var restyleWork: DispatchWorkItem?
     private var spyScheduled = false
     private var syncScheduled = false
+    /// Set while a jump moves the editor itself. Split view then places each side on the target, and the
+    /// editor's scroll must not pull the reader back to wherever the editor's top ended up.
+    private var placingBothSides = false
     /// The comparison each view is marked from, and for the reading view also the render.
     private var editorMarked: GitLineResult?
     private var readerMarked: (result: GitLineResult, render: Int)?
@@ -298,7 +301,7 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
                     let target = self.store.kind.isMarkdown ? self.store.rendered.renderedOffset(forSource: offset) : offset
                     self.reader.scrollCharacterToTop(target)
                 }
-                if self.store.mode != .read { self.editor.scrollCharacterToTop(offset) }
+                if self.store.mode != .read { self.scrollEditorOnly(to: offset) }
             }
             go()
             DispatchQueue.main.async(execute: go)
@@ -314,11 +317,17 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
             if store.mode != .read {
                 let location = min(item.source, (editor.string as NSString).length)
                 editor.setSelectedRange(NSRange(location: location, length: 0))
-                editor.scrollCharacterToTop(location)
+                scrollEditorOnly(to: location)
             }
         case .none:
             break
         }
+    }
+
+    private func scrollEditorOnly(to offset: Int) {
+        placingBothSides = true
+        defer { placingBothSides = false }
+        editor.scrollCharacterToTop(offset)
     }
 
     // MARK: Editor styling
@@ -472,7 +481,7 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
             let height = clip.documentView?.frame.height ?? 0
             store.followsEnd = clip.bounds.maxY >= height - 40
         }
-        if store.mode == .split, (notification.object as? NSView) === editorScroll.contentView, !syncScheduled {
+        if store.mode == .split, (notification.object as? NSView) === editorScroll.contentView, !syncScheduled, !placingBothSides {
             syncScheduled = true
             DispatchQueue.main.async { [weak self] in
                 self?.syncScheduled = false
@@ -499,7 +508,9 @@ final class DocumentController: NSObject, NSTextViewDelegate, DocumentEditing {
         let outline = store.rendered.outline
         guard !outline.isEmpty else { store.setCurrentHeading(nil, progress: progress()); return }
         let heading: Int?
-        if store.mode == .read {
+        // Split view highlights what the reading side shows: the outline sits beside it, and after a jump
+        // near the end the editor stops short of where the reader went.
+        if store.mode == .read || store.mode == .split {
             let index = reader.topVisibleCharacter() + 1
             heading = outline.last(where: { $0.range.location <= index })?.id ?? outline.first?.id
         } else {
