@@ -170,6 +170,20 @@ mod tests {
         assert_ne!(b1.file_id, b2.file_id);
         let leftovers: Vec<_> = fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".mdlite-tmp")).collect();
         assert!(leftovers.is_empty());
+
+        // While the key's lock is held (an earlier write in progress), a write waits for it.
+        let key = pathkey::resolve(&p(&target)).unwrap().key;
+        let lock = services.locks.get(&key);
+        let guard = lock.lock().unwrap();
+        let waiting = {
+            let (services, target) = (services.clone(), p(&target));
+            std::thread::spawn(move || services.write_document(&target, "third", LineEnding::Lf, &Expected::Any).unwrap())
+        };
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(fs::read_to_string(&target).unwrap(), second, "the write ran without the key's lock");
+        drop(guard);
+        waiting.join().unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "third");
     }
 
     // O3 end to end: save-as onto a path that is being opened is busy; a landed save-as frees the old key.
