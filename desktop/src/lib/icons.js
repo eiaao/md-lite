@@ -34,6 +34,10 @@ export const icons = {
   clock: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/>',
   folder: '<path d="M2 4.3A1.3 1.3 0 0 1 3.3 3h3l1.4 1.6h5A1.3 1.3 0 0 1 14 5.9v5.8A1.3 1.3 0 0 1 12.7 13H3.3A1.3 1.3 0 0 1 2 11.7Z"/>',
   refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.6"/><path d="M13 2.8v2.6h-2.6"/>',
+  pin: '<path d="M5.5 2.5h5M6.2 2.5v4L4 9.2h8L9.8 6.5v-4M8 9.2v4.6"/>',
+  closePane: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="m6 6 4 4M10 6l-4 4"/>',
+  left: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M3 4h4.5v8H3Z" fill="currentColor"/>',
+  right: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M8.5 4H13v8H8.5Z" fill="currentColor"/>',
   split: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M8 3v10"/>',
 };
 export const icon = (name, size = 16) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] ?? ''}</svg>`;

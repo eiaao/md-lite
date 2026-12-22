@@ -1,7 +1,7 @@
 //! The commands of contract.md, each a thin wrapper over the services. Argument types are the
 //! validation: they are checked once here, as Tauri deserializes them.
 
-use crate::app::{self, AppState};
+use crate::app::{self, Adoption, AppState};
 use crate::disk::{Baseline, Expected, LineEnding, ReadResult};
 use crate::error::{AppError, AppResult};
 use crate::lifecycle::{QuitReason, Reply};
@@ -151,16 +151,17 @@ pub struct WindowInit {
     recovery: Vec<RecoveryEntry>,
     pending_opens: Vec<String>,
     prefs: Prefs,
+    adopt: Option<Adoption>,
 }
 
 #[tauri::command]
 pub fn get_window_init(state: State<'_, AppState>, window_label: String) -> WindowInit {
-    let (snapshot, recovery) = {
+    let (snapshot, recovery, adopt) = {
         let mut init = state.init.lock().expect("init");
-        (init.snapshots.remove(&window_label), init.recovery.remove(&window_label).unwrap_or_default())
+        (init.snapshots.remove(&window_label), init.recovery.remove(&window_label).unwrap_or_default(), init.adopt.remove(&window_label))
     };
     let pending_opens = state.coordinator().window_initialized(&window_label);
-    WindowInit { snapshot, recovery, pending_opens, prefs: state.services.store.prefs() }
+    WindowInit { snapshot, recovery, pending_opens, prefs: state.services.store.prefs(), adopt }
 }
 
 #[tauri::command]
@@ -265,11 +266,103 @@ pub fn set_title(app: AppHandle, window_label: String, title: String) -> AppResu
     window(&app, &window_label)?.set_title(&title).map_err(|e| AppError::new("io", e.to_string()))
 }
 
+fn send<T: Serialize + Clone>(app: &AppHandle, label: &str, event: &str, payload: T) -> AppResult<()> {
+    app.emit_to(label, event, payload).map_err(|e| AppError::new("io", format!("{event} to {label}: {e}")))
+}
+
+/// Brings a window to the front showing the tab.
 #[tauri::command]
-pub fn focus_window(app: AppHandle, window_label: String) -> AppResult<()> {
+pub fn focus_window(app: AppHandle, window_label: String, tab_id: String) -> AppResult<()> {
     window(&app, &window_label)?;
+    send(&app, &window_label, "show-tab", serde_json::json!({ "tabId": tab_id }))?;
     app::focus(&app, &window_label);
     Ok(())
+}
+
+/// A window with a working folder, next to `beside`, and a tab for it when one is moving there.
+fn new_window(app: &AppHandle, state: &AppState, label: &str, beside: &str, workspace: Option<String>, adopt: Option<Adoption>) -> AppResult<()> {
+    if !state.coordinator().accepts_windows() {
+        return Err(AppError::new("busy", "MD Lite CN is quitting"));
+    }
+    let layout = serde_json::json!({ "panes": [], "focusedPane": 0, "workspace": workspace });
+    {
+        let mut init = state.init.lock().expect("init");
+        init.snapshots.insert(label.to_string(), serde_json::from_value(layout).expect("an empty layout"));
+        init.adopt.extend(adopt.map(|adopt| (label.to_string(), adopt)));
+    }
+    app::create_window(app, label, Some(beside)).map_err(|e| AppError::new("io", e.to_string()))
+}
+
+#[tauri::command]
+pub async fn open_window(app: AppHandle, state: State<'_, AppState>, from: tauri::WebviewWindow, workspace: Option<String>) -> AppResult<()> {
+    new_window(&app, &state, &app::new_label(), from.label(), workspace, None)
+}
+
+#[tauri::command]
+pub async fn close_extra_window(app: AppHandle, state: State<'_, AppState>, window_label: String) -> AppResult<()> {
+    let effects = state.coordinator().close_extra(&window_label);
+    app::run_effects(&app, effects);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_floating(app: AppHandle, window_label: String, floating: bool) -> AppResult<()> {
+    window(&app, &window_label)?.set_always_on_top(floating).map_err(|e| AppError::new("io", e.to_string()))
+}
+
+/// Hands a tab to another window, or to a new one, and waits until that window has it in place.
+#[tauri::command]
+pub async fn move_tab(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: tauri::WebviewWindow,
+    to_label: Option<String>,
+    workspace: Option<String>,
+    payload: Value,
+) -> AppResult<()> {
+    let label = to_label.clone().unwrap_or_else(app::new_label);
+    let (id, mut answer) = state.moves.begin(&label);
+    let adoption = Adoption { id, payload };
+    match to_label {
+        Some(_) => send(&app, &label, "adopt-tab", adoption)?,
+        None => new_window(&app, &state, &label, from.label(), workspace, Some(adoption))?,
+    }
+    match answer.recv().await {
+        Some(Ok(())) => app::focus(&app, &label),
+        Some(Err(message)) => return Err(AppError::new("io", message)),
+        None => return Err(AppError::new("not-found", "the other window closed")),
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn adopt_reply(state: State<'_, AppState>, id: String, error: Option<String>) {
+    state.moves.finish(&id, error.map_or(Ok(()), Err));
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnderPointer {
+    window_label: String,
+    x: f64,
+    y: f64,
+}
+
+/// The other document window a tab is being dragged over, which is told so it can show the place.
+#[tauri::command]
+pub fn window_under_pointer(app: AppHandle, window_label: String) -> AppResult<Option<UnderPointer>> {
+    let place = || -> tauri::Result<Option<UnderPointer>> {
+        let at = app.cursor_position()?;
+        let Some(window) = app::window_at(&app, at).filter(|w| w.label() != window_label) else { return Ok(None) };
+        let (origin, scale) = (window.inner_position()?, window.scale_factor()?);
+        let (x, y) = ((at.x - f64::from(origin.x)) / scale, (at.y - f64::from(origin.y)) / scale);
+        Ok(Some(UnderPointer { window_label: window.label().to_string(), x, y }))
+    };
+    let under = place().map_err(|e| AppError::new("io", e.to_string()))?;
+    if let Some(under) = &under {
+        send(&app, &under.window_label, "tab-over", serde_json::json!({ "x": under.x, "y": under.y }))?;
+    }
+    Ok(under)
 }
 
 #[tauri::command]
@@ -313,15 +406,6 @@ pub fn resolve_asset(app: AppHandle, doc_path: String, src: String) -> AppResult
     }
     app.asset_protocol_scope().allow_file(&path).map_err(|e| AppError::new("io", e.to_string()))?;
     Ok(path.to_string_lossy().into_owned())
-}
-
-/// Debug builds only: a second `doc-*` window for checking two windows on one machine.
-#[cfg(debug_assertions)]
-#[tauri::command]
-pub async fn dev_open_second_window(app: AppHandle) -> AppResult<String> {
-    let label = app::new_label();
-    app::create_window(&app, &label).map_err(|e| AppError::new("io", e.to_string()))?;
-    Ok(label)
 }
 
 // Working folder tree (kept from 0.4.2; the Svelte sidebar still needs it in phase 0).

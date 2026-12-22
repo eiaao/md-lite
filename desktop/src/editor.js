@@ -445,6 +445,7 @@ export function restoreState(json, options) {
   return EditorState.fromJSON(json, { extensions: editorExtensions(options) }, { history: historyField });
 }
 
+/** The editor of one pane. States move between panes: `onChange` hears of a change by its document. */
 export function createEditor(parent, { onChange }) {
   let mode = 'edit';
   let locked = false;
@@ -463,6 +464,8 @@ export function createEditor(parent, { onChange }) {
     get text() { return view.state.doc.toString(); },
     /** A fresh state for a document; each document keeps its own state and undo history. */
     createState(text, owner, stateMode = 'edit') { return EditorState.create({ doc: text, extensions: editorExtensions({ ...options(owner, stateMode), length: text.length }) }); },
+    /** A document's state as `serializeState` wrote it in another window. */
+    revive(json, owner) { return restoreState(json, { ...options(owner, 'edit'), length: json.doc.length }); },
     get state() { return view.state; },
     restore(state, stateMode) {
       mode = stateMode === 'split' ? 'source' : stateMode;
@@ -482,6 +485,7 @@ export function createEditor(parent, { onChange }) {
       view.dispatch({ effects: lockSlot.reconfigure(lockExtension(locked)) });
     },
     focus() { view.focus(); },
+    destroy() { view.destroy(); },
     /** The document position at the top of the editor's viewport (kept per tab). */
     topPosition() { return positionBelowTop(0); },
     /** Scrolls so `position` is at the top, once CodeMirror has laid the text out. */

@@ -5,11 +5,11 @@ const long = Array.from({ length: 60 }, (_, i) => `## Section ${i + 1}\n\n${'Lor
 test.describe('G1 modes', () => {
   test('G1 Ctrl+1–4 switch modes and Ctrl+E returns to the last edit mode', async ({ app, page }) => {
     await app.open('/docs/a.md', '# A\n\ntext\n');
-    const panes = page.locator('#panes');
+    const panes = page.locator('.p-views');
     for (const [key, mode, label] of [['2', 'edit', 'EDITOR'], ['3', 'source', 'SOURCE'], ['4', 'split', 'SPLIT'], ['1', 'read', 'READING']]) {
       await page.keyboard.press(`${mod}+${key}`);
       await expect(panes).toHaveAttribute('data-mode', mode);
-      await expect(page.locator('#mode-label')).toHaveText(label);
+      await expect(page.locator('.p-mode-label')).toHaveText(label);
     }
     await page.keyboard.press(`${mod}+3`);
     await page.keyboard.press(`${mod}+1`);
@@ -17,15 +17,15 @@ test.describe('G1 modes', () => {
     await expect(panes).toHaveAttribute('data-mode', 'source');
     await page.keyboard.press(`${mod}+e`);
     await expect(panes).toHaveAttribute('data-mode', 'read');
-    await expect(page.locator('#formatbar')).toBeHidden();
-    await page.locator('#modes [data-mode="edit"]').click();
-    await expect(page.locator('#formatbar')).toBeVisible();
+    await expect(page.locator('.p-formatbar')).toBeHidden();
+    await page.locator('.p-modes [data-mode="edit"]').click();
+    await expect(page.locator('.p-formatbar')).toBeVisible();
   });
 
   test('G1 the split divider drags and the preview follows the source', async ({ app, page }) => {
     await app.open('/docs/long.md', long);
     await page.keyboard.press(`${mod}+4`);
-    const divider = page.locator('#divider');
+    const divider = page.locator('.p-divider');
     const box = await divider.boundingBox();
     await page.mouse.move(box.x + 3, box.y + 200);
     await page.mouse.down();
@@ -33,7 +33,7 @@ test.describe('G1 modes', () => {
     await page.mouse.up();
     await expect.poll(() => page.evaluate(() => window.mdlite.workbench.prefs.values.split)).not.toBe(0.5);
     await page.evaluate(() => { window.mdlite.view.editor.view.scrollDOM.scrollTop = 3000; });
-    await expect.poll(() => page.locator('#reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(500);
+    await expect.poll(() => page.locator('.p-reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(500);
   });
 });
 
@@ -49,7 +49,7 @@ test.describe('G2 rendering', () => {
       '```js', 'const x = 1;', '```', '',
       '```mermaid', 'graph TD; A-->B', '```', '',
     ].join('\n'));
-    const doc = page.locator('#doc');
+    const doc = page.locator('.p-doc');
     await expect(doc.locator('table')).toHaveCount(1);
     await expect(doc.locator('input.task')).toHaveCount(2);
     await expect(doc.locator('.footnotes')).toContainText('The footnote.');
@@ -65,8 +65,8 @@ test.describe('G2 rendering', () => {
   test('G2 a page with bare file names and domains shows; only www. and scheme links are linked', async ({ app, page }) => {
     await app.open('/docs/first.md', 'first page\n');
     await app.open('/docs/bare.md', 'See README.md and example.com.\n\nAlso www.example.org and https://example.net/a here.\n');
-    await expect(page.locator('#doc')).toContainText('See README.md and example.com.');
-    await expect(page.locator('#doc a')).toHaveText(['www.example.org', 'https://example.net/a']);
+    await expect(page.locator('.p-doc')).toContainText('See README.md and example.com.');
+    await expect(page.locator('.p-doc a')).toHaveText(['www.example.org', 'https://example.net/a']);
   });
 
   test('T8 typing while the page is hidden updates the outline but draws no page until it shows', async ({ app, page }) => {
@@ -74,34 +74,34 @@ test.describe('G2 rendering', () => {
     await page.keyboard.press(`${mod}+3`);
     await page.evaluate(() => {
       window.pageDraws = 0;
-      new MutationObserver(() => window.pageDraws++).observe(document.querySelector('#doc'), { childList: true });
+      new MutationObserver(() => window.pageDraws++).observe(document.querySelector('.p-doc'), { childList: true });
       const { view } = window.mdlite.view.editor;
       view.dispatch({ changes: { from: view.state.doc.length, insert: '\n## Two `code`\n\nmore\n' } });
     });
     await expect(page.locator('#outline .label')).toHaveText(['One', 'Two code']);
     expect(await page.evaluate(() => window.pageDraws)).toBe(0);
     await page.keyboard.press(`${mod}+1`);
-    await expect(page.locator('#doc h2')).toHaveText('Two code');
-    await expect(page.locator('#doc')).toContainText('more');
+    await expect(page.locator('.p-doc h2')).toHaveText('Two code');
+    await expect(page.locator('.p-doc')).toContainText('more');
   });
 
   test('G2 task checkboxes toggle the source', async ({ app, page }) => {
     await app.open('/docs/tasks.md', '- [ ] one\n- [ ] two\n');
-    await page.locator('#doc input.task').nth(1).click();
+    await page.locator('.p-doc input.task').nth(1).click();
     await expect.poll(() => app.docText()).toBe('- [ ] one\n- [x] two\n');
-    await expect(page.locator('#doc input.task').nth(1)).toBeChecked();
+    await expect(page.locator('.p-doc input.task').nth(1)).toBeChecked();
   });
 
   test('G2 remote images wait for the banner; local images load', async ({ app, page }) => {
     await page.evaluate(() => window.mdlite.platform.writeFile('/docs/pic.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }));
     await app.open('/docs/images.md', '![local](pic.png)\n\n![remote](https://example.com/r.png)\n');
-    await expect(page.locator('#doc img[alt="local"]')).toHaveAttribute('src', /^data:image\/gif/);
-    await expect(page.locator('#doc .image-chip')).toHaveText('remote');
-    await expect(page.locator('#banner')).toBeVisible();
+    await expect(page.locator('.p-doc img[alt="local"]')).toHaveAttribute('src', /^data:image\/gif/);
+    await expect(page.locator('.p-doc .image-chip')).toHaveText('remote');
+    await expect(page.locator('.p-banner')).toBeVisible();
     await page.route('https://example.com/**', (route) => route.fulfill({ status: 200, contentType: 'image/gif', body: '' }));
-    await page.locator('#banner-button').click();
-    await expect(page.locator('#doc img[alt="remote"]')).toHaveAttribute('src', 'https://example.com/r.png');
-    await expect(page.locator('#banner')).toBeHidden();
+    await page.locator('.p-banner-button').click();
+    await expect(page.locator('.p-doc img[alt="remote"]')).toHaveAttribute('src', 'https://example.com/r.png');
+    await expect(page.locator('.p-banner')).toBeHidden();
   });
 });
 
@@ -144,12 +144,12 @@ test.describe('G3 editor', () => {
     };
     for (const [action, pattern] of Object.entries(expectations)) {
       await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ changes: { from: 0, to: window.mdlite.view.editor.view.state.doc.length, insert: 'text' }, selection: { anchor: 0, head: 4 } }));
-      await page.locator(`#formatbar [data-format="${action}"]`).click();
+      await page.locator(`.p-formatbar [data-format="${action}"]`).click();
       await expect.poll(() => app.editorText(), { message: action }).toMatch(pattern);
     }
-    await page.locator('#formatbar [data-format="undo"]').click();
+    await page.locator('.p-formatbar [data-format="undo"]').click();
     expect(await app.editorText()).not.toMatch(/^---$/m);
-    await page.locator('#formatbar [data-format="redo"]').click();
+    await page.locator('.p-formatbar [data-format="redo"]').click();
     expect(await app.editorText()).toMatch(/^---$/m);
 
     // Letters as a keyboard sends them with Shift held: a lowercase k would be Ctrl+K on Windows.
@@ -182,31 +182,31 @@ test.describe('G4 tabs', () => {
     await app.open('/docs/a.md', '# A\n');
     expect((await app.tabs()).length).toBe(1);
     await page.keyboard.press(`${mod}+t`);
-    await expect(page.locator('#tabs .tab')).toHaveCount(2);
-    await expect(page.locator('#doc-title')).toHaveText('Welcome');
+    await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
+    await expect(page.locator('.p-doc-title')).toHaveText('Welcome');
     await app.open('/docs/b.md', '# B\n');
-    await expect(page.locator('#tabs .tab')).toHaveCount(2);
+    await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
     await page.keyboard.press(`${mod}+Tab`);
-    await expect(page.locator('#doc-title')).toHaveText('a');
+    await expect(page.locator('.p-doc-title')).toHaveText('a');
     await page.keyboard.press(`${mod}+PageDown`);
-    await expect(page.locator('#doc-title')).toHaveText('b');
+    await expect(page.locator('.p-doc-title')).toHaveText('b');
     await page.keyboard.press(`${mod}+PageUp`);
-    await expect(page.locator('#doc-title')).toHaveText('a');
+    await expect(page.locator('.p-doc-title')).toHaveText('a');
 
     await page.keyboard.press(`${mod}+,`);
     await expect(page.locator('#settings')).toBeVisible();
     await page.keyboard.press(`${mod}+w`);
     await expect(page.locator('#settings')).toBeHidden();
-    await expect(page.locator('#tabs .tab')).toHaveCount(2);
+    await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
     await page.keyboard.press(`${mod}+f`);
-    await expect(page.locator('#findbar')).toBeVisible();
-    await page.locator('#reader').focus();
+    await expect(page.locator('.p-findbar')).toBeVisible();
+    await page.locator('.p-reader').focus();
     await page.keyboard.press(`${mod}+w`);
-    await expect(page.locator('#findbar')).toBeHidden();
-    await expect(page.locator('#tabs .tab')).toHaveCount(2);
+    await expect(page.locator('.p-findbar')).toBeHidden();
+    await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
     await page.keyboard.press(`${mod}+w`);
-    await expect(page.locator('#tabs')).toBeHidden();
-    await expect(page.locator('#doc-title')).toHaveText('b');
+    await expect(page.locator('.p-tabs')).toBeHidden();
+    await expect(page.locator('.p-doc-title')).toHaveText('b');
   });
 
   test('G4 D9 middle click closes a tab through the save question', async ({ app, page }) => {
@@ -215,14 +215,14 @@ test.describe('G4 tabs', () => {
     await page.keyboard.press(`${mod}+t`);
     let asked = 0;
     page.on('dialog', (dialog) => { asked++; dialog.dismiss(); });
-    await page.locator('#tabs .tab').first().click({ button: 'middle' });
+    await page.locator('.p-tabs .tab').first().click({ button: 'middle' });
     await expect.poll(() => asked).toBe(2);
-    await expect(page.locator('#tabs .tab')).toHaveCount(2);
+    await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
   });
 
   test('G4 each tab keeps its mode, scroll and undo history', async ({ app, page }) => {
     await app.open('/docs/long.md', long);
-    await page.locator('#reader').evaluate((node) => { node.scrollTop = 1500; });
+    await page.locator('.p-reader').evaluate((node) => { node.scrollTop = 1500; });
     await page.waitForTimeout(100);
     await page.keyboard.press(`${mod}+t`);
     await app.open('/docs/b.md', 'beta');
@@ -230,11 +230,11 @@ test.describe('G4 tabs', () => {
     await page.locator('.cm-content').click();
     await page.keyboard.press('End');
     await page.keyboard.type('!');
-    await page.locator('#tabs .tab').first().click();
-    await expect(page.locator('#panes')).toHaveAttribute('data-mode', 'read');
-    await expect.poll(() => page.locator('#reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(1400);
-    await page.locator('#tabs .tab').nth(1).click();
-    await expect(page.locator('#panes')).toHaveAttribute('data-mode', 'source');
+    await page.locator('.p-tabs .tab').first().click();
+    await expect(page.locator('.p-views')).toHaveAttribute('data-mode', 'read');
+    await expect.poll(() => page.locator('.p-reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(1400);
+    await page.locator('.p-tabs .tab').nth(1).click();
+    await expect(page.locator('.p-views')).toHaveAttribute('data-mode', 'source');
     await page.locator('.cm-content').focus();
     await page.keyboard.press(`${mod}+z`);
     expect(await app.editorText()).toBe('beta');

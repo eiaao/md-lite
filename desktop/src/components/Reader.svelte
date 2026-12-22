@@ -6,6 +6,7 @@
   let { reader = $bindable(), article = $bindable(), hidden } = $props();
   const wb = getContext('wb');
   const view = getContext('view');
+  const pane = getContext('pane');
 
   async function click(event) {
     const copy = event.target.closest('.copy');
@@ -29,18 +30,18 @@
     const href = link.getAttribute('href');
     if (href.startsWith('#')) {
       const id = decodeURIComponent(href.slice(1));
-      const target = document.getElementById(id) ?? article.querySelector(`[id="${CSS.escape(id.toLowerCase())}"]`);
+      const target = article.querySelector(`[id="${CSS.escape(id)}"]`) ?? article.querySelector(`[id="${CSS.escape(id.toLowerCase())}"]`);
       if (target) reader.scrollTop += target.getBoundingClientRect().top - reader.getBoundingClientRect().top - 18;
       return;
     }
     if (/^(https?:|mailto:)/i.test(href)) { await wb.invoke('open_external', { url: href }); return; }
-    const path = wb.doc.path;
+    const path = pane.selected.doc.path;
     const file = decodeURIComponent(href.split('#')[0]);
-    if (path && kindOfName(file)) await wb.openPath(linkedPath(path, file));
+    if (path && kindOfName(file)) await wb.openPath(linkedPath(path, file), { pane });
   }
 </script>
 
-<section id="reader" tabindex="-1" {hidden} bind:this={reader}>
+<section class="p-reader" tabindex="-1" {hidden} bind:this={reader}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-  <article id="doc" class="markdown" bind:this={article} onclick={(event) => wb.act(click(event))}></article>
+  <article class="p-doc markdown" bind:this={article} onclick={(event) => wb.act(click(event))}></article>
 </section>

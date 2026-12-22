@@ -16,7 +16,7 @@
   const text = { H1: 'H1', H2: 'H2', H3: 'H3' };
 </script>
 
-<div id="formatbar" {hidden}>
+<div class="p-formatbar" {hidden}>
   {#each groups as group, g}
     {#if g}<span class="sep"></span>{/if}
     {#each group as [action, glyph, label, keys] (action)}

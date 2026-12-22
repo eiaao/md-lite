@@ -17,16 +17,16 @@ test.describe('G5 files', () => {
     await app.write('/docs/a.md', '# A\n');
     answer(page, '/docs/a.md', 'kept.md');
     await page.keyboard.press(`${mod}+o`);
-    await expect(page.locator('#doc-title')).toHaveText('a');
+    await expect(page.locator('.p-doc-title')).toHaveText('a');
     await page.keyboard.press(`${mod}+n`);
-    await expect(page.locator('#doc-title')).toHaveText('New note');
-    await expect(page.locator('#panes')).toHaveAttribute('data-mode', 'edit');
+    await expect(page.locator('.p-doc-title')).toHaveText('New note');
+    await expect(page.locator('.p-views')).toHaveAttribute('data-mode', 'edit');
     await page.keyboard.type('more');
-    await expect(page.locator('#save-state')).toHaveText('Unsaved · Ctrl+S');
+    await expect(page.locator('.p-save-state')).toHaveText('Unsaved · Ctrl+S');
     await page.keyboard.press(`${mod}+s`);
-    await expect(page.locator('#doc-title')).toHaveText('kept');
+    await expect(page.locator('.p-doc-title')).toHaveText('kept');
     expect(await app.file('/memory/kept.md')).toBe('# New note\n\nmore');
-    await expect(page.locator('#dirty-dot')).toBeHidden();
+    await expect(page.locator('.p-dirty-dot')).toBeHidden();
   });
 
   test('G5 Save As, autosave and reload after confirming', async ({ app, page }) => {
@@ -35,9 +35,9 @@ test.describe('G5 files', () => {
     await page.locator('.cm-content').click();
     await page.keyboard.press(`${mod}+End`);
     await page.keyboard.type(' beta');
-    await expect(page.locator('#save-state')).toHaveText('Saving…');
+    await expect(page.locator('.p-save-state')).toHaveText('Saving…');
     await expect.poll(() => app.file('/docs/a.md')).toBe('alpha beta');
-    await expect(page.locator('#save-state')).toHaveText('✓ Saved');
+    await expect(page.locator('.p-save-state')).toHaveText('✓ Saved');
 
     answer(page, true, 'copy.md');
     await page.keyboard.type(' gamma');
@@ -45,7 +45,7 @@ test.describe('G5 files', () => {
     await expect.poll(() => app.docText()).toBe('alpha beta');
 
     await page.keyboard.press(`${mod}+Shift+s`);
-    await expect(page.locator('#doc-title')).toHaveText('copy');
+    await expect(page.locator('.p-doc-title')).toHaveText('copy');
     expect(await app.file('/memory/copy.md')).toBe('alpha beta');
   });
 
@@ -53,16 +53,16 @@ test.describe('G5 files', () => {
     await app.open('/docs/a.md', 'alpha');
     await page.evaluate(() => window.mdlite.platform.externalWrite('/docs/a.md', 'outside'));
     await expect.poll(() => app.docText()).toBe('outside');
-    await expect(page.locator('#doc')).toHaveText('outside');
+    await expect(page.locator('.p-doc')).toHaveText('outside');
 
     await page.keyboard.press(`${mod}+3`);
     await page.locator('.cm-content').click();
     await page.keyboard.type('mine ');
     await page.evaluate(() => window.mdlite.platform.externalWrite('/docs/a.md', 'theirs'));
-    await expect(page.locator('#conflict')).toBeVisible();
+    await expect(page.locator('.p-conflict')).toBeVisible();
     expect(await app.file('/docs/a.md')).toBe('theirs');
-    await page.locator('#conflict button', { hasText: 'Keep mine' }).click();
-    await expect(page.locator('#conflict')).toBeHidden();
+    await page.locator('.p-conflict button', { hasText: 'Keep mine' }).click();
+    await expect(page.locator('.p-conflict')).toBeHidden();
     expect(await app.file('/docs/a.md')).toBe(await app.docText());
   });
 
@@ -72,7 +72,7 @@ test.describe('G5 files', () => {
       data.items.add(new File(['# Dropped\n'], 'dropped.md', { type: 'text/markdown' }));
       window.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
     });
-    await expect(page.locator('#doc-title')).toHaveText('dropped');
+    await expect(page.locator('.p-doc-title')).toHaveText('dropped');
     await app.write('/ws/one.md', '# One');
     await page.evaluate(() => window.mdlite.platform.drop(['/ws']));
     await expect(page.locator('#workspace-name')).toHaveText('ws');
@@ -81,8 +81,8 @@ test.describe('G5 files', () => {
   test('#22 a local Markdown link opens the linked file', async ({ app, page }) => {
     await app.write('/docs/sub/next.md', '# Next\n');
     await app.open('/docs/a.md', '[next chapter](sub/next.md)\n');
-    await page.locator('#doc a', { hasText: 'next chapter' }).click();
-    await expect(page.locator('#doc-title')).toHaveText('next');
+    await page.locator('.p-doc a', { hasText: 'next chapter' }).click();
+    await expect(page.locator('.p-doc-title')).toHaveText('next');
   });
 
   test('#23 after Save As into another folder, relative images come from the new folder', async ({ app, page }) => {
@@ -91,11 +91,11 @@ test.describe('G5 files', () => {
       window.mdlite.platform.writeFile('/y/pic.png', '', { data: 'data:image/png;base64,iVBORw0KGgo=' });
     });
     await app.open('/x/doc.md', '![p](pic.png)\n');
-    await expect(page.locator('#doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/gif/);
+    await expect(page.locator('.p-doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/gif/);
     answer(page, '/y/doc.md');
     await page.keyboard.press(`${mod}+Shift+s`);
-    await expect(page.locator('#doc-title')).toHaveText('doc');
-    await expect(page.locator('#doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/png/);
+    await expect(page.locator('.p-doc-title')).toHaveText('doc');
+    await expect(page.locator('.p-doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/png/);
   });
 });
 
@@ -104,9 +104,9 @@ test('G6 Ctrl+Shift+V pastes Markdown into a reading tab', async ({ app, page })
   await expect(page.locator('#paste')).toBeVisible();
   await page.locator('#paste-text').fill('# Pasted heading\n\nbody');
   await page.locator('#paste-read').click();
-  await expect(page.locator('#doc-title')).toHaveText('Pasted Text');
-  await expect(page.locator('#doc h1')).toHaveText('Pasted heading');
-  await expect(page.locator('#panes')).toHaveAttribute('data-mode', 'read');
+  await expect(page.locator('.p-doc-title')).toHaveText('Pasted Text');
+  await expect(page.locator('.p-doc h1')).toHaveText('Pasted heading');
+  await expect(page.locator('.p-views')).toHaveAttribute('data-mode', 'read');
 });
 
 test.describe('G7 sidebar', () => {
@@ -128,13 +128,13 @@ test.describe('G7 sidebar', () => {
     await page.locator('#workspace-refresh').click();
     await expect(tree.locator('.tree-row')).toHaveText(['sub', 'one', 'three']);
     await tree.locator('.tree-row', { hasText: 'one' }).click();
-    await expect(page.locator('#doc-title')).toHaveText('one');
+    await expect(page.locator('.p-doc-title')).toHaveText('one');
     await expect(tree.locator('.tree-row.active')).toHaveText('one');
     await tree.locator('.tree-row', { hasText: 'three' }).click({ modifiers: ['ControlOrMeta'] });
-    await expect(page.locator('#tabs .tab')).toHaveCount(2);
+    await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
     await expect(page.locator('#recent .recent-row .name')).toHaveText(['three.md', 'one.md']);
     await page.locator('#recent .recent-row', { hasText: 'one.md' }).click();
-    await expect(page.locator('#doc-title')).toHaveText('one');
+    await expect(page.locator('.p-doc-title')).toHaveText('one');
     await page.locator('#workspace-close').click();
     await expect(page.locator('#open-folder')).toBeVisible();
   });
@@ -154,13 +154,13 @@ test.describe('G7 sidebar', () => {
     await expect(outline.locator('.outline-row')).toHaveCount(24);
     await outline.locator('.outline-row', { hasText: 'Part 6' }).click();
     await expect(outline.locator('.outline-row.active')).toHaveText('Part 6');
-    await expect.poll(() => page.locator('#reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(1000);
-    await page.locator('#reader').focus();
+    await expect.poll(() => page.locator('.p-reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(1000);
+    await page.locator('.p-reader').focus();
     await page.keyboard.press(`${mod}+Alt+ArrowDown`);
     await expect(outline.locator('.outline-row.active')).toHaveText('Detail 6');
     await page.keyboard.press(`${mod}+Alt+ArrowUp`);
     await expect(outline.locator('.outline-row.active')).toHaveText('Part 6');
-    await page.locator('#reader').evaluate((node) => { node.scrollTop = 0; });
+    await page.locator('.p-reader').evaluate((node) => { node.scrollTop = 0; });
     await expect(outline.locator('.outline-row.active')).toHaveText('Part 1');
   });
 });
@@ -169,8 +169,8 @@ test.describe('G8 find', () => {
   test('G8 the reading find bar and the editor search panel', async ({ app, page }) => {
     await app.open('/docs/find.md', '# Find\n\nneedle one\n\nneedle two\n\nneedle three\n');
     await page.keyboard.press(`${mod}+f`);
-    await expect(page.locator('#findbar')).toBeVisible();
-    await expect(page.locator('#find-input')).toBeFocused();
+    await expect(page.locator('.p-findbar')).toBeVisible();
+    await expect(page.locator('.p-find-input')).toBeFocused();
     await page.keyboard.type('needle');
     // Which of the three paragraphs holds the reading selection.
     const hit = () => page.evaluate(() => [...(CSS.highlights.get('find') ?? [])][0]?.startContainer.parentElement.closest('p')?.textContent ?? null);
@@ -186,9 +186,9 @@ test.describe('G8 find', () => {
     await expect.poll(hit).toBe('needle one');
     await page.keyboard.press(`${mod}+g`);
     await expect.poll(hit).toBe('needle two');
-    await expect(page.locator('#find-status')).toHaveText('');
-    await page.locator('#find-input').press('Escape');
-    await expect(page.locator('#findbar')).toBeHidden();
+    await expect(page.locator('.p-find-status')).toHaveText('');
+    await page.locator('.p-find-input').press('Escape');
+    await expect(page.locator('.p-findbar')).toBeHidden();
     expect(await page.evaluate(() => CSS.highlights.has('find'))).toBe(false);
 
     await page.keyboard.press(`${mod}+2`);
@@ -196,7 +196,7 @@ test.describe('G8 find', () => {
     await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ selection: { anchor: 0 } }));
     await page.keyboard.press(`${mod}+f`);
     await expect(page.locator('.cm-search')).toBeVisible();
-    await expect(page.locator('#findbar')).toBeHidden();
+    await expect(page.locator('.p-findbar')).toBeHidden();
     const field = page.locator('.cm-search input[name="search"]');
     await field.pressSequentially('needle');
     // Match starts: one at 8, two at 20, three at 32.
@@ -223,7 +223,7 @@ test.describe('G8 find', () => {
     await expect(page.locator('.cm-search')).toBeVisible();
     await page.keyboard.press(`${mod}+w`);
     await expect(page.locator('.cm-search')).toBeHidden();
-    await expect(page.locator('#doc-title')).toHaveText('find');
+    await expect(page.locator('.p-doc-title')).toHaveText('find');
   });
 });
 
@@ -241,20 +241,20 @@ test.describe('G9 settings', () => {
     await settings.locator('#remote-setting').check();
     await settings.locator('#update-setting').check();
     await settings.locator('[data-setting="language"] button[value="es"]').click();
-    await expect(page.locator('#modes [data-mode="read"] .label')).toHaveText('Lectura');
-    await expect(page.locator('#doc h1')).toHaveText('Un espacio para tus ideas.');
+    await expect(page.locator('.p-modes [data-mode="read"] .label')).toHaveText('Lectura');
+    await expect(page.locator('.p-doc h1')).toHaveText('Un espacio para tus ideas.');
     const prefs = await page.evaluate(() => window.mdlite.platform.invoke('get_prefs'));
     expect(prefs.values).toMatchObject({ theme: 'dark', width: 'wide', accent: 'pink', remote: true, updates: true, language: 'es' });
     await page.keyboard.press(`${mod}+w`);
     await expect(settings).toBeHidden();
 
     await page.keyboard.press(`${mod}+=`);
-    await expect(page.locator('#zoom-reset')).toHaveText('18');
+    await expect(page.locator('.p-zoom-reset')).toHaveText('18');
     await page.keyboard.press(`${mod}+-`);
     await page.keyboard.press(`${mod}+-`);
-    await expect(page.locator('#zoom-reset')).toHaveText('16');
+    await expect(page.locator('.p-zoom-reset')).toHaveText('16');
     await page.keyboard.press(`${mod}+0`);
-    await expect(page.locator('#zoom-reset')).toHaveText('17');
+    await expect(page.locator('.p-zoom-reset')).toHaveText('17');
     await page.keyboard.press(`${mod}+/`);
     await expect(page.locator('#shortcuts')).toBeVisible();
     await expect(page.locator('#shortcut-grid section')).toHaveCount(5);
@@ -270,15 +270,15 @@ test.describe('G9 settings', () => {
 
 test('G10 focus mode and the status bar', async ({ app, page }) => {
   await app.open('/docs/count.md', 'one two three four');
-  await expect(page.locator('#stat-words')).toHaveText('4 words');
-  await expect(page.locator('#stat-minutes')).toHaveText('1 min read');
-  await expect(page.locator('#stat-progress')).toHaveText(/\d+%/);
-  await expect(page.locator('#mode-label')).toHaveText('READING');
+  await expect(page.locator('.p-stat-words')).toHaveText('4 words');
+  await expect(page.locator('.p-stat-minutes')).toHaveText('1 min read');
+  await expect(page.locator('.p-stat-progress')).toHaveText(/\d+%/);
+  await expect(page.locator('.p-mode-label')).toHaveText('READING');
   await page.keyboard.press(`${mod}+Shift+f`);
   await expect(page.locator('#app')).toHaveClass(/focus/);
-  await expect(page.locator('#status')).toBeHidden();
+  await expect(page.locator('.p-status')).toBeHidden();
   await page.keyboard.press(`${mod}+Shift+f`);
-  await expect(page.locator('#status')).toBeVisible();
+  await expect(page.locator('.p-status')).toBeVisible();
 });
 
 test.describe('G11 window', () => {
@@ -363,7 +363,7 @@ test.describe('code review round 3', () => {
       window.mdlite.workbench.reload(window.mdlite.workbench.tab, { ask: false });
     });
     await page.keyboard.press(`${mod}+z`);
-    await page.locator('#formatbar [data-format="undo"]').click({ force: true });
+    await page.locator('.p-formatbar [data-format="undo"]').click({ force: true });
     expect(await app.editorText()).toBe('alpha typed');
     await page.evaluate(() => window.mdlite.platform.resume('read_document'));
     await expect.poll(() => app.editorText()).toBe('alpha');
@@ -372,7 +372,7 @@ test.describe('code review round 3', () => {
   test('#20 an image reference with %-escapes is decoded once', async ({ app, page }) => {
     await page.evaluate(() => window.mdlite.platform.writeFile('/docs/photo#1.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }));
     await app.open('/docs/pics.md', '![p](photo%231.png)\n');
-    await expect(page.locator('#doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/gif/);
+    await expect(page.locator('.p-doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/gif/);
   });
 
   test('#21 each tab keeps its editor scroll position', async ({ app, page }) => {
@@ -388,7 +388,7 @@ test.describe('code review round 3', () => {
     await app.open('/docs/short.md', 'short', { newTab: true });
     await page.keyboard.press(`${mod}+3`);
     await page.keyboard.press(`${mod}+PageUp`);
-    await expect(page.locator('#doc-title')).toHaveText('long');
+    await expect(page.locator('.p-doc-title')).toHaveText('long');
     await expect.poll(() => page.evaluate(() => window.mdlite.view.editor.view.scrollDOM.scrollTop)).toBeGreaterThan(1900);
   });
 
@@ -400,9 +400,9 @@ test.describe('code review round 3', () => {
     const marked = () => page.evaluate(() => [...(CSS.highlights.get('find') ?? [])][0]?.toString() ?? null);
     await expect.poll(marked).toBe('ABC');
     expect(await page.evaluate(() => [...CSS.highlights.get('find')][0].startOffset)).toBe(1);
-    await page.locator('#find-input').fill('nothing here');
+    await page.locator('.p-find-input').fill('nothing here');
     await page.keyboard.press('Enter');
-    await expect(page.locator('#find-status')).toHaveText('No results');
+    await expect(page.locator('.p-find-status')).toHaveText('No results');
     expect(await page.evaluate(() => CSS.highlights.has('find'))).toBe(false);
   });
 });
@@ -426,7 +426,7 @@ test.describe('code review round 4', () => {
 
   test('r4 #12 split scrolling started in one tab does not move the tab shown next', async ({ app, page }) => {
     await app.open('/docs/b.md', sections);
-    await page.evaluate(() => { document.querySelector('#reader').scrollTop = 1500; });
+    await page.evaluate(() => { document.querySelector('.p-reader').scrollTop = 1500; });
     await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.readerScroll)).toBe(1500);
     await app.open('/docs/a.md', sections, { newTab: true });
     await page.keyboard.press(`${mod}+4`);
@@ -442,8 +442,8 @@ test.describe('code review round 4', () => {
       scroller.scrollTop = 600;
     }));
     await frames(page);
-    await expect(page.locator('#doc-title')).toHaveText('b');
-    expect(await page.evaluate(() => document.querySelector('#reader').scrollTop)).toBe(1500);
+    await expect(page.locator('.p-doc-title')).toHaveText('b');
+    expect(await page.evaluate(() => document.querySelector('.p-reader').scrollTop)).toBe(1500);
   });
 
   test('r4 #13 the line at the top of a scrolled editor is the one shown there', async ({ app, page }) => {
@@ -480,12 +480,12 @@ test.describe('code review round 4', () => {
     await app.open('/docs/a.md', 'alpha beta');
     await page.keyboard.press(`${mod}+f`);
     await page.keyboard.type('alpha');
-    await page.locator('#doc p').click();
-    await expect(page.locator('#find-input')).not.toBeFocused();
+    await page.locator('.p-doc p').click();
+    await expect(page.locator('.p-find-input')).not.toBeFocused();
     await page.keyboard.press(`${mod}+f`);
-    await expect(page.locator('#find-input')).toBeFocused();
+    await expect(page.locator('.p-find-input')).toBeFocused();
     await page.keyboard.type('beta');
-    await expect(page.locator('#find-input')).toHaveValue('beta');
+    await expect(page.locator('.p-find-input')).toHaveValue('beta');
   });
 
   test('r4 #16 a new term and another tab each start from the first match', async ({ app, page }) => {
@@ -497,16 +497,16 @@ test.describe('code review round 4', () => {
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     await expect.poll(at).toBe(9);
-    await page.locator('#find-input').fill('blue');
+    await page.locator('.p-find-input').fill('blue');
     await page.keyboard.press('Enter');
     await expect.poll(at).toBe(4);
-    await page.locator('#find-input').fill('missing');
+    await page.locator('.p-find-input').fill('missing');
     await page.keyboard.press('Enter');
-    await page.locator('#find-input').fill('blue');
+    await page.locator('.p-find-input').fill('blue');
     await page.keyboard.press('Enter');
     await app.open('/docs/b.md', text, { newTab: true });
     await page.keyboard.press(`${mod}+f`);
-    await expect(page.locator('#find-status')).toHaveText('');
+    await expect(page.locator('.p-find-status')).toHaveText('');
     await page.keyboard.press('Enter');
     await expect.poll(at).toBe(4);
   });

@@ -38,9 +38,12 @@ export function createTauriPlatform() {
     confirm(text, okLabel, cancelLabel) { return dialog.confirm(text, { okLabel, cancelLabel }); },
     async message(text, title) { await dialog.message(text, { title }); },
     assetURL(path) { return convertFileSrc(path); },
-    onDrop(handler) {
-      current.onDragDropEvent((event) => {
-        if (event.payload.type === 'drop' && event.payload.paths?.length) handler(event.payload.paths);
+    /** Files dragged over the window: `over(point)`, `leave()`, `drop(paths, point)`, points as in the page. */
+    onDrop({ over, leave, drop }) {
+      current.onDragDropEvent(({ payload }) => {
+        if (payload.type === 'leave') { leave(); return; }
+        const point = { x: payload.position.x / window.devicePixelRatio, y: payload.position.y / window.devicePixelRatio };
+        if (payload.type === 'drop') drop(payload.paths, point); else over(point);
       });
     },
   };

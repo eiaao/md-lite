@@ -3,9 +3,12 @@
   import { t, setLanguage, resolveLanguage, currentLanguage } from '../i18n.svelte.js';
   import { accents, widths } from '../lib/prefs.svelte.js';
   import { titleOf } from '../lib/workbench.svelte.js';
+  import { isDark } from '../lib/view.svelte.js';
+  import { dropTargetAt } from '../lib/drop.js';
   import { welcome } from '../welcome.js';
   import Sidebar from './Sidebar.svelte';
   import Pane from './Pane.svelte';
+  import TabMenu from './TabMenu.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import ShortcutsDialog from './ShortcutsDialog.svelte';
   import PasteDialog from './PasteDialog.svelte';
@@ -13,16 +16,17 @@
 
   const repository = 'eiaao/md-lite';
   const wb = getContext('wb');
-  const view = getContext('view');
+  const view = $derived(wb.view);
   let settingsDialog = $state(), shortcutsDialog = $state(), pasteDialog = $state(), paste = $state();
   let pasteText = $state('');
+  let columns = $state();
 
   // ------------------------------------------------------------ preferences on screen
 
   $effect(() => {
     const values = wb.prefs.values;
     const root = document.documentElement;
-    root.dataset.theme = values.theme === 'system' ? (view.systemDark ? 'dark' : 'light') : values.theme;
+    root.dataset.theme = isDark(values.theme) ? 'dark' : 'light';
     root.style.setProperty('--accent', accents[values.accent]);
     root.style.setProperty('--font-size', `${values.fontSize}px`);
     root.style.setProperty('--column', widths[values.width]);
@@ -36,7 +40,7 @@
       for (const tab of wb.tabs) {
         if (tab.doc.origin !== 'welcome' || tab.doc.dirty || tab.doc.text === text) continue;
         tab.doc.text = text;
-        view.documentReplaced(tab);
+        wb.textReplaced(tab);
       }
     });
   });
@@ -76,7 +80,7 @@
   }
 
   function toggleSidebar() {
-    if (view.focusMode) { view.focusMode = false; wb.act(wb.prefs.update({ sidebar: true })); }
+    if (wb.focusMode) { wb.focusMode = false; wb.act(wb.prefs.update({ sidebar: true })); }
     else wb.act(wb.prefs.update({ sidebar: !wb.prefs.values.sidebar }));
   }
 
@@ -114,6 +118,9 @@
     }
   }
 
+  /** Moves the shown tab beside the other pane's, or opens the second pane with it. */
+  const toSide = (side) => wb.moveTab(wb.tab, { side });
+
   const actions = {
     openDialog: () => wb.act(openDialog()),
     openFolder: () => wb.act(openFolder()),
@@ -150,16 +157,21 @@
     if (event.altKey) {
       if (key === 'arrowup') return run(() => view.navigateRelative(-1));
       if (key === 'arrowdown') return run(() => view.navigateRelative(1));
+      if (key === 'arrowleft') return run(() => toSide('left'));
+      if (key === 'arrowright') return run(() => toSide('right'));
+      if (key === 'n') return run(() => wb.act(wb.moveToWindow(wb.tab)));
+      if (key === 'w') return run(() => wb.closePane(wb.pane));
       const altFormats = { 1: 'heading1', 2: 'heading2', 3: 'heading3', 0: 'paragraph', t: 'table' };
       const code = event.code.replace(/^(Digit|Key)/, '').toLowerCase();
       if (mode === 'read' && altFormats[code]) return run(() => view.format(altFormats[code]));
       return;
     }
     if (event.shiftKey) {
+      if (key === 'n') return run(() => wb.act(wb.newWindow()));
       if (key === 's') return run(() => wb.act(wb.saveAs()));
       if (key === 'o') return run(actions.openFolder);
       if (key === 'v') return run(openPaste);
-      if (key === 'f') return run(() => { view.focusMode = !view.focusMode; });
+      if (key === 'f') return run(() => { wb.focusMode = !wb.focusMode; });
       if (mode === 'read') {
         const shiftFormats = { x: 'strikethrough', k: 'code', 7: 'bulletList', 9: 'numberedList', l: 'taskList', m: 'codeBlock' };
         const code = event.code.replace(/^(Digit|Key)/, '').toLowerCase();
@@ -202,6 +214,20 @@
     }
   }
 
+  function dragDivider(event) {
+    const box = columns.getBoundingClientRect();
+    const target = event.target;
+    target.setPointerCapture(event.pointerId);
+    let ratio = wb.prefs.values.paneRatio;
+    const move = (e) => {
+      ratio = Math.min(0.78, Math.max(0.22, (e.clientX - box.left) / box.width));
+      columns.style.setProperty('--pane-ratio', ratio);
+    };
+    const up = () => { target.removeEventListener('pointermove', move); wb.act(wb.prefs.update({ paneRatio: ratio })); };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', up, { once: true });
+  }
+
   onMount(() => {
     window.addEventListener('keydown', guard, true);
     // The window itself never scrolls; only the panes do.
@@ -209,7 +235,21 @@
     window.addEventListener('scroll', pin);
     window.addEventListener('focus', () => { if (wb.workspace) wb.act(wb.refreshWorkspace()); });
     // While the window closes a drop is refused like any other input; it would miss the session.
-    wb.platform.onDrop((paths) => { if (!wb.frozen) wb.act(wb.openPaths(paths)); });
+    wb.platform.onDrop({
+      over: ({ x, y }) => { wb.dropTarget = dropTargetAt(wb, x, y); },
+      leave: () => { wb.dropTarget = null; },
+      drop: (paths, point) => {
+        wb.dropTarget = null;
+        if (!wb.frozen) wb.act(wb.openPaths(paths, dropTargetAt(wb, point.x, point.y) ?? undefined));
+      },
+    });
+    // A tab dragged over from another window. Nothing says when it left, so the mark goes by itself.
+    let fade;
+    wb.act(wb.platform.listen('tab-over', ({ payload }) => {
+      wb.dropTarget = { pane: dropTargetAt(wb, payload.x, payload.y)?.pane ?? wb.pane };
+      clearTimeout(fade);
+      fade = setTimeout(() => { wb.dropTarget = null; }, 400);
+    }));
     wb.act((async () => {
       await wb.init();
       const values = wb.prefs.values;
@@ -221,10 +261,16 @@
 
 <svelte:document onkeydown={keydown} />
 
-<div id="app" class:no-sidebar={!wb.prefs.values.sidebar || view.focusMode} class:focus={view.focusMode}>
+<div id="app" class:no-sidebar={!wb.prefs.values.sidebar || wb.focusMode} class:focus={wb.focusMode}>
   <Sidebar {actions} />
-  <Pane pane={wb.pane} {actions} />
+  <div id="columns" class:two={wb.panes.length === 2} bind:this={columns} style:--pane-ratio={wb.prefs.values.paneRatio}>
+    {#each wb.panes as pane (pane.id)}
+      <Pane {pane} {actions} />
+    {/each}
+    {#if wb.panes.length === 2}<div id="pane-divider" role="separator" onpointerdown={dragDivider}></div>{/if}
+  </div>
 </div>
+<TabMenu />
 
 <SettingsDialog bind:dialog={settingsDialog} openShortcuts={() => showDialog(shortcutsDialog)} checkUpdates={(user) => wb.act(checkForUpdates(user))} />
 <ShortcutsDialog bind:dialog={shortcutsDialog} />

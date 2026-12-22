@@ -1,5 +1,5 @@
 // The window's layout: panes of tabs, one document per tab (contract.md §4, §5, §8).
-// Phase 0 shows a single pane, but the layout is already a list of panes.
+// A window shows one pane, or two side by side. Tabs move between panes and between windows.
 
 import { SvelteSet } from 'svelte/reactivity';
 import { Document } from './document.svelte.js';
@@ -7,6 +7,7 @@ import { Prefs, Recent } from './prefs.svelte.js';
 import { t, currentLanguage } from '../i18n.svelte.js';
 import { welcome } from '../welcome.js';
 import { allowedMode, extensionOf, fileName } from './fileTypes.js';
+import { dropTargetAt } from './drop.js';
 
 export class Tab {
   mode = $state('read');
@@ -20,8 +21,12 @@ export class Tab {
   followsEnd = true;
   /** The editor state while the tab is not on screen (it keeps the undo history). */
   editorState = null;
+  /** The same as it came from another window, until the tab is shown here. */
+  savedEditor = null;
   /** The document position at the top of the editor while the tab is not on screen. */
   editorScroll = 0;
+  /** What was being read when the tab left the screen, and the pane's width: the next may differ. */
+  readingPlace = null;
 
   constructor(doc, { mode = 'read', remote = false, scroll = 0 } = {}) {
     this.doc = doc;
@@ -45,6 +50,8 @@ export class Pane {
   tabs = $state([]);
   selected = $state(null);
   id = crypto.randomUUID();
+  /** The pane on screen (editor and reader); absent in model tests. */
+  view = null;
 }
 
 const stem = (path) => fileName(path).replace(/(?<=.)\.[^.]+$/, '');
@@ -63,6 +70,12 @@ export function reusable(tab) {
   const { doc } = tab;
   return !doc.dirty && !doc.frozen && (doc.origin === 'welcome' || doc.origin === 'blank' || doc.origin === 'note');
 }
+
+/** An empty tab that only kept a pane from being empty. */
+const isPlaceholder = (tab) => (tab.doc.origin === 'welcome' || tab.doc.origin === 'blank') && reusable(tab);
+
+/** What a tab takes to another window besides its document. */
+const VIEW_FIELDS = ['mode', 'lastEditMode', 'remote', 'readerScroll', 'followsEnd', 'editorScroll', 'readingPlace'];
 
 /** The file name offered by Save As and used for recovered drafts. */
 export function suggestedName(doc) {
@@ -93,8 +106,12 @@ export class Workbench {
   frozen = $state(false);
   ready = $state(false);
   message = $state(null);
-  /** The on-screen view of the focused pane (editor and reader); absent in model tests. */
-  view = null;
+  /** Hides the sidebar, the other pane and the bars. */
+  focusMode = $state(false);
+  /** The window stays above other applications. */
+  floating = $state(false);
+  /** Where a tab or file being dragged would land (drop.js); null when nothing is over the window. */
+  dropTarget = $state.raw(null);
   seq = 0;
   /** Untitled documents answered "Don't save" during a quit that may still be called off. */
   pendingDiscards = new Set();
@@ -109,12 +126,15 @@ export class Workbench {
   /** Close and quit events are handled one at a time, each to its end. */
   #lifecycle = Promise.resolve();
 
-  constructor(platform) {
+  #createView;
+
+  constructor(platform, { createView = () => null } = {}) {
+    this.#createView = createView;
     this.platform = platform;
     this.windowLabel = platform.windowLabel;
     this.prefs = new Prefs(platform);
     this.recent = new Recent();
-    this.panes = [new Pane()];
+    this.panes = [this.#makePane()];
     this.#started = new Promise((resolve) => { this.#start = resolve; });
   }
 
@@ -128,7 +148,15 @@ export class Workbench {
   /** Entry point for user actions: a failure becomes a visible message. */
   act(promise) { promise.catch(this.notify); }
 
+  #makePane() {
+    const pane = new Pane();
+    pane.view = this.#createView(this);
+    return pane;
+  }
+
   get pane() { return this.panes[this.focusedPane]; }
+  /** The focused pane's view. */
+  get view() { return this.pane.view; }
   get tab() { return this.pane.selected; }
   get doc() { return this.pane.selected?.doc; }
   get tabs() { return this.panes.flatMap((pane) => pane.tabs); }
@@ -138,7 +166,7 @@ export class Workbench {
   makeTab({ mode, remote, scroll, ...fields }) {
     const doc = new Document({
       platform: this.platform, windowLabel: this.windowLabel, notify: this.notify,
-      onReplace: (replaced) => this.view?.documentReplaced(this.tabs.find((tab) => tab.doc === replaced)),
+      onReplace: (replaced) => this.textReplaced(this.tabs.find((tab) => tab.doc === replaced)),
       ...fields,
     });
     // A file that finishes opening while the window closes is frozen with the rest.
@@ -148,6 +176,15 @@ export class Workbench {
 
   welcomeTab() { return this.makeTab({ origin: 'welcome', text: welcome[currentLanguage()] }); }
 
+  textReplaced(tab) { this.paneOf(tab).view?.documentReplaced(tab); }
+
+  focusPane(pane) {
+    const index = this.panes.indexOf(pane);
+    if (index === this.focusedPane) return;
+    this.focusedPane = index;
+    this.reportLayout();
+  }
+
   select(tab) {
     const pane = this.paneOf(tab);
     pane.selected = tab;
@@ -155,19 +192,167 @@ export class Workbench {
     this.reportLayout();
   }
 
-  /** Shows a tab in the focused pane, in place of a reusable one unless a new tab is asked for. */
-  place(tab, { newTab = false } = {}) {
-    const pane = this.pane;
-    const current = pane.selected;
-    if (!newTab && current && reusable(current)) {
-      pane.tabs[pane.tabs.indexOf(current)] = tab;
+  /**
+   * The pane on `side`, added when there is only one; without a side, `pane` itself, or the one
+   * that is left if it was closed meanwhile.
+   */
+  #paneFor(pane, side) {
+    if (!side) return this.panes.includes(pane) ? pane : this.panes[0];
+    if (this.panes.length === 1) {
+      const pane = this.#makePane();
+      this.panes = side === 'left' ? [pane, ...this.panes] : [...this.panes, pane];
+    }
+    return side === 'left' ? this.panes[0] : this.panes[1];
+  }
+
+  #insert(tab, pane, before) {
+    const index = pane.tabs.indexOf(before);
+    pane.tabs.splice(index < 0 ? pane.tabs.length : index, 0, tab);
+  }
+
+  /**
+   * Shows a new tab in `pane`, or beside it on `side`, in place of a reusable tab unless a new tab
+   * or a position (`before` a tab; null for the end) is asked for.
+   */
+  place(tab, { newTab = false, pane = this.pane, side = null, before } = {}) {
+    const target = this.#paneFor(pane, side);
+    const current = target.selected;
+    if (!newTab && before === undefined && current && reusable(current)) {
+      target.tabs[target.tabs.indexOf(current)] = tab;
       this.act(current.doc.close());
     } else {
-      pane.tabs.push(tab);
+      this.#insert(tab, target, before);
     }
-    pane.selected = tab;
-    this.reportLayout();
+    this.select(tab);
     return tab;
+  }
+
+  /**
+   * Moves a tab to `pane`, or beside it on `side`; `before` as in `place`. Without a position a
+   * tab already in that pane stays where it is.
+   */
+  moveTab(tab, { pane, side = null, before }) {
+    if (this.frozen) return;
+    const source = this.paneOf(tab);
+    if (side && this.panes.length === 1 && source.tabs.length === 1) return;
+    const target = this.#paneFor(pane, side);
+    if (before === tab || (source === target && before === undefined)) { this.select(tab); return; }
+    if (source === target) source.tabs.splice(source.tabs.indexOf(tab), 1);
+    else this.#takeOut(tab);
+    const [first] = target.tabs;
+    this.#insert(tab, target, before);
+    if (source !== target && first && isPlaceholder(first)) this.#dropPlaceholder(target);
+    this.select(tab);
+  }
+
+  #dropPlaceholder(pane) {
+    const [placeholder] = pane.tabs.splice(0, 1);
+    this.act(placeholder.doc.close());
+  }
+
+  /** Takes a tab out of its pane, which shows the tab next to it, or goes when it was the last one. */
+  #takeOut(tab) {
+    const pane = this.paneOf(tab);
+    if (pane.view?.shown === tab) pane.view.leave();
+    const index = pane.tabs.indexOf(tab);
+    pane.tabs.splice(index, 1);
+    if (!pane.tabs.length && this.panes.length === 2) {
+      this.panes = this.panes.filter((item) => item !== pane);
+      this.focusedPane = 0;
+      return;
+    }
+    if (!pane.tabs.length) {
+      // The only window keeps an empty page; any other closes, as its last tab is gone.
+      pane.tabs.push(this.welcomeTab());
+      this.act(this.invoke('close_extra_window', { windowLabel: this.windowLabel }));
+    }
+    // The user may have gone to another tab while this one was saving; that choice stays.
+    if (pane.selected === tab) pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
+  }
+
+  // ------------------------------------------------------------ windows
+
+  /** A new window with this one's folder. */
+  newWindow() { return this.invoke('open_window', { workspace: this.workspace }); }
+
+  async setFloating(floating) {
+    await this.invoke('set_floating', { windowLabel: this.windowLabel, floating });
+    this.floating = floating;
+  }
+
+  /**
+   * Moves a tab to another window, or to a new one, with its unsaved text, undo history and place.
+   * The tab leaves this window only when it is in place there.
+   */
+  moveToWindow(tab, { toLabel = null, at = null } = {}) {
+    return this.#operate(async () => {
+      const { doc } = tab;
+      // Alone in its window a tab has nothing to be separated from.
+      if (doc.frozen || (!toLabel && this.tabs.length < 2)) return;
+      doc.hold();
+      let moved = false;
+      try {
+        await doc.moveTo((content) => {
+          const { view: shownBy } = this.paneOf(tab);
+          const savedEditor = shownBy ? shownBy.pack(tab) : tab.savedEditor;
+          const view = Object.fromEntries(VIEW_FIELDS.map((field) => [field, tab[field]]));
+          return this.invoke('move_tab', {
+            toLabel, workspace: this.workspace,
+            payload: { ...content, fromLabel: this.windowLabel, view: { ...view, savedEditor }, collapsed: [...tab.collapsed], at },
+          });
+        });
+        moved = true;
+      } finally {
+        if (!moved) doc.release();
+      }
+      this.#takeOut(tab);
+      this.reportLayout();
+      if (doc.path) await this.invoke('unwatch', { path: doc.path, windowLabel: this.windowLabel });
+    });
+  }
+
+  /** Takes over a tab sent by `moveToWindow` in another window. It stays held until it is on screen. */
+  async #receive({ docId, tabId, text, moved, fromLabel, view, collapsed }) {
+    const tab = this.makeTab({ docId, tabId, text, moved });
+    Object.assign(tab, view);
+    for (const index of collapsed) tab.collapsed.add(index);
+    tab.doc.hold();
+    const { path, key } = tab.doc;
+    if (!path) return tab;
+    await this.invoke('watch', { path, windowLabel: this.windowLabel });
+    try {
+      await this.invoke('transfer_owner', { key, fromLabel, toLabel: this.windowLabel, tabId });
+    } catch (error) {
+      await this.invoke('unwatch', { path, windowLabel: this.windowLabel });
+      throw error;
+    }
+    return tab;
+  }
+
+  /** The tab is here for good: its recovery record names this window, and the file is looked at again. */
+  #settled({ doc }) {
+    if (this.frozen) doc.freeze();
+    doc.release();
+    if (doc.dirty) this.act(doc.writeRecovery());
+    // A change on disk during the move was heard by neither window.
+    if (doc.path) this.act(this.invoke('stat_document', { path: doc.path }).then((baseline) => doc.externalChange(baseline)));
+  }
+
+  #adopt({ id, payload }) {
+    return this.#operate(async () => {
+      await this.#started;
+      let error = null;
+      try {
+        // Its answer to a close or quit is already given, without this tab.
+        if (this.frozen) throw new Error(t('La ventana se está cerrando.'));
+        const tab = await this.#receive(payload);
+        this.place(tab, { pane: payload.at ? dropTargetAt(this, payload.at.x, payload.at.y)?.pane : undefined });
+        this.#settled(tab);
+      } catch (failure) {
+        error = failure.message;
+      }
+      await this.invoke('adopt_reply', { id, error });
+    });
   }
 
   newTab() { return this.place(this.welcomeTab(), { newTab: true }); }
@@ -205,7 +390,7 @@ export class Workbench {
         const tab = this.tabs.find((item) => item.tabId === claim.tabId);
         if (tab) this.select(tab);
       } else {
-        await this.invoke('focus_window', { windowLabel: claim.windowLabel });
+        await this.invoke('focus_window', { windowLabel: claim.windowLabel, tabId: claim.tabId });
       }
       return null;
     }
@@ -230,20 +415,27 @@ export class Workbench {
 
   /** Every open goes through one chain (see openPaths): close and quit wait for it. */
   openPath(path, options) {
-    return this.#enqueueOpen(() => this.#openOne(path, options));
+    // The pane it was asked for in, wherever the focus is when the file has been read.
+    const at = { pane: this.pane, ...options };
+    return this.#enqueueOpen(() => this.#openOne(path, at));
   }
 
-  async #openOne(path, { newTab = false } = {}) {
+  /** `dropped`: a file already open in this window moves to where it was dropped. */
+  async #openOne(path, { newTab = false, pane, side, before, dropped = false } = {}) {
     // A tab on its way out still owns its file; only what is left after that can be shown.
     await this.#operationsDone();
     if (await this.invoke('is_dir', { path })) { await this.setWorkspace(path); return; }
     const existing = this.tabs.find((tab) => tab.doc.path === path);
-    if (existing) { this.select(existing); return; }
+    if (existing) {
+      if (dropped) this.moveTab(existing, { pane, side, before });
+      else this.select(existing);
+      return;
+    }
     const tabId = crypto.randomUUID();
     const loaded = await this.#load(path, tabId);
     if (!loaded) return;
     const { text, lineEnding, baseline } = loaded.result;
-    this.place(this.makeTab({ origin: 'file', text, path, key: loaded.key, baseline, lineEnding, tabId }), { newTab });
+    this.place(this.makeTab({ origin: 'file', text, path, key: loaded.key, baseline, lineEnding, tabId }), { newTab, pane, side, before });
     await this.#install(path, loaded);
   }
 
@@ -275,7 +467,8 @@ export class Workbench {
     await tab.doc.saveAs(path);
     tab.fitMode();
     // Relative images now resolve against the new folder.
-    if (tab === this.tab) this.view?.kindChanged();
+    const { view } = this.paneOf(tab);
+    if (view?.shown === tab) view.kindChanged();
     this.reportLayout();
     return true;
   }
@@ -312,13 +505,14 @@ export class Workbench {
     return !doc.dirty;
   }
 
-  /** Closes a tab after saving or asking. The last tab gives way to the welcome page. */
+  /** Closes a tab after saving or asking. The last one of a pane closes the pane. */
   closeTab(tab = this.tab) { return this.#operate(() => this.#closeTab(tab)); }
 
   async #closeTab(tab) {
     // Frozen: already closing, or the window is closing.
     if (tab.doc.frozen) return false;
-    this.paneOf(tab).selected = tab;
+    // What is saved or asked about is on screen; closing any other tab leaves the shown one alone.
+    if (tab.doc.dirty) this.select(tab);
     // From Ctrl+W on, the text is what gets saved or thrown away; nothing typed after it is lost.
     tab.doc.hold();
     let closed = false;
@@ -329,13 +523,7 @@ export class Workbench {
     } finally {
       if (!closed) tab.doc.release();
     }
-    // Looked up again: the tab may have moved to the other pane meanwhile.
-    const pane = this.paneOf(tab);
-    const index = pane.tabs.indexOf(tab);
-    pane.tabs.splice(index, 1);
-    if (!pane.tabs.length) pane.tabs.push(this.welcomeTab());
-    // The user may have gone to another tab while this one was saving; that choice stays.
-    if (pane.selected === tab) pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
+    this.#takeOut(tab);
     this.reportLayout();
     return true;
   }
@@ -344,19 +532,16 @@ export class Workbench {
   closePane(pane) {
     const other = this.panes.find((item) => item !== pane);
     if (this.panes.length !== 2) return;
+    pane.view?.leave();
     const selected = pane.selected;
-    const placeholder = (tab) => (tab.doc.origin === 'welcome' || tab.doc.origin === 'blank') && reusable(tab);
-    const moving = pane.tabs.filter((tab) => !placeholder(tab));
+    const moving = pane.tabs.filter((tab) => !isPlaceholder(tab));
     for (const tab of pane.tabs) if (!moving.includes(tab)) this.act(tab.doc.close());
     other.tabs.push(...moving);
-    if (other.tabs.length > 1 && placeholder(other.tabs[0])) {
-      const [dropped] = other.tabs.splice(0, 1);
-      if (other.selected === dropped) other.selected = other.tabs[0];
-      this.act(dropped.doc.close());
-    }
+    if (other.tabs.length > 1 && isPlaceholder(other.tabs[0])) this.#dropPlaceholder(other);
     this.panes = this.panes.filter((item) => item !== pane);
     this.focusedPane = 0;
-    other.selected = moving.includes(selected) ? selected : other.selected;
+    if (moving.includes(selected)) other.selected = selected;
+    else if (!other.tabs.includes(other.selected)) [other.selected] = other.tabs;
     this.reportLayout();
   }
 
@@ -461,6 +646,11 @@ export class Workbench {
       const tab = this.tabs.find((item) => item.doc.path === event.payload.path);
       return tab?.doc.externalChange(event.payload.baseline);
     }));
+    await this.platform.listen('show-tab', this.#whenReady((event) => {
+      const tab = this.tabs.find((item) => item.tabId === event.payload.tabId);
+      if (tab) this.select(tab);
+    }));
+    await this.platform.listen('adopt-tab', (event) => this.act(this.#adopt(event.payload)));
     const init = await this.invoke('get_window_init', { windowLabel: this.windowLabel });
     // The start's own paths come before anything handed over while the tabs are restored.
     const startOpens = this.openPaths(init.pendingOpens);
@@ -470,7 +660,7 @@ export class Workbench {
     const records = new Map(init.recovery.map((entry) => [entry.record.tabId, entry]));
     const panes = [];
     for (const saved of init.snapshot?.panes ?? []) {
-      const pane = new Pane();
+      const pane = this.#makePane();
       for (const ref of saved.tabs) {
         const entry = records.get(ref.tabId);
         records.delete(ref.tabId);
@@ -480,7 +670,17 @@ export class Workbench {
       pane.selected = pane.tabs.find((tab) => tab.tabId === saved.selected) ?? pane.tabs[0] ?? null;
       if (pane.tabs.length) panes.push(pane);
     }
-    if (!panes.length) panes.push(new Pane());
+    if (!panes.length) panes.push(this.#makePane());
+    let adopted = null;
+    if (init.adopt) {
+      try {
+        adopted = await this.#receive(init.adopt.payload);
+        panes[0].tabs.push(adopted);
+        panes[0].selected = adopted;
+      } catch (error) {
+        await this.invoke('adopt_reply', { id: init.adopt.id, error: error.message });
+      }
+    }
     for (const entry of records.values()) {
       const tab = await this.#restoreOne(null, entry);
       panes[0].tabs.push(tab);
@@ -496,18 +696,22 @@ export class Workbench {
     this.ready = true;
     this.reportLayout();
     this.#start();
+    if (adopted) {
+      this.#settled(adopted);
+      await this.invoke('adopt_reply', { id: init.adopt.id, error: null });
+    }
     await startOpens;
   }
 
   /**
-   * Paths handed over at start, by a second instance, dropped, or kept while a quit was called
-   * off. One that cannot be opened is reported and the others still open.
+   * Paths handed over at start, by a second instance, dropped (`target` says where), or kept while
+   * a quit was called off. One that cannot be opened is reported and the others still open.
    */
-  openPaths(paths) {
+  openPaths(paths, target) {
     return this.#enqueueOpen(async () => {
       for (const path of paths) {
         try {
-          await this.#openOne(path);
+          await this.#openOne(path, { ...target, dropped: !!target });
         } catch (error) {
           this.notify(openError(path, error));
         }

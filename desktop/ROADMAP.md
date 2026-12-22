@@ -11,7 +11,7 @@
 | 期 | 内容 | 状态 |
 |---|---|---|
 | 0 | 每窗口文档模型、Rust 服务层、Svelte 重写、测试 | 已实现；Windows 上 T1–T8、重启、查找、裸域名渲染已通过，仓库所有者已用单 exe 验收。未测：安装程序、双击打开 |
-| 1 | 多窗口、双窗格、更多文件类型 | 进行中：1.5–1.8 已完成，1.1–1.4、1.9 未开始 |
+| 1 | 多窗口、双窗格、更多文件类型 | 已实现，仓库所有者已在 Windows 上验收（1.1–1.9） |
 | 2 | 本仓库对 macOS 版的改动（中文、右侧大纲、Git 等） | 未开始 |
 | 3 | 上游其余功能（网页、终端、演示、数学公式、更新等） | 未开始 |
 
@@ -38,8 +38,6 @@ npx playwright install chromium
 | `npx tauri build` | 安装包，输出在 `src-tauri\target\release\bundle\nsis\` |
 
 7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
-
-调试版里打开第二个窗口：在开发者工具运行 `window.__TAURI_INTERNALS__.invoke('dev_open_second_window')`。
 
 ## 工作规则
 
@@ -83,11 +81,24 @@ npx playwright install chromium
 - 打开对话框可多选，不按类型过滤；另存为沿用原扩展名。
 - 安装程序只把 `.md` 类设为默认打开，其他类型只出现在“打开方式”里（`src-tauri/open-with.nsh`，扩展名清单要与 `fileTypes.js` 一致）。
 
+### 1.1–1.4、1.9 行为清单（已完成）
+
+- Ctrl+Shift+N 新建窗口，沿用当前工作文件夹，位置比原窗口错开一点。
+- Ctrl+Alt+N 或标签右键菜单把标签移到新窗口，未保存的文字、撤销历史、模式和阅读位置都保留。窗口里只有一个标签时不可用。
+- Ctrl+Alt+←/→ 把标签移到左右窗格，没有第二个窗格时新建。最后一个标签离开后窗格关闭。
+- Ctrl+Alt+W 或标签栏末尾的按钮关闭窗格，标签并入另一个窗格。
+- 标签、左栏文件、从资源管理器拖入的文件：拖到正文左右 30% 在旁边打开，中间作为标签打开；拖到标签栏上插在该标签之前。已有两个窗格时不再分左右。松手前显示落点，Esc 取消。
+- 标签可以拖到另一个 MD Lite 窗口，加入那里的窗格；拖到窗口外的其他地方不做任何事。
+- 工具栏图钉让窗口置顶，不跨次保存（与 macOS 相同）。
+- 关闭窗口的最后一个标签：还有别的窗口时，窗口随之关闭；只剩这一个窗口时显示欢迎页。
+- 重启后恢复所有窗口、窗格、标签、选中项和焦点。窗口大小和位置不恢复。
+- 已在另一个窗口打开的文件，会切到那个窗口的那个标签。
+
 实现要点：
-- 跨窗口移动标签：编辑器状态用 `serializeState` / `restoreState`（`src/editor.js`），归属用 `transfer_owner`。**目标窗口确认安装后，源窗口才移除标签**；转移要进入该文档的操作链。
-- 标签拖动用指针事件，不用 HTML5 拖放，否则会和 Tauri 的原生文件拖放冲突。
+- 每个窗格有自己的 `PaneView`（`pane.view`），`workbench.view` 是当前窗格的。窗格内的元素用 `p-` 开头的 class，不用 id。查找高亮名 `find` 由所有窗格共用，各自增删自己的范围。
+- 编辑器状态会换到另一个窗格的编辑器里，所以文字变化按文档找窗格，不能依赖创建它的那个 `PaneView`。
+- 标签拖动用指针事件（`src/lib/drag.js`），不用 HTML5 拖放，否则会和 Tauri 的原生文件拖放冲突。落点统一由 `src/lib/drop.js` 计算。
 - `origin`（来源）和 `kind`（类型）是两个字段，不要合并。
-- 双窗格同时显示两份文档，而 `PaneView` 现在按单窗格写（`src/lib/view.svelte.js`），查找高亮名 `find` 也是全局的，都需要按窗格分开。
 
 ## 第 2 期：本仓库对 macOS 版的改动
 
@@ -152,6 +163,8 @@ npx playwright install chromium
 | ⇧⌘R 运行 | Ctrl+Shift+R 现在被拦截，防止页面刷新（T7） |
 | ⌃⌘ 与 ⌥⌘ 组合 | 两者都容易落到 Ctrl+Alt；Ctrl+Alt 在部分键盘布局上等于 AltGr，会影响输入字符 |
 
+第 1 期已定：⌃⌘←/→、⌃⌘N、⌥⌘W 分别用 Ctrl+Alt+←/→、Ctrl+Alt+N、Ctrl+Alt+W。WebView2 把 AltGr 单独上报，不算 Ctrl+Alt，所以不影响输入字符（根据 Chromium 的行为推断，没有在这类键盘布局上实测）；在这些布局上快捷键可能不起作用，可以改用标签右键菜单。
+
 ## 接口约定
 
 ### 分工
@@ -172,6 +185,13 @@ npx playwright install chromium
 - 成功后 `commit_open`，失败或过期 `cancel_open`；`requestId` 不符返回 `stale`。
 - `release` 关闭时释放，归属不符则忽略。`transfer_owner` 供跨窗口移动，归属不符返回 `stale`。
 - 路径键：已存在的文件用文件身份，不存在的用“规范化父目录 + 文件名”。`\\?\C:\` 与 `C:\`、`\\?\UNC\…` 与 `\\…` 视为同一路径。前端只透传 `key`。
+
+- **跨窗口移动标签**：`move_tab(toLabel, workspace, payload)` 把标签发给目标窗口（`toLabel` 为空则新建窗口），等目标用 `adopt_reply(id, error)` 答复后才返回。
+  1. 源窗口 `hold` 文档，在该文档的操作链里发送，期间不会有保存或重载。
+  2. 目标窗口收到 `adopt-tab`（新窗口在 `get_window_init` 的 `adopt` 里），先 `watch`，再 `transfer_owner`，然后显示标签并答复。
+  3. 源窗口收到成功才移除标签。失败、目标正在关闭或消失时，标签原样留在源窗口。
+  4. 目标窗口随后重写恢复记录，并核对一次磁盘，补上移动期间的外部修改。
+- 退出流程开始后不再新建窗口（`busy`）。
 
 ### §2 读写（`disk.rs`、`watch.rs`）
 
@@ -224,7 +244,9 @@ npx playwright install chromium
 
 - `resolve_asset(docPath, src)`：前端原样传入引用，由 Rust 去掉 `?`、`#` 并解码一次，只处理图片。
 - 正文里的本地 Markdown 链接由前端解析（`src/lib/paths.js`）。
-- `open_external`、`reveal_in_folder`、`open_with_system`、`set_title`、`focus_window`、`app_version`。
+- `open_external`、`reveal_in_folder`、`open_with_system`、`set_title`、`focus_window`（同时通过 `show-tab` 选中标签）、`app_version`。
+- `open_window(workspace)`、`set_floating`、`close_extra_window`（不是唯一窗口时关闭）。
+- `window_under_pointer`：指针下的另一个 MD Lite 窗口和其中的坐标，同时向它发 `tab-over` 以显示落点。Windows 用 `WindowFromPoint`，会考虑遮挡。
 
 ### §8 前端文档模型（`document.svelte.js`、`workbench.svelte.js`）
 
@@ -247,7 +269,10 @@ npx playwright install chromium
 - **大文件**：打开、切到阅读模式、分屏里停止输入时，仍会渲染全文并卡顿。
 - 编辑模式的大纲：脚注里的标题，以及与 `<h1>` 标签隔了空行的标题，可能与阅读模式不一致。
 
+- 标题文字恰好是 DOM 属性名时（例如 `Links`、`Images`、`Part`），净化会去掉它的 id，指向它的页内链接不跳转。第 0 期就有。
+
 少见，暂不处理：
+- Linux：跨窗口拖标签时不考虑窗口遮挡；Wayland 上取不到指针位置，不能跨窗口拖。
 - Linux 上，代码和文本类文件没有登记到“打开方式”。
 - UTF-16 日志（例如 PowerShell 5.1 用 `>` 生成的）按非文本拒绝，与 macOS 相同。
 - 网络盘写入很慢时，恢复记录要排队，崩溃可能丢失超过 5 秒的编辑。

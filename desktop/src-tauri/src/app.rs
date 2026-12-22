@@ -6,10 +6,13 @@ use crate::recovery::RecoveryEntry;
 use crate::services::{self, DataLock, FileSink, Services};
 use crate::session::{assign_recovery, Debouncer, Snapshot, SESSION_DELAY};
 use crate::watch::Watcher;
+use serde::Serialize;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, Window, WindowEvent};
+use tauri::async_runtime::{channel, Receiver, Sender};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
 pub const TITLE: &str = "MD Lite CN";
@@ -21,6 +24,7 @@ pub struct AppState {
     pub watcher: Watcher,
     /// What each startup window receives from `get_window_init`, taken once.
     pub init: Mutex<InitShares>,
+    pub moves: Moves,
     /// Every record `take_recovery` classified at startup.
     pub recovery: Vec<RecoveryEntry>,
     _lock: DataLock,
@@ -30,6 +34,41 @@ pub struct AppState {
 pub struct InitShares {
     pub snapshots: HashMap<String, Snapshot>,
     pub recovery: HashMap<String, Vec<RecoveryEntry>>,
+    pub adopt: HashMap<String, Adoption>,
+}
+
+/// A tab on its way to another window (`adopt-tab`, or `adopt` in a new window's init).
+#[derive(Debug, Clone, Serialize)]
+pub struct Adoption {
+    pub id: String,
+    pub payload: Value,
+}
+
+pub type Moved = Result<(), String>;
+
+/// Tabs on their way: who takes them and who waits for the answer. A window that goes away takes
+/// its senders with it, which tells the waiting side.
+#[derive(Default)]
+pub struct Moves(Mutex<HashMap<String, (String, Sender<Moved>)>>);
+
+impl Moves {
+    pub fn begin(&self, to: &str) -> (String, Receiver<Moved>) {
+        let id = uuid::Uuid::new_v4().to_string();
+        let (sender, receiver) = channel(1);
+        self.0.lock().expect("moves").insert(id.clone(), (to.to_string(), sender));
+        (id, receiver)
+    }
+
+    pub fn finish(&self, id: &str, result: Moved) {
+        if let Some((_, sender)) = self.0.lock().expect("moves").remove(id) {
+            // Fails only when the window that sent the tab is gone.
+            let _ = sender.try_send(result);
+        }
+    }
+
+    pub fn window_gone(&self, label: &str) {
+        self.0.lock().expect("moves").retain(|_, (to, _)| to != label);
+    }
 }
 
 impl AppState {
@@ -112,26 +151,40 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         coordinator,
         debouncer,
         watcher,
-        init: Mutex::new(InitShares { snapshots, recovery: shares }),
+        init: Mutex::new(InitShares { snapshots, recovery: shares, adopt: HashMap::new() }),
+        moves: Moves::default(),
         recovery: started.recovery,
         _lock: started.lock,
     });
+    let mut last: Option<&str> = None;
     for (label, _) in &windows {
-        create_window(app, label)?;
+        create_window(app, label, last)?;
+        last = Some(label);
     }
     Ok(())
 }
 
-pub fn create_window(app: &AppHandle, label: &str) -> tauri::Result<()> {
+/// How far a window opens from the one before it, so neither hides the other.
+const CASCADE: f64 = 32.0;
+
+/// `beside`: the window this one opens next to; without it, the middle of the screen.
+pub fn create_window(app: &AppHandle, label: &str, beside: Option<&str>) -> tauri::Result<()> {
     let state = app.state::<AppState>();
     state.coordinator().window_created(label);
-    let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(TITLE)
         .inner_size(1180.0, 820.0)
-        .min_inner_size(720.0, 480.0)
-        .center()
-        .build();
-    if let Err(err) = built {
+        .min_inner_size(720.0, 480.0);
+    // A maximized or minimized window has no place to count from.
+    let beside = beside.and_then(|b| app.get_webview_window(b)).filter(|w| !w.is_maximized().unwrap_or(true) && !w.is_minimized().unwrap_or(true));
+    builder = match beside {
+        Some(window) => {
+            let at = window.outer_position()?.to_logical::<f64>(window.scale_factor()?);
+            builder.position(at.x + CASCADE, at.y + CASCADE)
+        }
+        None => builder.center(),
+    };
+    if let Err(err) = builder.build() {
         let effects = state.coordinator().window_destroyed(label);
         run_effects(app, effects);
         return Err(err);
@@ -167,6 +220,7 @@ pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
             Effect::ReleaseWindow(label) => {
                 state.services.registry.release_window(&label);
                 state.watcher.remove_window(&label);
+                state.moves.window_gone(&label);
             }
             Effect::Destroy(label) => {
                 if let Some(window) = app.get_webview_window(&label) {
@@ -236,9 +290,43 @@ pub fn run_event(app: &AppHandle, event: RunEvent) {
     }
 }
 
+/// The document window under the pointer, as the user sees it: another program in front counts.
+#[cfg(windows)]
+pub fn window_at(app: &AppHandle, at: PhysicalPosition<f64>) -> Option<WebviewWindow> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+    // SAFETY: both calls take plain values and return null when there is no window.
+    let root = unsafe { GetAncestor(WindowFromPoint(POINT { x: at.x as i32, y: at.y as i32 }), GA_ROOT) };
+    app.webview_windows().into_values().find(|w| w.hwnd().is_ok_and(|hwnd| hwnd.0 as isize == root as isize))
+}
+
+/// Without a way to ask what is in front, the first window that covers the point.
+#[cfg(not(windows))]
+pub fn window_at(app: &AppHandle, at: PhysicalPosition<f64>) -> Option<WebviewWindow> {
+    app.webview_windows().into_values().find(|w| {
+        let (Ok(origin), Ok(size)) = (w.inner_position(), w.inner_size()) else { return false };
+        let (x, y) = (at.x - f64::from(origin.x), at.y - f64::from(origin.y));
+        x >= 0.0 && y >= 0.0 && x < f64::from(size.width) && y < f64::from(size.height)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The window that sends a tab hears the answer, or that the other window went away.
+    #[test]
+    fn a_move_ends_with_an_answer_or_with_its_window() {
+        let moves = Moves::default();
+        let (id, mut answered) = moves.begin("doc-b");
+        let (_, mut orphaned) = moves.begin("doc-c");
+        moves.window_gone("doc-c");
+        moves.finish(&id, Err("no".into()));
+        tauri::async_runtime::block_on(async {
+            assert_eq!(answered.recv().await, Some(Err("no".to_string())));
+            assert_eq!(orphaned.recv().await, None);
+        });
+    }
 
     #[test]
     fn args_resolve_against_their_own_cwd() {

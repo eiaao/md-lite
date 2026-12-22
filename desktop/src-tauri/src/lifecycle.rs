@@ -117,6 +117,19 @@ impl<S: SessionSink> Coordinator<S> {
         self.windows.push(label.to_string());
     }
 
+    /// Not while quitting: the windows to ask are fixed when a quit starts.
+    pub fn accepts_windows(&self) -> bool {
+        matches!(self.phase, Phase::Idle | Phase::Closing { .. })
+    }
+
+    /// The window lost its last tab: it closes, unless it is the only one.
+    pub fn close_extra(&mut self, label: &str) -> Vec<Effect> {
+        if self.windows.len() > 1 {
+            return self.close_requested(label);
+        }
+        Vec::new()
+    }
+
     /// The window finished `get_window_init`; it receives the opens waiting for a window.
     pub fn window_initialized(&mut self, label: &str) -> Vec<String> {
         self.initialized.push(label.to_string());
@@ -658,6 +671,25 @@ mod tests {
         assert_eq!(c.request_quit(QuitReason::Normal), vec![]);
         let effects = c.reply(close, ok("ta", 1)).unwrap();
         sent(&effects, "doc-b", "quit-prepare");
+    }
+
+    // A window left without tabs closes and leaves the session; the only one stays.
+    #[test]
+    fn close_extra_spares_the_last_window() {
+        let mut c = coordinator(&["doc-a", "doc-b"]);
+        let id = sent(&c.close_extra("doc-b"), "doc-b", "close-window");
+        c.reply(id, ok("t", 1)).unwrap();
+        assert_eq!(c.close_extra("doc-a"), vec![]);
+    }
+
+    #[test]
+    fn no_new_windows_while_quitting() {
+        let mut c = coordinator(&["doc-a"]);
+        assert!(c.accepts_windows());
+        let id = sent(&c.request_quit(QuitReason::Normal), "doc-a", "quit-prepare");
+        assert!(!c.accepts_windows());
+        c.reply(id, cancelled()).unwrap();
+        assert!(c.accepts_windows());
     }
 
     // S4 (state part): a layout report marks the session for the debounced write.

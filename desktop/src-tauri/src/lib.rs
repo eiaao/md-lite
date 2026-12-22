@@ -11,9 +11,16 @@ mod session;
 mod store;
 mod watch;
 
-macro_rules! handlers {
-    ($($extra:path),*) => {
-        tauri::generate_handler![
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    // The single-instance plugin goes first so a second process hands over its arguments
+    // before anything else starts.
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(app::second_instance))
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| app::setup(app.handle()))
+        .on_window_event(app::window_event)
+        .invoke_handler(tauri::generate_handler![
             commands::claim_open,
             commands::commit_open,
             commands::cancel_open,
@@ -44,29 +51,17 @@ macro_rules! handlers {
             commands::open_with_system,
             commands::set_title,
             commands::focus_window,
+            commands::open_window,
+            commands::close_extra_window,
+            commands::set_floating,
+            commands::move_tab,
+            commands::adopt_reply,
+            commands::window_under_pointer,
             commands::app_version,
             commands::resolve_asset,
             commands::list_markdown,
             commands::is_dir
-            $(, $extra)*
-        ]
-    };
-}
-
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    // The single-instance plugin goes first so a second process hands over its arguments
-    // before anything else starts.
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(app::second_instance))
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| app::setup(app.handle()))
-        .on_window_event(app::window_event);
-    #[cfg(debug_assertions)]
-    let builder = builder.invoke_handler(handlers!(commands::dev_open_second_window));
-    #[cfg(not(debug_assertions))]
-    let builder = builder.invoke_handler(handlers!());
-    builder
+        ])
         .build(tauri::generate_context!())
         .expect("error while starting MD Lite CN")
         .run(app::run_event);

@@ -3,6 +3,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { t } from '../i18n.svelte.js';
   import Icon from './Icon.svelte';
+  import { startDrag } from '../lib/drag.js';
   let { openFolder } = $props();
   const wb = getContext('wb');
   // Top-level folders start open; "!path" remembers one the user closed.
@@ -52,7 +53,7 @@
             <span class="chevron" class:closed={!row.open}><Icon name="chevron" size={10} /></span><Icon name="folder" size={13} /><span class="name">{row.node.name}</span>
           </button>
         {:else}
-          <button class="tree-row file" class:active={wb.doc?.path === row.node.path} style:--depth={row.depth} title={row.node.path}
+          <button class="tree-row file" class:active={wb.doc?.path === row.node.path} onpointerdown={(event) => startDrag(event, wb, { path: row.node.path, title: row.node.name })} style:--depth={row.depth} title={row.node.path}
             onclick={(event) => wb.act(wb.openPath(row.node.path, { newTab: event.ctrlKey || event.metaKey }))}>
             <span class="chevron" hidden></span><Icon name="file" size={13} /><span class="name">{row.node.name.replace(/\.(md|markdown|mdown|mkd)$/i, '')}</span>
           </button>

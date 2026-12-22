@@ -4,19 +4,30 @@
   import { titleOf } from '../lib/workbench.svelte.js';
   import Icon from './Icon.svelte';
   import { iconOf } from '../lib/fileTypes.js';
+  import { startDrag } from '../lib/drag.js';
+  import { openTabMenu } from '../lib/tabMenu.svelte.js';
   let { pane } = $props();
   const wb = getContext('wb');
+  const two = $derived(wb.panes.length === 2);
+  // Undefined when nothing is dragged over this strip; null is its end.
+  const before = $derived(wb.dropTarget?.pane === pane ? wb.dropTarget.before : undefined);
 </script>
 
-<nav id="tabs" hidden={pane.tabs.length < 2}>
+<nav class="p-tabs" hidden={pane.tabs.length < 2 && !two}>
   {#each pane.tabs as tab (tab.tabId)}
-    <div class="tab" class:active={tab === pane.selected} title={tab.doc.path ?? titleOf(tab.doc)} role="tab" tabindex="-1" aria-selected={tab === pane.selected}
+    <div class="tab" class:active={tab === pane.selected} class:drop-before={tab === before} data-tab={tab.tabId} title={tab.doc.path ?? titleOf(tab.doc)} role="tab" tabindex="-1" aria-selected={tab === pane.selected}
+      onpointerdown={(event) => startDrag(event, wb, { tab, title: titleOf(tab.doc) })}
       onmousedown={(event) => { if (event.button === 1) { event.preventDefault(); wb.act(wb.closeTab(tab)); } }}
+      oncontextmenu={(event) => openTabMenu(event, tab)}
       onclick={() => wb.select(tab)} onkeydown={() => {}}>
       <Icon name={iconOf(tab.doc.kind)} size={12} /><span class="tab-title">{titleOf(tab.doc)}</span>
       {#if tab.doc.dirty}<span class="tab-dot"></span>{/if}
       <button class="tab-close" title="{t('Cerrar pestaña')} · Ctrl+W" onclick={(event) => { event.stopPropagation(); wb.act(wb.closeTab(tab)); }}><Icon name="close" size={11} /></button>
     </div>
   {/each}
-  <button class="tab-new" title="{t('Nueva pestaña')} · Ctrl+T" onclick={() => wb.newTab()}><Icon name="plus" size={13} /></button>
+  <button class="tab-new" class:drop-before={before === null} title="{t('Nueva pestaña')} · Ctrl+T" onclick={() => wb.newTab()}><Icon name="plus" size={13} /></button>
+  {#if two}
+    <span class="spacer"></span>
+    <button class="p-close-pane tab-new" title="{t('Cerrar panel: sus pestañas pasan al otro')} · Ctrl+Alt+W" aria-label={t('Cerrar panel')} onclick={() => wb.closePane(pane)}><Icon name="closePane" size={14} /></button>
+  {/if}
 </nav>

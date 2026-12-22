@@ -16,7 +16,7 @@ export const test = base.extend({
       async open(path, text, options) {
         if (text !== undefined) await this.write(path, text);
         await page.evaluate(([p, o]) => window.mdlite.workbench.openPath(p, o), [path, options]);
-        await expect(page.locator('#doc-title')).toHaveText(path.split('/').pop().replace(/\.md$/, ''));
+        await expect(page.locator('.p-doc-title')).toHaveText(path.split('/').pop().replace(/\.md$/, ''));
       },
       file(path) { return page.evaluate((p) => window.mdlite.platform.file(p)?.text ?? null, path); },
       tabs() { return page.evaluate(() => window.mdlite.workbench.pane.tabs.map((tab) => ({ title: tab.doc.path ?? tab.doc.origin, mode: tab.mode, dirty: tab.doc.dirty }))); },

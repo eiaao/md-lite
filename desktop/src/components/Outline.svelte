@@ -4,7 +4,7 @@
   import Icon from './Icon.svelte';
   let { scroller } = $props();
   const wb = getContext('wb');
-  const view = getContext('view');
+  const view = $derived(wb.view);
   let query = $state('');
   let list = $state();
 

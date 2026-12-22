@@ -6,11 +6,9 @@ import { Workbench } from './lib/workbench.svelte.js';
 import { PaneView } from './lib/view.svelte.js';
 
 const platform = createPlatform();
-const workbench = new Workbench(platform);
-const view = new PaneView(workbench);
-workbench.view = view;
+const workbench = new Workbench(platform, { createView: (wb) => new PaneView(wb) });
 
-mount(App, { target: document.body, context: new Map([['wb', workbench], ['view', view]]) });
+mount(App, { target: document.body, context: new Map([['wb', workbench]]) });
 
 // The browser preview exposes the model so end-to-end tests can drive and inspect it.
-if (!isTauri) window.mdlite = { workbench, view, platform };
+if (!isTauri) window.mdlite = { workbench, platform, get view() { return workbench.view; } };

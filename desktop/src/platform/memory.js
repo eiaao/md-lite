@@ -31,18 +31,17 @@ function deferred() {
   return { promise, resolve };
 }
 
-export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, prefs = {}, recent = [], session = null, recovery = [] } = {}) {
-  let clock = 1;
-  let ids = 1;
-  const disk = new Map();
-  const registry = new Map();
-  const records = new Map(recovery.map((record) => [record.docId, record]));
+export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, prefs = {}, recent = [], session = null, recovery = [], peer = null, adopt = null } = {}) {
+  // What the native side shares between windows; `peer` is the platform of another window.
+  const core = peer?.core ?? { clock: 1, ids: 1, disk: new Map(), registry: new Map(), records: new Map(), windows: new Map(), moves: new Map(), openWindow: null };
+  const { disk, registry, records } = core;
+  for (const record of recovery) records.set(record.docId, record);
   const watchers = new Map();
   const listeners = new Map();
   const positions = new Map();
   const holds = new Map();
   const failures = new Map();
-  let dropHandler = null;
+  let dropHandlers = null;
   const waiting = new Map();
   let prefState = { rev: 1, values: { ...prefs } };
   let recentState = { rev: 1, files: [...recent] };
@@ -56,11 +55,14 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     closed: false,
     quit: false,
     pendingOpens: [],
+    floating: false,
+    /** What `window_under_pointer` answers. */
+    underPointer: null,
   };
 
   function put(path, text, { lineEnding = 'lf', data = null } = {}) {
     const old = disk.get(path);
-    disk.set(path, { text, lineEnding, data, mtime: clock++, fileId: old?.fileId ?? ids++ });
+    disk.set(path, { text, lineEnding, data, mtime: core.clock++, fileId: old?.fileId ?? core.ids++ });
   }
   for (const [path, text] of Object.entries(files)) put(path, text);
 
@@ -71,6 +73,21 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
   function emit(event, payload) {
     for (const handler of listeners.get(event) ?? []) handler({ event, payload });
   }
+
+  core.windows.set(windowLabel, { emit, watchers });
+
+  /** Tells every window that shows the file. */
+  function fileChanged(path) {
+    const file = disk.get(path);
+    for (const window of core.windows.values()) if (window.watchers.has(path)) window.emit('file-changed', { path, baseline: file ? baseline(file) : null });
+  }
+
+  function openWindow(options) {
+    if (!core.openWindow) throw fail('io', { message: 'The browser preview has a single window.' });
+    core.openWindow(options);
+  }
+
+  const layoutFor = (workspace) => ({ panes: [], focusedPane: 0, workspace });
 
   function check(path, expected) {
     const file = disk.get(path);
@@ -149,7 +166,8 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     },
     transfer_owner({ key, fromLabel, toLabel, tabId }) {
       const entry = registry.get(key);
-      if (entry?.state === 'owned' && entry.windowLabel === fromLabel && entry.tabId === tabId) registry.set(key, { ...entry, windowLabel: toLabel });
+      if (entry?.state !== 'owned' || entry.windowLabel !== fromLabel || entry.tabId !== tabId) throw fail('stale');
+      registry.set(key, { ...entry, windowLabel: toLabel });
     },
     read_document({ path }) {
       const file = disk.get(path);
@@ -200,7 +218,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       const entries = commands.take_recovery();
       for (const entry of entries) if (entry.disposition === 'discard') records.delete(entry.record.docId);
       const pendingOpens = state.pendingOpens.splice(0);
-      return { snapshot: layout.snapshot, recovery: entries.filter((entry) => entry.disposition !== 'discard'), pendingOpens, prefs: prefState };
+      return { snapshot: layout.snapshot, recovery: entries.filter((entry) => entry.disposition !== 'discard'), pendingOpens, prefs: prefState, adopt };
     },
     get_prefs() { return prefState; },
     update_prefs({ patch }) {
@@ -218,7 +236,22 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     reveal_in_folder() {},
     open_with_system() {},
     set_title({ title }) { document.title = title; },
-    focus_window() {},
+    focus_window({ windowLabel: label, tabId }) { core.windows.get(label)?.emit('show-tab', { tabId }); },
+    open_window({ workspace }) { openWindow({ session: layoutFor(workspace) }); },
+    close_extra_window() { if (core.windows.size > 1) requestClose(); },
+    set_floating({ floating }) { state.floating = floating; },
+    async move_tab({ toLabel, workspace, payload }) {
+      const id = String(core.ids++);
+      const answer = deferred();
+      core.moves.set(id, answer);
+      const adoption = { id, payload: JSON.parse(JSON.stringify(payload)) };
+      if (toLabel) core.windows.get(toLabel).emit('adopt-tab', adoption);
+      else openWindow({ session: layoutFor(workspace), adopt: adoption });
+      const error = await answer.promise;
+      if (error) throw fail('io', { message: error });
+    },
+    adopt_reply({ id, error }) { core.moves.get(id).resolve(error); },
+    window_under_pointer() { return state.underPointer; },
     app_version() { return '0.4.2'; },
     resolve_asset({ docPath, src }) {
       const clean = decodeURIComponent(src.split(/[?#]/)[0]);
@@ -258,10 +291,24 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     const failure = failures.get(cmd);
     if (failure) { failures.delete(cmd); throw failure; }
     if (!commands[cmd]) throw fail('unknown-command', { message: cmd });
-    return structuredClone(commands[cmd](args) ?? null);
+    const result = commands[cmd](args);
+    return structuredClone((result instanceof Promise ? await result : result) ?? null);
+  }
+
+  /** The title bar's close button. Resolves with the window's reply. */
+  async function requestClose() {
+    const answer = await lifecycle('close-window');
+    if (answer.ok) {
+      releaseWindow();
+      core.windows.delete(windowLabel);
+      commands.report_layout({ seq: answer.seq, snapshot: answer.snapshot });
+      state.closed = true;
+    }
+    return answer;
   }
 
   return {
+    core,
     windowLabel,
     invoke,
     async listen(event, handler) {
@@ -290,9 +337,10 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     async confirm(text) { return window.confirm(text); },
     async message(text) { window.alert(text); },
     assetURL(path) { return disk.get(path)?.data ?? null; },
-    onDrop(handler) {
-      dropHandler = handler;
-      window.addEventListener('dragover', (event) => event.preventDefault());
+    onDrop(handlers) {
+      dropHandlers = handlers;
+      window.addEventListener('dragover', (event) => { event.preventDefault(); handlers.over({ x: event.clientX, y: event.clientY }); });
+      window.addEventListener('dragleave', (event) => { if (!event.relatedTarget) handlers.leave(); });
       window.addEventListener('drop', async (event) => {
         event.preventDefault();
         const paths = [];
@@ -301,7 +349,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
           put(path, await file.text());
           paths.push(path);
         }
-        if (paths.length) handler(paths);
+        if (paths.length) handlers.drop(paths, { x: event.clientX, y: event.clientY });
       });
     },
 
@@ -313,20 +361,21 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     resume(cmd) { holds.get(cmd)?.resolve(); holds.delete(cmd); },
     /** The next call to `cmd` rejects with `{ code }`. */
     failNext(cmd, code, extra) { failures.set(cmd, fail(code, extra)); },
-    /** A native drop of these paths (files or folders), as Tauri reports it. */
-    drop(paths) { dropHandler(paths); },
+    /** A native drop of these paths (files or folders), as Tauri reports it; in the middle unless told. */
+    drop(paths, point = { x: window.innerWidth * 0.6, y: window.innerHeight / 2 }) { dropHandlers.drop(paths, point); },
+    dragOver(point) { dropHandlers.over(point); },
     file(path) { return disk.get(path) ?? null; },
     files() { return [...disk.keys()]; },
     writeFile(path, text, options) { put(path, text, options); },
     /** Another program changed the file. */
     externalWrite(path, text) {
       put(path, text);
-      if (watchers.has(path)) emit('file-changed', { path, baseline: baseline(disk.get(path)) });
+      fileChanged(path);
     },
     /** Another program deleted the file. */
     externalDelete(path) {
       disk.delete(path);
-      if (watchers.has(path)) emit('file-changed', { path, baseline: null });
+      fileChanged(path);
     },
     owner(path) { return registry.get(normalize(path)) ?? null; },
     recovery(docId) { return records.get(docId) ?? null; },
@@ -339,15 +388,6 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       if (kind === 'close-abort') emit('close-abort', { id: ++lifecycleId, ...extra });
       else emit('lifecycle', { kind, id: ++lifecycleId, ...extra });
     },
-    /** The title bar's close button. Resolves with the window's reply. */
-    async requestClose() {
-      const answer = await lifecycle('close-window');
-      if (answer.ok) {
-        releaseWindow();
-        commands.report_layout({ seq: answer.seq, snapshot: answer.snapshot });
-        state.closed = true;
-      }
-      return answer;
-    },
+    requestClose,
   };
 }

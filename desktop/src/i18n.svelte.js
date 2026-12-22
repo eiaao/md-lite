@@ -146,6 +146,17 @@ const english = {
   'No se pudo salir': 'Could not quit',
   'No se pudo guardar la copia de recuperación': 'The recovery copy could not be saved',
   'El archivo no es texto.': 'The file is not text.',
+  'Nueva ventana': 'New Window',
+  'Cerrar panel': 'Close Pane',
+  'Cerrar panel: sus pestañas pasan al otro': 'Close pane: its tabs move to the other one',
+  'Mover a una ventana nueva': 'Move to New Window',
+  'Mover al panel izquierdo': 'Move to Left Pane',
+  'Mover al panel derecho': 'Move to Right Pane',
+  'Mantener encima': 'Keep on Top',
+  'Abrir a la izquierda': 'Open on the left',
+  'Abrir a la derecha': 'Open on the right',
+  'Abrir aquí en una pestaña': 'Open here in a tab',
+  'La ventana se está cerrando.': 'The window is closing.',
 };
 
 let language = $state('es');

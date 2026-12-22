@@ -44,11 +44,13 @@ export class Document {
   #recoveryIdle = null;
   #recoveryMax = null;
   #hasRecord = false;
+  /** Another window has the document now; whatever is still queued here is void. */
+  #movedAway = false;
   /** The newest change on disk not looked at yet; undefined when there is none. */
   #pendingChange;
 
   constructor({ platform, windowLabel, notify, onReplace, docId = crypto.randomUUID(), tabId = crypto.randomUUID(),
-    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', version = 0, dirty = false, recoveredFrom = null }) {
+    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', version = 0, dirty = false, recoveredFrom = null, moved = null }) {
     this.#platform = platform;
     this.#windowLabel = windowLabel;
     this.#notify = notify;
@@ -67,6 +69,8 @@ export class Document {
     // A restored draft is unsaved, and its recovery record is still on disk.
     this.savedVersion = dirty ? -1 : version;
     if (dirty) { this.recoveryVersion = version; this.#hasRecord = true; }
+    // Moved here from another window: everything as it was there (see `moveTo`).
+    if (moved) { Object.assign(this, moved); this.#hasRecord = this.recoveryVersion !== null; }
   }
 
   /** Logs are only read. */
@@ -85,7 +89,7 @@ export class Document {
 
   /** Runs `op` after every operation already queued for this document. */
   queue(op) {
-    const run = this.#chain.then(op);
+    const run = this.#chain.then(() => (this.#movedAway ? undefined : op()));
     // The chain only orders operations; each caller still receives its own failure through `run`.
     this.#chain = run.then(() => {}, () => {});
     return run;
@@ -321,11 +325,18 @@ export class Document {
     });
   }
 
-  /** Hands the file to another window (phase 1 moves tabs between windows). */
-  transfer(toLabel) {
+  /**
+   * Hands the document to another window. `send` gets everything that window needs and resolves
+   * once the document is in place there; until then it stays whole here, and a failure leaves it so.
+   * It takes its turn like any other operation, so no save or reload overlaps the move.
+   */
+  moveTo(send) {
     return this.queue(async () => {
-      if (this.key) await this.#invoke('transfer_owner', { key: this.key, fromLabel: this.#windowLabel, toLabel, tabId: this.tabId });
-      this.#windowLabel = toLabel;
+      const { docId, tabId, text, version, savedVersion, origin, kind, path, key, lineEnding, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion } = this;
+      await send({ docId, tabId, text, moved: { version, savedVersion, origin, kind, path, key, lineEnding, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion } });
+      this.#movedAway = true;
+      this.#stopSaves();
+      this.#clearRecoveryTimers();
     });
   }
 

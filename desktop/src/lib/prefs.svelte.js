@@ -4,7 +4,7 @@
 export const accents = { system: '#0a84ff', blue: '#0a84ff', teal: '#2a9fa8', purple: '#8e5cd9', pink: '#e0457b', orange: '#e8830c', green: '#2f9e44' };
 export const widths = { narrow: '620px', normal: '780px', wide: '980px', full: '100%' };
 
-export const defaults = { theme: 'system', width: 'normal', language: 'system', accent: 'blue', fontSize: 17, remote: false, updates: false, sidebar: true, split: 0.5, lastUpdateCheck: 0 };
+export const defaults = { theme: 'system', width: 'normal', language: 'system', accent: 'blue', fontSize: 17, remote: false, updates: false, sidebar: true, split: 0.5, paneRatio: 0.5, lastUpdateCheck: 0 };
 
 const valid = {
   theme: (v) => ['system', 'light', 'dark'].includes(v),
@@ -16,6 +16,7 @@ const valid = {
   updates: (v) => typeof v === 'boolean',
   sidebar: (v) => typeof v === 'boolean',
   split: (v) => typeof v === 'number' && v >= 0.25 && v <= 0.75,
+  paneRatio: (v) => typeof v === 'number' && v >= 0.22 && v <= 0.78,
   lastUpdateCheck: (v) => typeof v === 'number',
 };
 

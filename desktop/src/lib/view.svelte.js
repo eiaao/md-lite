@@ -1,12 +1,24 @@
-// The focused pane on screen: one CodeMirror view and one reader shared by the pane's tabs.
+// One pane on screen: a CodeMirror view and a reader shared by the pane's tabs.
 // Each tab keeps its own editor state, mode and scroll; showing a tab swaps them in.
 
-import { createEditor } from '../editor.js';
+import { createEditor, serializeState } from '../editor.js';
 import { outlineOf, renderFile, renderMarkdown, renderDiagrams } from '../render.js';
 import { allowedMode } from './fileTypes.js';
 import { t } from '../i18n.svelte.js';
 
-export const darkQuery = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+let systemDark = $state(darkQuery.matches);
+darkQuery.addEventListener('change', () => { systemDark = darkQuery.matches; });
+
+export function isDark(theme) { return theme === 'dark' || (theme === 'system' && systemDark); }
+
+/** Marks this pane's find hit in the highlight all panes share (styles.css names it once). */
+function setHighlight(range, previous) {
+  const highlight = CSS.highlights.get('find') ?? new Highlight();
+  if (previous) highlight.delete(previous);
+  if (range) highlight.add(range);
+  if (highlight.size) CSS.highlights.set('find', highlight); else CSS.highlights.delete('find');
+}
 
 export class PaneView {
   currentHeading = $state(null);
@@ -15,8 +27,6 @@ export class PaneView {
   findStatus = $state('');
   /** Bumped each time find is asked for: the box takes the focus even when it is already open. */
   findRequests = $state(0);
-  focusMode = $state(false);
-  systemDark = $state(darkQuery?.matches ?? false);
   shown = null;
   #renderTimer;
   #loading = false;
@@ -24,26 +34,22 @@ export class PaneView {
 
   constructor(workbench) {
     this.wb = workbench;
-    darkQuery?.addEventListener('change', () => { this.systemDark = darkQuery.matches; this.render(); });
   }
 
-  get dark() {
-    const theme = this.wb.prefs.values.theme;
-    return theme === 'dark' || (theme === 'system' && this.systemDark);
-  }
+  get dark() { return isDark(this.wb.prefs.values.theme); }
 
   get tab() { return this.shown; }
 
   /** Called once the pane's elements exist. */
-  mount({ editorHost, reader, article, panes }) {
+  mount({ editorHost, reader, article }) {
     this.reader = reader;
     this.article = article;
-    this.panes = panes;
     this.editor = createEditor(editorHost, {
       onChange: (owner, update) => {
         if (!owner) return;
         owner.edited(update.state.doc.toString());
-        if (owner === this.shown?.doc && !this.#loading) this.scheduleRender();
+        // The state may have come from the other pane, with this callback in it.
+        this.wb.panes.find((pane) => pane.view.shown?.doc === owner)?.view.textEdited();
       },
     });
     let tracking = false;
@@ -78,29 +84,80 @@ export class PaneView {
     }, { passive: true });
   }
 
-  stateOf(tab) { return tab === this.shown ? this.editor.state : tab.editorState; }
+  /** The pane is closed. */
+  unmount() {
+    this.leave();
+    this.clearFindHit();
+    this.editor.destroy();
+  }
+
+  focus() { if (this.shown.mode === 'read') this.reader.focus({ preventScroll: true }); else this.editor.focus(); }
+
+  textEdited() { if (!this.#loading) this.scheduleRender(); }
+
+  /** Keeps the shown tab's editor state and place, for wherever it is shown next. */
+  #stash() {
+    const tab = this.shown;
+    tab.editorState = this.editor.state;
+    if (tab.mode !== 'read') return;
+    tab.readerScroll = this.reader.scrollTop;
+    tab.readingPlace = { ...this.#place(), width: this.reader.clientWidth };
+  }
+
+  /** The block at the top of the page and how much of it has gone by; without lines, the share of the page. */
+  #place() {
+    const { top } = this.reader.getBoundingClientRect();
+    const blocks = [...this.article.querySelectorAll('[data-line]')];
+    const block = blocks.findLast((node) => node.getBoundingClientRect().top <= top) ?? blocks[0];
+    if (!block) return { passed: this.reader.scrollTop / this.reader.scrollHeight };
+    const box = block.getBoundingClientRect();
+    return { block: blocks.indexOf(block), passed: (top - box.top) / box.height };
+  }
+
+  #returnTo({ block, passed }) {
+    if (block === undefined) { this.reader.scrollTop = passed * this.reader.scrollHeight; return; }
+    const box = this.article.querySelectorAll('[data-line]')[block].getBoundingClientRect();
+    this.reader.scrollTop += box.top + passed * box.height - this.reader.getBoundingClientRect().top;
+  }
+
+  /** The shown tab moves to the other pane, or this pane closes. */
+  leave() {
+    if (!this.shown) return;
+    this.#stash();
+    clearTimeout(this.#renderTimer);
+    this.shown = null;
+  }
+
+  /** A tab's editor state to send to another window; null when it was never edited or shown here. */
+  pack(tab) {
+    if (tab === this.shown) this.#stash();
+    if (tab.doc.readOnly) return null;
+    return tab.editorState ? serializeState(tab.editorState) : tab.savedEditor;
+  }
 
   /** Puts a tab on screen, keeping the previous one's editor state and scroll. */
   show(tab) {
     if (tab === this.shown) return;
-    const previous = this.shown;
-    if (previous) {
-      previous.editorState = this.editor.state;
-      previous.readerScroll = this.reader.scrollTop;
-    }
+    if (this.shown) this.#stash();
     this.shown = tab;
     this.currentHeading = null;
     this.findOpen = false;
     this.findStatus = '';
     this.#findHit = null;
     this.#loading = true;
-    tab.editorState ??= this.#editorStateOf(tab);
+    tab.editorState ??= tab.savedEditor ? this.editor.revive(tab.savedEditor, tab.doc) : this.#editorStateOf(tab);
     this.editor.restore(tab.editorState, tab.mode === 'read' ? tab.lastEditMode : tab.mode);
     // Only a real position is put back: a pending "top" would undo the first scroll the user makes
     // once a hidden editor shows.
     if (tab.editorScroll) this.editor.scrollToPosition(tab.editorScroll);
     this.render({ keepScroll: false });
-    if (!this.#follows(tab)) this.reader.scrollTop = tab.readerScroll;
+    const place = tab.readingPlace;
+    tab.readingPlace = null;
+    if (!this.#follows(tab)) {
+      // In a pane of another width the same distance from the top is another part of the text.
+      if (tab.mode === 'read' && tab.readerScroll && place && place.width !== this.reader.clientWidth) this.#returnTo(place);
+      else this.reader.scrollTop = tab.readerScroll;
+    }
     this.#loading = false;
     this.trackPosition();
   }
@@ -119,10 +176,12 @@ export class PaneView {
 
   /** The document's text was replaced (reload, external change): a fresh editor state, no history. */
   documentReplaced(tab) {
-    tab.editorState = this.#editorStateOf(tab);
+    tab.editorState = null;
+    tab.savedEditor = null;
     tab.fitMode();
     if (tab !== this.shown) return;
     this.#loading = true;
+    tab.editorState = this.#editorStateOf(tab);
     this.editor.restore(tab.editorState, tab.mode === 'read' ? tab.lastEditMode : tab.mode);
     this.#loading = false;
     this.render();
@@ -313,6 +372,8 @@ export class PaneView {
 
   /** The last reading-mode hit: its offset, valid for the same term in the same text of this tab. */
   #findHit = null;
+  /** The range marked for that hit. */
+  #findRange = null;
 
   /**
    * Finds `term` in the page, after (or before) the last hit, wrapping around. The page is
@@ -344,7 +405,7 @@ export class PaneView {
     range.setStart(...point(match.start, false));
     range.setEnd(...point(match.end, true));
     // A highlight survives the focus going back to the find box; a selection would not.
-    if (globalThis.CSS?.highlights) CSS.highlights.set('find', new Highlight(range));
+    if (globalThis.CSS?.highlights) { setHighlight(range, this.#findRange); this.#findRange = range; }
     else { const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); }
     const box = range.getBoundingClientRect();
     const view = this.reader.getBoundingClientRect();
@@ -355,7 +416,7 @@ export class PaneView {
 
   /** Takes the last hit's mark away (no result, a new search, the find bar closed). */
   clearFindHit() {
-    if (globalThis.CSS?.highlights) CSS.highlights.delete('find');
+    if (globalThis.CSS?.highlights) { setHighlight(null, this.#findRange); this.#findRange = null; }
     else if (this.article?.contains(window.getSelection()?.anchorNode)) window.getSelection().removeAllRanges();
   }
 

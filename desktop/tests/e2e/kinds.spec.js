@@ -1,48 +1,48 @@
 import { test, expect } from './fixtures.js';
 
-const title = (page) => page.locator('#doc-title');
+const title = (page) => page.locator('.p-doc-title');
 
 test.describe('1.5 file types', () => {
   test('code is read highlighted and edited as source, without Markdown controls', async ({ app, page }) => {
     await app.open('/docs/query.sql', 'SELECT 1 -- *x*\n', { newTab: true }).catch(() => {});
     await expect(title(page)).toHaveText('query');
-    await expect(page.locator('#toolbar .ext')).toHaveText('.sql');
-    await expect(page.locator('#doc .codeblock .lang')).toHaveText('sql');
-    await expect(page.locator('#doc .hljs-keyword')).toHaveText('SELECT');
-    await expect(page.locator('#stat-lines')).toHaveText('2 lines');
-    await expect(page.locator('#stat-kind')).toHaveText('SQL');
-    await expect(page.locator('#modes [data-mode="edit"]')).toBeHidden();
+    await expect(page.locator('.p-toolbar .ext')).toHaveText('.sql');
+    await expect(page.locator('.p-doc .codeblock .lang')).toHaveText('sql');
+    await expect(page.locator('.p-doc .hljs-keyword')).toHaveText('SELECT');
+    await expect(page.locator('.p-stat-lines')).toHaveText('2 lines');
+    await expect(page.locator('.p-stat-kind')).toHaveText('SQL');
+    await expect(page.locator('.p-modes [data-mode="edit"]')).toBeHidden();
     // Ctrl+2 and Ctrl+E mean the source; bold does nothing.
     await page.keyboard.press('ControlOrMeta+2');
-    await expect(page.locator('#mode-label')).toHaveText('SOURCE');
-    await expect(page.locator('#formatbar')).toBeHidden();
+    await expect(page.locator('.p-mode-label')).toHaveText('SOURCE');
+    await expect(page.locator('.p-formatbar')).toBeHidden();
     const keyword = page.locator('.cm-line span', { hasText: 'SELECT' }).first();
     expect(await keyword.evaluate((node) => getComputedStyle(node).color)).not.toBe(await page.locator('.cm-content').evaluate((node) => getComputedStyle(node).color));
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.press('ControlOrMeta+b');
     expect(await app.editorText()).toBe('SELECT 1 -- *x*\n');
     await page.keyboard.press('ControlOrMeta+e');
-    await expect(page.locator('#mode-label')).toHaveText('READING');
+    await expect(page.locator('.p-mode-label')).toHaveText('READING');
     await page.keyboard.press('ControlOrMeta+b');
-    await expect(page.locator('#mode-label')).toHaveText('READING');
+    await expect(page.locator('.p-mode-label')).toHaveText('READING');
   });
 
   test('text is shown as written, a CSV as a table that follows the source', async ({ app, page }) => {
     await app.write('/docs/n.txt', '# not a title\n**plain**\n');
     await page.evaluate(() => window.mdlite.workbench.openPath('/docs/n.txt'));
-    await expect(page.locator('#doc .plain')).toHaveText('# not a title\n**plain**\n');
-    await expect(page.locator('#stat-words')).toHaveText('5 words');
+    await expect(page.locator('.p-doc .plain')).toHaveText('# not a title\n**plain**\n');
+    await expect(page.locator('.p-stat-words')).toHaveText('5 words');
     await app.write('/docs/p.csv', 'name,age\nAda,36\n');
     await page.evaluate(() => window.mdlite.workbench.openPath('/docs/p.csv'));
-    await expect(page.locator('#doc td')).toHaveText(['Ada', '36']);
+    await expect(page.locator('.p-doc td')).toHaveText(['Ada', '36']);
     await page.keyboard.press('ControlOrMeta+4');
     await page.locator('.cm-content').click();
     await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.type('Grace,85');
-    await expect(page.locator('#doc td')).toHaveText(['Ada', '36', 'Grace', '85']);
+    await expect(page.locator('.p-doc td')).toHaveText(['Ada', '36', 'Grace', '85']);
     await expect.poll(() => app.file('/docs/p.csv')).toBe('name,age\nAda,36\nGrace,85');
     // Each tab shows the icon of its own kind.
-    const icons = await page.locator('#tabs .tab > svg').evaluateAll((all) => all.map((svg) => svg.innerHTML));
+    const icons = await page.locator('.p-tabs .tab > svg').evaluateAll((all) => all.map((svg) => svg.innerHTML));
     expect(new Set(icons).size).toBe(icons.length);
   });
 
@@ -50,7 +50,7 @@ test.describe('1.5 file types', () => {
     const text = JSON.stringify({ z: 1, a: ['x'.repeat(220)] });
     await app.write('/docs/d.json', text);
     await page.evaluate(() => window.mdlite.workbench.openPath('/docs/d.json'));
-    await expect(page.locator('#doc code')).toContainText('{\n  "z": 1,\n  "a": [');
+    await expect(page.locator('.p-doc code')).toContainText('{\n  "z": 1,\n  "a": [');
     expect(await app.docText()).toBe(text);
   });
 
@@ -69,8 +69,8 @@ test.describe('1.5 file types', () => {
     await page.keyboard.type('echo hi');
     answer = '/docs/new.sh';
     await page.keyboard.press('ControlOrMeta+s');
-    await expect(page.locator('#stat-kind')).toHaveText('SHELL');
-    await expect(page.locator('#mode-label')).toHaveText('SOURCE');
+    await expect(page.locator('.p-stat-kind')).toHaveText('SHELL');
+    await expect(page.locator('.p-mode-label')).toHaveText('SOURCE');
     expect(offered).toEqual(['run.sh', 'Makefile', 'New note.md']);
     await page.locator('.cm-content').click();
     await page.keyboard.press('ControlOrMeta+z');
@@ -80,7 +80,7 @@ test.describe('1.5 file types', () => {
   test('a link to another kind of file opens it', async ({ app, page }) => {
     await app.write('/docs/a b.yml', 'k: v\n');
     await app.open('/docs/links.md', '[config](<a b.yml>)\n');
-    await page.locator('#doc a').click();
+    await page.locator('.p-doc a').click();
     await expect(title(page)).toHaveText('a b');
   });
 });
@@ -88,33 +88,33 @@ test.describe('1.5 file types', () => {
 test.describe('1.6 logs', () => {
   const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i}`).join('\n') + '\n';
   const change = (page, text) => page.evaluate((t) => window.mdlite.platform.externalWrite('/docs/s.log', t), text);
-  const atEnd = (page) => page.locator('#reader').evaluate((r) => r.scrollTop + r.clientHeight >= r.scrollHeight - 40);
+  const atEnd = (page) => page.locator('.p-reader').evaluate((r) => r.scrollTop + r.clientHeight >= r.scrollHeight - 40);
 
   test('only read, and follows new lines while the reader is at the end', async ({ app, page }) => {
     await app.write('/docs/s.log', lines(300));
     await page.evaluate(() => window.mdlite.workbench.openPath('/docs/s.log'));
-    await expect(page.locator('#doc .plain.log')).toContainText('line 299');
+    await expect(page.locator('.p-doc .plain.log')).toContainText('line 299');
     await expect.poll(() => atEnd(page)).toBe(true);
-    await expect(page.locator('#modes')).toBeHidden();
+    await expect(page.locator('.p-modes')).toBeHidden();
     for (const key of ['2', '3', '4', 'e']) await page.keyboard.press(`ControlOrMeta+${key}`);
-    await expect(page.locator('#mode-label')).toHaveText('READING');
+    await expect(page.locator('.p-mode-label')).toHaveText('READING');
 
     await change(page, lines(400));
-    await expect(page.locator('#doc .plain.log')).toContainText('line 399');
+    await expect(page.locator('.p-doc .plain.log')).toContainText('line 399');
     await expect.poll(() => atEnd(page)).toBe(true);
 
     // Scrolled up: new lines arrive without moving the page; back at the end it follows again.
-    await page.locator('#reader').evaluate((r) => { r.scrollTop = 200; });
+    await page.locator('.p-reader').evaluate((r) => { r.scrollTop = 200; });
     await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.followsEnd)).toBe(false);
     await change(page, lines(500));
-    await expect(page.locator('#doc .plain.log')).toContainText('line 499');
-    expect(await page.locator('#reader').evaluate((r) => r.scrollTop)).toBe(200);
-    await page.locator('#reader').evaluate((r) => { r.scrollTop = r.scrollHeight; });
+    await expect(page.locator('.p-doc .plain.log')).toContainText('line 499');
+    expect(await page.locator('.p-reader').evaluate((r) => r.scrollTop)).toBe(200);
+    await page.locator('.p-reader').evaluate((r) => { r.scrollTop = r.scrollHeight; });
     await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.followsEnd)).toBe(true);
 
     // Truncated by rotation, then growing again.
     await change(page, 'fresh\n');
-    await expect(page.locator('#doc .plain.log')).toHaveText('fresh\n');
+    await expect(page.locator('.p-doc .plain.log')).toHaveText('fresh\n');
     await change(page, 'fresh\n' + lines(200));
     await expect.poll(() => atEnd(page)).toBe(true);
   });
@@ -130,7 +130,7 @@ test.describe('1.6 logs', () => {
       await page.keyboard.press('Enter');
       await expect.poll(() => page.evaluate(() => {
         const range = [...CSS.highlights.get('find')][0];
-        const box = range.getBoundingClientRect(), view = document.querySelector('#reader').getBoundingClientRect();
+        const box = range.getBoundingClientRect(), view = document.querySelector('.p-reader').getBoundingClientRect();
         return box.top >= view.top && box.bottom <= view.bottom ? range.startContainer.data.slice(range.startOffset).split('\n')[0] : 'off screen';
       })).toBe(`needle ${at}`);
     }
@@ -145,7 +145,7 @@ test.describe('1.6 logs', () => {
     await page.waitForTimeout(100);
     expect(await app.file('/docs/s.log')).toBe(null);
     await change(page, 'new\n');
-    await expect(page.locator('#doc .plain.log')).toHaveText('new\n');
+    await expect(page.locator('.p-doc .plain.log')).toHaveText('new\n');
   });
 
   test('many changes in a row take few reads and end at the newest text', async ({ app, page }) => {
@@ -161,7 +161,7 @@ test.describe('1.6 logs', () => {
       platform.resume('read_document');
       return new Promise((r) => setTimeout(() => r(count() - before), 200));
     });
-    await expect(page.locator('#doc .plain.log')).toHaveText('v29\n');
+    await expect(page.locator('.p-doc .plain.log')).toHaveText('v29\n');
     expect(reads).toBeLessThanOrEqual(2);
   });
 });
