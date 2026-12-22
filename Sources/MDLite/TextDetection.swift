@@ -38,18 +38,22 @@ extension FileTypes {
 
     private static func isBinary(_ value: UInt32) -> Bool { value < 0x20 && ![9, 10, 12, 13, 27].contains(value) }
 
-    /// Western and Japanese text can also be valid GBK by accident. In Chinese text nearly every pair of bytes
-    /// is in the GB 2312 area, where both have the high bit set.
+    /// Bytes in many encodings are also valid GBK. The system tells them apart by what the text would say. It is slow,
+    /// so it gets a part, and long stretches of ASCII would outweigh a few Chinese comments in code, so they are cut short.
     private static func looksChinese(_ data: Data) -> Bool {
-        var pairs = 0, common = 0
-        var bytes = data.makeIterator()
-        while let lead = bytes.next() {
-            guard lead >= 0x80 else { continue }
-            guard let trail = bytes.next() else { break }
-            pairs += 1
-            if lead >= 0xa1, trail >= 0xa1 { common += 1 }
+        guard let start = data.firstIndex(where: { $0 >= 0x80 }) else { return false }
+        var sample = Data(), ascii = 0
+        for byte in data[start...] {
+            if sample.count == 4096 { break }
+            ascii = byte < 0x80 ? ascii + 1 : 0
+            if ascii <= 16 { sample.append(byte) }
         }
-        return common * 4 >= pairs * 3
+        // The part may end inside a character.
+        return (0...(sample.count == 4096 ? 3 : 0)).contains {
+            let found = NSString.stringEncoding(for: sample.dropLast($0), encodingOptions: [.likelyLanguageKey: "zh-Hans"],
+                                                convertedString: nil, usedLossyConversion: nil)
+            return found == TextEncoding.gb18030.encoding.rawValue
+        }
     }
 
     static func kind(of url: URL, source: String) -> DocumentKind {
@@ -144,6 +148,11 @@ enum TextEncoding {
         }
     }
 
-    /// Nil when the text has characters this encoding does not; only GBK leaves any out.
-    func data(for text: String) -> Data? { text.data(using: encoding).map { mark + $0 } }
+    /// Nil when the text has characters this encoding does not.
+    func data(for text: String) -> Data? {
+        guard let data = text.data(using: encoding) else { return nil }
+        // The conversion to GBK can drop or replace a character without failing, such as a zero-width joiner.
+        if self == .gbk || self == .gb18030, String(data: data, encoding: encoding)?.utf8.elementsEqual(text.utf8) != true { return nil }
+        return mark + data
+    }
 }

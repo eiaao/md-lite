@@ -376,6 +376,7 @@ struct DocumentColumn: View {
                 .padding(2)
                 .chromeGlass(cornerRadius: 16)
             }
+            if store.kind.viewer?.zooms == true { ViewerZoomButtons(store: store).chromeGlass(cornerRadius: 16) }
             if isLastPane { globalControls }
         }
     }
@@ -406,9 +407,7 @@ struct DocumentColumn: View {
 
     /// Settings shared by every pane; shown once, in the last pane.
     @ViewBuilder private var globalControls: some View {
-            if let viewer = store.kind.viewer {
-                if viewer.zooms { ViewerZoomButtons(store: store).chromeGlass(cornerRadius: 16) }
-            } else {
+            if store.kind.viewer == nil {
             HStack(spacing: 0) {
                 Button { store.zoom(-1) } label: {
                     Text("A−").font(.system(size: 12, weight: .medium)).frame(width: 30, height: 28)

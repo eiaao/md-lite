@@ -385,6 +385,7 @@ final class ReaderStore: ObservableObject {
     private struct FileContent {
         var text = ""
         var encoding = TextEncoding.utf8
+        var data = Data()
         /// For a long log, of which only the end is read, starting at a line: where that is in the file.
         var logWindow: (readLength: Int, tailStart: Int)?
     }
@@ -415,12 +416,14 @@ final class ReaderStore: ObservableObject {
                 tailStart = offset + (newline - data.startIndex) + 1
                 data = data[(newline + 1)...]
             }
-            return FileContent(text: String(decoding: data, as: UTF8.self), logWindow: (readLength, tailStart))
+            let decoded = FileTypes.decode(data)
+            return FileContent(text: decoded?.text ?? String(decoding: data, as: UTF8.self), encoding: decoded?.encoding ?? .utf8,
+                               data: data, logWindow: (readLength, tailStart))
         }
         guard size <= 5_000_000 else { throw ReaderError.tooLarge }
         let data = try Data(contentsOf: url)
         guard let decoded = FileTypes.decode(data) else { throw ReaderError.invalidText }
-        return FileContent(text: decoded.text, encoding: decoded.encoding)
+        return FileContent(text: decoded.text, encoding: decoded.encoding, data: data)
     }
 
     private static let logTail = 2_000_000
@@ -738,6 +741,8 @@ final class ReaderStore: ObservableObject {
     }
 
     func toggleTask(at offset: Int) {
+        // In a notebook the offset is not a place in the source.
+        guard kind.isMarkdown else { return }
         if let document {
             document.toggleTask(at: offset)
             return
@@ -804,11 +809,12 @@ final class ReaderStore: ObservableObject {
     }
 
     private func write(to url: URL) -> Bool {
-        let data = encodedSource()
+        let (data, encoding) = encodedSource()
         // The text being replaced is kept first, so any save can be undone from Version History.
         History.snapshot(before: source, at: url)
         do {
             try data.write(to: url, options: .atomic)
+            self.encoding = encoding
             lastWritten = source
             isDirty = false
             lastSaved = Date()
@@ -830,11 +836,13 @@ final class ReaderStore: ObservableObject {
         return alert.runModal() == .alertSecondButtonReturn ? .gb18030 : .utf8
     }
 
-    /// The text as it is stored on disk.
-    func encodedSource() -> Data {
-        if let data = encoding.data(for: source) { return data }
-        encoding = chooseEncoding()
-        return encoding.data(for: source)!
+    /// The text as it is stored on disk, and the encoding that took.
+    func encodedSource() -> (data: Data, encoding: TextEncoding) {
+        if let data = encoding.data(for: source) { return (data, encoding) }
+        let chosen = chooseEncoding()
+        // A few private-use characters are not in GB18030 either.
+        guard let data = chosen.data(for: source) else { return (Data(source.utf8), .utf8) }
+        return (data, chosen)
     }
 
     func reload() {
@@ -852,6 +860,9 @@ final class ReaderStore: ObservableObject {
         loadFromDisk(url, force: true)
     }
 
+    /// What the file watcher does when the file changed.
+    func reloadIfChanged() { if let fileURL { loadFromDisk(fileURL) } }
+
     private func loadFromDisk(_ url: URL, force: Bool = false) {
         do {
             if kind.viewer != nil {
@@ -863,10 +874,13 @@ final class ReaderStore: ObservableObject {
             let file = try readFile(url)
             let updated = file.text
             watch(url)
+            // A file with only ASCII left looks like UTF-8, but still is what this document would save.
+            let stored = encoding.data(for: updated) == file.data ? encoding : file.encoding
+            if !isDirty, encoding != stored { encoding = stored }
             // This app's own saves come back here too; only a change from outside counts.
             if !force && (updated == lastWritten || updated == source || isDirty) { return }
             logWindow = file.logWindow
-            encoding = file.encoding
+            encoding = stored
             lastWritten = updated
             let top = currentHeading
             let following = kind == .log && followsEnd
@@ -895,8 +909,7 @@ final class ReaderStore: ObservableObject {
         source.setEventHandler { [weak self] in
             self?.reloadWork?.cancel()
             let work = DispatchWorkItem { [weak self] in
-                guard let self, let current = self.fileURL else { return }
-                self.loadFromDisk(current)
+                self?.reloadIfChanged()
             }
             self?.reloadWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
@@ -933,7 +946,7 @@ final class ReaderStore: ObservableObject {
         guard fetch || (enabled && stagedContent != nil && lineChanges?.textVersion != textVersion) else { return }
         gitNeedsBase = false
         gitJobRunning = true
-        let generation = gitGeneration, version = textVersion, staged = stagedContent, encoding = encoding
+        let generation = gitGeneration, version = textVersion, staged = stagedContent, comparesText = logWindow == nil
         let current: LineDiffSource = logWindow.map { .logFile(url, readLength: $0.readLength, tailStart: $0.tailStart) } ?? .text(source)
         Task.detached(priority: .utility) { [weak self] in
             await GitLineQueue.shared.acquire()
@@ -946,8 +959,8 @@ final class ReaderStore: ObservableObject {
             if GitStatus.gitAvailable, await MainActor.run(body: { [weak self] in self?.gitGeneration == generation }) {
                 if fetch {
                     if enabled { base = GitLines.stagedContent(of: url) } else { base = nil }
-                    // The two texts are compared as UTF-8.
-                    if encoding != .utf8, let text = base.flatMap(FileTypes.decode)?.text { base = Data(text.utf8) }
+                    // The two texts are compared as UTF-8, whatever each is stored in.
+                    if comparesText, let text = base.flatMap(FileTypes.decode)?.text { base = Data(text.utf8) }
                     tracked = enabled ? base != nil : GitLines.isTracked(url)
                 }
                 changes = enabled ? base.flatMap { GitLines.changes(base: $0, current: current) } : nil

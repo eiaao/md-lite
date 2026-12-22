@@ -46,16 +46,31 @@ enum DocumentActions {
         panel.nameFieldStringValue = url.lastPathComponent
         panel.directoryURL = url.deletingLastPathComponent()
         guard panel.runModal() == .OK, let target = panel.url else { return nil }
-        // Replacing the file with itself would delete it first.
-        guard target.standardizedFileURL != url.standardizedFileURL else { return nil }
         do {
-            if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
-            try FileManager.default.copyItem(at: url, to: target)
-            return target
+            return try copy(url, to: target) ? target : nil
         } catch {
             NSAlert(error: error).runModal()
             return nil
         }
+    }
+
+    /// False when `target` is the file itself, however its name is spelled. A file already there is replaced only by a finished copy.
+    static func copy(_ url: URL, to target: URL) throws -> Bool {
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: target.path) else {
+            try manager.copyItem(at: url, to: target)
+            return true
+        }
+        func identity(_ url: URL) throws -> NSObjectProtocol? {
+            try url.resolvingSymlinksInPath().resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
+        }
+        if let existing = try identity(target), try existing.isEqual(identity(url)) { return false }
+        let folder = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: target, create: true)
+        defer { try? manager.removeItem(at: folder) }
+        let finished = folder.appendingPathComponent(target.lastPathComponent)
+        try manager.copyItem(at: url, to: finished)
+        _ = try manager.replaceItemAt(target, withItemAt: finished, options: .usingNewMetadataOnly)
+        return true
     }
 
     // MARK: Export
@@ -198,7 +213,7 @@ extension ReaderStore {
             workbench?.newTab().readPastedText(source)
             return
         }
-        let edited = isDirty ? encodedSource() : nil
+        let edited = isDirty ? encodedSource().data : nil
         if let copy = DocumentActions.duplicate(fileURL, edited: edited, prefs: prefs) {
             DocumentRouter.shared.open(copy, from: self, newTab: true)
             workbench?.refreshWorkspace()

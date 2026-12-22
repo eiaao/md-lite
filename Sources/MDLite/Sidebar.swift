@@ -296,7 +296,7 @@ struct FileMenu: View {
                 DocumentRouter.shared.open(copy, from: store, newTab: true)
             }
         }
-        if FileTypes.kind(of: url)?.viewer == nil {
+        if FileTypes.viewer(of: url) == nil {
             Menu(store.t("Exportar")) {
                 Button(store.t("HTML…")) { export(html: true) }
                 Button(store.t("PDF…")) { export(html: false) }

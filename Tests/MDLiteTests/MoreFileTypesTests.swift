@@ -162,9 +162,15 @@ final class MoreFileTypesTests: XCTestCase {
 
     func testOtherLegacyEncodingsAreNotTakenForChinese() throws {
         let root = try directory()
+        func legacy(_ encoding: CFStringEncodings) -> String.Encoding {
+            String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(encoding.rawValue)))
+        }
         let samples: [(String, String, String.Encoding)] = [
             ("latin.txt", "Un café, s'il vous plaît, à l'hôtel près de la forêt. Größe, Übung, Straße.", .isoLatin1),
-            ("shift.txt", "日本語の文章です。カタカナとひらがなを含みます。", .shiftJIS)
+            ("shift.txt", "日本語の文章です。カタカナとひらがなを含みます。", .shiftJIS),
+            ("euc.txt", "日本語の文章です。", .japaneseEUC),
+            ("big5.txt", "臺灣與香港的讀者習慣閱讀繁體字", legacy(.big5)),
+            ("korean.txt", "한국어 문장입니다. 안녕하세요.", legacy(.EUC_KR))
         ]
         for (name, text, encoding) in samples {
             let file = root.appendingPathComponent(name)
@@ -174,6 +180,26 @@ final class MoreFileTypesTests: XCTestCase {
             XCTAssertNil(store.fileURL, name)
             XCTAssertNotNil(store.error, name)
         }
+        XCTAssertNil(FileTypes.decode(Data([0xde, 0xad, 0xbe, 0xef])))
+    }
+
+    func testChineseBeyondGB2312Opens() throws {
+        for (text, encoding) in [("繁體中文測試檔案", Self.gbk), ("你好😀", Self.gb18030), ("是", Self.gbk)] {
+            XCTAssertEqual(FileTypes.decode(try XCTUnwrap(text.data(using: encoding)))?.text, text)
+        }
+        // A few comments in a lot of code.
+        let code = String(repeating: "for (int i = 0; i < count; i++) {\n    total += values[i] * weight;\n}\n", count: 80)
+        for comment in ["是", "初始化", "返回总数", "繁體註釋"] {
+            let text = "// \(comment)\n" + code
+            XCTAssertEqual(FileTypes.decode(try XCTUnwrap(text.data(using: Self.gbk)))?.text, text, comment)
+        }
+        // The Chinese comes late in a long file.
+        let late = Data(String(repeating: "log line ok\n", count: 20_000).utf8) + "错误：文件不存在\n".data(using: Self.gbk)!
+        XCTAssertEqual(FileTypes.decode(late)?.encoding, .gbk)
+        let long = String(repeating: "这是一份没有换行的说明文档，", count: 20_000)
+        let start = Date()
+        XCTAssertEqual(FileTypes.decode(try XCTUnwrap(("a" + long).data(using: Self.gbk)))?.text, "a" + long)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 0.5)
     }
 
     func testACharacterOutsideGBKAsksHowToSaveIt() throws {
@@ -193,13 +219,113 @@ final class MoreFileTypesTests: XCTestCase {
             XCTAssertEqual(asked, 1)
             XCTAssertEqual(try Data(contentsOf: file), "你好😀😀".data(using: encoding))
             XCTAssertEqual(store.encoding, choice)
+            let again = ReaderStore()
+            again.open(file)
+            XCTAssertEqual(again.source, "你好😀😀")
         }
     }
 
+    func testGBKNeverDropsOrReplacesACharacterQuietly() {
+        for text in ["你好\u{200d}", "你好¥100"] { XCTAssertNil(TextEncoding.gbk.data(for: text), text) }
+        XCTAssertNotNil(TextEncoding.gbk.data(for: "价格“100”元——€"))
+    }
+
+    private func gbkStore(_ name: String, _ text: String) throws -> (ReaderStore, URL) {
+        let file = try directory().appendingPathComponent(name)
+        try XCTUnwrap(text.data(using: Self.gbk)).write(to: file)
+        let store = ReaderStore()
+        store.open(file)
+        _ = try XCTUnwrap(store.fileURL, store.error ?? "")
+        return (store, file)
+    }
+
+    func testAnEncodingChangedOutsideIsKept() throws {
+        let (store, file) = try gbkStore("a.txt", "你好")
+        try "你好".write(to: file, atomically: true, encoding: .utf8)
+        store.reloadIfChanged()
+        XCTAssertEqual(store.encoding, .utf8)
+    }
+
+    func testAGBKFileLeftWithoutChineseStaysGBK() throws {
+        let (store, file) = try gbkStore("a.txt", "你好")
+        store.editorDidChange("abc")
+        XCTAssertTrue(store.save())
+        store.reloadIfChanged()
+        store.editorDidChange("abc 中文")
+        XCTAssertTrue(store.save())
+        XCTAssertEqual(try Data(contentsOf: file), "abc 中文".data(using: Self.gbk))
+    }
+
+    func testEncodingACopyLeavesTheDocumentAlone() throws {
+        let (store, _) = try gbkStore("a.txt", "你好")
+        store.chooseEncoding = { .utf8 }
+        store.editorDidChange("你好😀")
+        XCTAssertEqual(store.encodedSource().data, Data("你好😀".utf8))
+        XCTAssertEqual(store.encoding, .gbk)
+    }
+
+    func testALongGBKLogShowsItsEnd() throws {
+        let (store, _) = try gbkStore("server.log", String(repeating: "启动成功，等待连接\n", count: 120_000) + "最后一行\n")
+        XCTAssertTrue(store.source.hasSuffix("启动成功，等待连接\n最后一行\n"))
+        XCTAssertFalse(store.source.contains("\u{fffd}"))
+        XCTAssertEqual(store.encoding, .gbk)
+    }
+
     func testGitMarksCompareTextNotBytes() throws {
-        let base = try XCTUnwrap("一\n二\n三\n".data(using: Self.gbk))
-        let text = try XCTUnwrap(FileTypes.decode(base)).text
-        XCTAssertEqual(GitLines.changes(base: Data(text.utf8), current: .text("一\n贰\n三\n")), [LineChange(kind: .modified, lines: 1..<2)])
+        let (store, file) = try gbkStore("a.txt", "一\n二\n三\n")
+        func git(_ arguments: String...) throws {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            task.arguments = ["-C", file.deletingLastPathComponent().path] + arguments
+            try task.run()
+            task.waitUntilExit()
+        }
+        try git("init", "-q")
+        try git("add", "a.txt")
+        store.chooseEncoding = { .utf8 }
+        store.lineChangesDelay = 0.01
+        store.editorDidChange("一\n二😀\n三\n")
+        XCTAssertTrue(store.save())
+        store.refreshGitLines(base: true)
+        let deadline = Date().addingTimeInterval(10)
+        while store.lineChanges?.textVersion != store.textVersion, Date() < deadline { settle() }
+        XCTAssertEqual(store.lineChanges?.changes, [LineChange(kind: .modified, lines: 1..<2)])
+    }
+
+    // MARK: Copies
+
+    func testCopyingAFileOntoItselfUnderAnotherSpellingKeepsIt() throws {
+        let root = try directory()
+        let file = root.appendingPathComponent("photo.png"), upper = root.appendingPathComponent("PHOTO.png")
+        try Data("original".utf8).write(to: file)
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: upper.path), "The volume tells upper from lower case")
+        XCTAssertEqual(try? DocumentActions.copy(file, to: upper), false)
+        XCTAssertEqual(try? Data(contentsOf: file), Data("original".utf8))
+    }
+
+    func testAFailedCopyKeepsTheFileItWouldReplace() throws {
+        let root = try directory()
+        let target = root.appendingPathComponent("target.png")
+        try Data("kept".utf8).write(to: target)
+        XCTAssertThrowsError(try DocumentActions.copy(root.appendingPathComponent("gone.png"), to: target))
+        XCTAssertEqual(try? Data(contentsOf: target), Data("kept".utf8))
+        let source = root.appendingPathComponent("source.png")
+        try Data("new".utf8).write(to: source)
+        XCTAssertTrue(try DocumentActions.copy(source, to: target))
+        XCTAssertEqual(try? Data(contentsOf: target), Data("new".utf8))
+        XCTAssertEqual(try? Data(contentsOf: source), Data("new".utf8))
+    }
+
+    func testTasksInANotebookAreNotToggled() throws {
+        let file = try directory().appendingPathComponent("a.ipynb")
+        // The box is at the offset of the "[" after "cells" in the JSON.
+        let json = #"{"cells":[{"cell_type":"markdown","source":"Hello\n\n- [ ] task"}]}"#
+        try Data(json.utf8).write(to: file)
+        let store = ReaderStore()
+        store.open(file)
+        store.toggleTask(at: 9)
+        XCTAssertEqual(store.source, json)
+        XCTAssertFalse(store.isDirty)
     }
 
     // MARK: Viewers
