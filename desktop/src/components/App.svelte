@@ -55,8 +55,7 @@
   }
 
   async function openDialog() {
-    const path = await wb.platform.openDialog();
-    if (path) await wb.openPath(path);
+    await wb.openPaths(await wb.platform.openDialog());
   }
 
   async function openFolder() {

@@ -2,12 +2,15 @@
 // Everything that touches the disk or the recovery record runs on the document's own chain,
 // one operation at a time, so a save, a save-as, a reload and a close never overlap.
 
+import { kindOf } from './fileTypes.js';
+
 export const AUTOSAVE_DELAY = 900;
 export const RECOVERY_IDLE = 1000;
 export const RECOVERY_MAX = 5000;
 
 export class Document {
   origin = $state('welcome');
+  /** What the file is shown as (fileTypes.js). Notes, pasted text and the welcome page are Markdown. */
   kind = $state('markdown');
   path = $state(null);
   text = $state('');
@@ -41,9 +44,11 @@ export class Document {
   #recoveryIdle = null;
   #recoveryMax = null;
   #hasRecord = false;
+  /** The newest change on disk not looked at yet; undefined when there is none. */
+  #pendingChange;
 
   constructor({ platform, windowLabel, notify, onReplace, docId = crypto.randomUUID(), tabId = crypto.randomUUID(),
-    origin, text = '', path = null, key = null, baseline = null, lineEnding = 'lf', version = 0, dirty = false, recoveredFrom = null }) {
+    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', version = 0, dirty = false, recoveredFrom = null }) {
     this.#platform = platform;
     this.#windowLabel = windowLabel;
     this.#notify = notify;
@@ -53,6 +58,7 @@ export class Document {
     this.origin = origin;
     this.text = text;
     this.path = path;
+    this.kind = path ? kindOf(path, text) : kind;
     this.key = key;
     this.baseline = baseline;
     this.lineEnding = lineEnding;
@@ -62,6 +68,9 @@ export class Document {
     this.savedVersion = dirty ? -1 : version;
     if (dirty) { this.recoveryVersion = version; this.#hasRecord = true; }
   }
+
+  /** Logs are only read. */
+  get readOnly() { return this.kind === 'log'; }
 
   get dirty() { return this.version !== this.savedVersion; }
 
@@ -203,6 +212,7 @@ export class Document {
       });
       const previous = this.path;
       this.path = path;
+      this.kind = kindOf(path, text);
       this.key = key;
       this.baseline = baseline;
       this.origin = 'file';
@@ -223,6 +233,7 @@ export class Document {
 
   #replace({ text, lineEnding, baseline }) {
     this.text = text;
+    this.kind = kindOf(this.path, text);
     this.version++;
     this.savedVersion = this.version;
     this.lineEnding = lineEnding;
@@ -245,7 +256,13 @@ export class Document {
    * `baseline` is null when the file was deleted: the text stays, and the next save meets a conflict.
    */
   externalChange(baseline) {
+    // A log can change faster than it is read; one look at the newest state covers all of them.
+    const waiting = this.#pendingChange !== undefined;
+    this.#pendingChange = baseline;
+    if (waiting) return this.idle();
     return this.queue(async () => {
+      const baseline = this.#pendingChange;
+      this.#pendingChange = undefined;
       this.missing = baseline === null;
       if (baseline === null || this.baseline?.hash === baseline.hash || this.dirty) return;
       const version = this.version;

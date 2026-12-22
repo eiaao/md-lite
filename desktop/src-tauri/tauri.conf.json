@@ -39,7 +39,7 @@
       }
     ],
     "windows": {
-      "nsis": { "installMode": "currentUser" }
+      "nsis": { "installMode": "currentUser", "installerHooks": "./open-with.nsh" }
     },
     "linux": {
       "deb": { "section": "text" }

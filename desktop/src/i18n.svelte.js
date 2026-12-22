@@ -25,6 +25,7 @@ const english = {
   'Mostrar barra lateral': 'Show sidebar',
   'Dejar una estrella en GitHub': 'Leave a star on GitHub',
   'palabras': 'words',
+  'líneas': 'lines',
   'min de lectura': 'min read',
   'Guardado': 'Saved',
   'Guardando…': 'Saving…',

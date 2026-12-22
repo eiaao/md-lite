@@ -6,13 +6,14 @@ use crate::pathkey;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
 pub const MAX_TEXT: u64 = 5_000_000;
-const MARKDOWN: [&str; 4] = ["md", "markdown", "mdown", "mkd"];
+/// A log can grow without limit; what matters is its end.
+pub const LOG_TAIL: u64 = 2_000_000;
 
 /// What a document was read or written against. `mtimeNs` is a decimal string because
 /// nanoseconds since 1970 do not fit in a JavaScript number.
@@ -59,9 +60,9 @@ pub struct ReadResult {
     pub text: String,
     pub line_ending: LineEnding,
     pub baseline: Baseline,
-    /// `markdown` for Markdown extensions, otherwise `text` (other kinds arrive in phase 1).
-    pub kind: &'static str,
     pub size: u64,
+    /// The text is only the end of a long log.
+    pub tail: bool,
 }
 
 /// TextDetection.swift `decodeText`, over the whole file: valid UTF-8, not a PDF or binary plist,
@@ -90,32 +91,55 @@ fn read_limited(file: &mut File) -> io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= MAX_TEXT).then_some(bytes))
 }
 
+pub fn is_log(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("log"))
+}
+
+/// The last `LOG_TAIL` bytes of a longer log, starting at a line; `None` when it is not one.
+fn read_log_tail(file: &mut File, path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let len = file.metadata()?.len();
+    if !is_log(path) || len <= LOG_TAIL {
+        return Ok(None);
+    }
+    file.seek(SeekFrom::Start(len - LOG_TAIL))?;
+    let mut bytes = Vec::new();
+    file.take(LOG_TAIL).read_to_end(&mut bytes)?;
+    if let Some(newline) = bytes.iter().position(|&b| b == b'\n') {
+        bytes.drain(..=newline);
+    }
+    Ok(Some(bytes))
+}
+
 pub fn read_document(path: &Path) -> AppResult<ReadResult> {
     let at = |e| AppError::io_at(e, path.display());
     pathkey::require_file(path)?;
     let mut file = File::open(path).map_err(at)?;
-    let meta = file.metadata().map_err(at)?;
-    if meta.len() > MAX_TEXT {
-        return Err(AppError::new("too-large", path.display().to_string()));
-    }
-    let bytes = read_limited(&mut file).map_err(at)?.ok_or_else(|| AppError::new("too-large", path.display().to_string()))?;
-    if !is_text(&bytes) {
-        return Err(AppError::new("not-text", path.display().to_string()));
-    }
+    let tail = read_log_tail(&mut file, path).map_err(at)?;
+    let is_tail = tail.is_some();
+    let bytes = match tail {
+        Some(bytes) => bytes,
+        None => {
+            let bytes = read_limited(&mut file).map_err(at)?.ok_or_else(|| AppError::new("too-large", path.display().to_string()))?;
+            if !is_text(&bytes) {
+                return Err(AppError::new("not-text", path.display().to_string()));
+            }
+            bytes
+        }
+    };
     let baseline = baseline_of(&file, &bytes).map_err(at)?;
-    let text = String::from_utf8(bytes).expect("is_text checked UTF-8");
+    // Lossless except for a log's tail, which may hold anything.
+    let text = String::from_utf8_lossy(&bytes);
     let first_newline = text.find('\n');
     let line_ending = match first_newline {
         Some(i) if i > 0 && text.as_bytes()[i - 1] == b'\r' => LineEnding::Crlf,
         _ => LineEnding::Lf,
     };
-    let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     Ok(ReadResult {
         text: text.replace("\r\n", "\n"),
         line_ending,
         size: baseline.size,
         baseline,
-        kind: if MARKDOWN.contains(&extension.as_str()) { "markdown" } else { "text" },
+        tail: is_tail,
     })
 }
 
@@ -127,8 +151,15 @@ pub fn stat(path: &Path) -> AppResult<Option<Baseline>> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(at(err)),
     };
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(at)?;
+    // The same bytes `read_document` hashes, or an unchanged long log would look changed.
+    let bytes = match read_log_tail(&mut file, path).map_err(at)? {
+        Some(bytes) => bytes,
+        None => {
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).map_err(at)?;
+            bytes
+        }
+    };
     Ok(Some(baseline_of(&file, &bytes).map_err(at)?))
 }
 
@@ -230,6 +261,31 @@ mod tests {
         assert_eq!(names(dir.path()), [".x.md.mdlite-tmp", "notes.txt", "x.md"]);
     }
 
+    // 1.6: a long log shows its last 2 MB from the start of a line, whatever its size, and the
+    // baseline of an unchanged one stays the same.
+    #[test]
+    fn a_long_log_is_read_from_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("server.LOG");
+        let mut bytes = Vec::new();
+        while bytes.len() < 6_000_000 {
+            bytes.extend_from_slice(format!("line {} 汉字\n", bytes.len()).as_bytes());
+        }
+        bytes.extend_from_slice(b"\xff last\n");
+        fs::write(&log, &bytes).unwrap();
+        let read = read_document(&log).unwrap();
+        assert!(read.tail && read.text.starts_with("line ") && read.text.ends_with(" last\n"));
+        assert!(read.text.len() as u64 <= LOG_TAIL + 8);
+        assert_eq!(read.baseline.size, bytes.len() as u64);
+        assert_eq!(stat(&log).unwrap().unwrap(), read.baseline);
+
+        let short = dir.path().join("short.log");
+        fs::write(&short, "a\nb\n").unwrap();
+        let read = read_document(&short).unwrap();
+        assert!(!read.tail);
+        assert_eq!(read.text, "a\nb\n");
+    }
+
     // W2: CRLF reads as `\n` and writes back byte for byte.
     #[test]
     fn w2_crlf_round_trip() {
@@ -240,7 +296,6 @@ mod tests {
         let read = read_document(&target).unwrap();
         assert_eq!(read.line_ending, LineEnding::Crlf);
         assert_eq!(read.text, "# Title\n\nline one\nline two\n");
-        assert_eq!(read.kind, "markdown");
         write_document(&target, &read.text, read.line_ending, &Expected::Baseline(read.baseline)).unwrap();
         assert_eq!(fs::read(&target).unwrap(), original);
     }

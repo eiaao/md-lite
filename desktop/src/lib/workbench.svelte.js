@@ -6,8 +6,7 @@ import { Document } from './document.svelte.js';
 import { Prefs, Recent } from './prefs.svelte.js';
 import { t, currentLanguage } from '../i18n.svelte.js';
 import { welcome } from '../welcome.js';
-
-const markdownExtension = /\.(md|markdown|mdown|mkd|txt)$/i;
+import { allowedMode, extensionOf, fileName } from './fileTypes.js';
 
 export class Tab {
   mode = $state('read');
@@ -17,6 +16,8 @@ export class Tab {
   collapsed = new SvelteSet();
   lastEditMode = 'edit';
   readerScroll = 0;
+  /** A log keeps showing its newest lines while the reader stays at the end, like `tail -f`. */
+  followsEnd = true;
   /** The editor state while the tab is not on screen (it keeps the undo history). */
   editorState = null;
   /** The document position at the top of the editor while the tab is not on screen. */
@@ -25,12 +26,19 @@ export class Tab {
   constructor(doc, { mode = 'read', remote = false, scroll = 0 } = {}) {
     this.doc = doc;
     this.mode = mode;
-    if (mode === 'edit' || mode === 'source') this.lastEditMode = mode;
+    this.fitMode();
     this.remote = remote;
     this.readerScroll = scroll;
   }
 
   get tabId() { return this.doc.tabId; }
+
+  /** Keeps to the modes the document's kind has. */
+  fitMode() {
+    this.mode = allowedMode(this.doc.kind, this.mode);
+    if (this.mode === 'edit' || this.mode === 'source') this.lastEditMode = this.mode;
+    else if (this.doc.kind !== 'markdown') this.lastEditMode = 'source';
+  }
 }
 
 export class Pane {
@@ -39,9 +47,11 @@ export class Pane {
   id = crypto.randomUUID();
 }
 
+const stem = (path) => fileName(path).replace(/(?<=.)\.[^.]+$/, '');
+
 export function titleOf(doc) {
-  if (doc.path) return doc.path.split(/[\\/]/).pop().replace(markdownExtension, '');
-  if (doc.recoveredFrom) return `${doc.recoveredFrom.split(/[\\/]/).pop().replace(markdownExtension, '')} (${t('Copia recuperada')})`;
+  if (doc.path) return stem(doc.path);
+  if (doc.recoveredFrom) return `${stem(doc.recoveredFrom)} (${t('Copia recuperada')})`;
   if (doc.origin === 'note') return t('Nueva nota');
   if (doc.origin === 'pasted') return t('Texto pegado');
   if (doc.origin === 'blank') return t('Nueva pestaña');
@@ -59,6 +69,12 @@ export function suggestedName(doc) {
   if (doc.path) return titleOf(doc);
   const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(doc.text)?.[1].replace(/[\\/:*?"<>|]/g, '').slice(0, 60).trim();
   return heading || t('Sin título');
+}
+
+/** The extension Save As offers: Markdown for notes, and a file keeps its own (maybe none). */
+function saveExtension(doc) {
+  if (doc.kind === 'markdown') return 'md';
+  return extensionOf(doc.path ?? doc.recoveredFrom ?? '.txt');
 }
 
 function openError(path, error) {
@@ -226,13 +242,14 @@ export class Workbench {
     const tabId = crypto.randomUUID();
     const loaded = await this.#load(path, tabId);
     if (!loaded) return;
-    const { text, lineEnding, baseline, kind } = loaded.result;
-    this.place(this.makeTab({ origin: 'file', kind, text, path, key: loaded.key, baseline, lineEnding, tabId }), { newTab });
+    const { text, lineEnding, baseline } = loaded.result;
+    this.place(this.makeTab({ origin: 'file', text, path, key: loaded.key, baseline, lineEnding, tabId }), { newTab });
     await this.#install(path, loaded);
   }
 
   async save(tab = this.tab) {
     if (!tab.doc.path) return this.saveAs(tab);
+    if (tab.doc.readOnly) return true;
     return (await tab.doc.save()) !== 'conflict';
   }
 
@@ -252,11 +269,13 @@ export class Workbench {
   saveAs(tab = this.tab) { return this.#operate(() => this.#saveAs(tab)); }
 
   async #saveAs(tab) {
-    const path = await this.platform.saveDialog(suggestedName(tab.doc) + '.md');
+    const extension = saveExtension(tab.doc);
+    const path = await this.platform.saveDialog(suggestedName(tab.doc) + (extension && `.${extension}`), extension);
     if (!path) return false;
     await tab.doc.saveAs(path);
+    tab.fitMode();
     // Relative images now resolve against the new folder.
-    if (tab === this.tab) this.view?.render();
+    if (tab === this.tab) this.view?.kindChanged();
     this.reportLayout();
     return true;
   }
@@ -385,14 +404,14 @@ export class Workbench {
     const view = { mode: ref?.mode, scroll: ref?.scroll };
     if (entry) {
       const { record, disposition } = entry;
-      const draft = { docId: record.docId, tabId: record.tabId, text: record.text, version: record.version, dirty: true, ...view };
+      const draft = { docId: record.docId, tabId: record.tabId, text: record.text, kind: record.kind, version: record.version, dirty: true, ...view };
       if (disposition === 'restore-untitled') return this.makeTab({ origin: record.origin, ...draft });
       if (disposition === 'restore-to-path') {
         const loaded = await this.#load(record.path, record.tabId);
         if (loaded) {
-          const { lineEnding, baseline, kind } = loaded.result;
+          const { lineEnding, baseline } = loaded.result;
           await this.#install(record.path, loaded, { remember: false });
-          return this.makeTab({ origin: 'file', kind, path: record.path, key: loaded.key, baseline, lineEnding, ...draft });
+          return this.makeTab({ origin: 'file', path: record.path, key: loaded.key, baseline, lineEnding, ...draft });
         }
       }
       return this.makeTab({ origin: 'note', recoveredFrom: record.path, ...draft });
@@ -400,9 +419,9 @@ export class Workbench {
     if (ref.path) {
       const loaded = await this.#load(ref.path, ref.tabId);
       if (!loaded) return null;
-      const { text, lineEnding, baseline, kind } = loaded.result;
+      const { text, lineEnding, baseline } = loaded.result;
       await this.#install(ref.path, loaded, { remember: false });
-      return this.makeTab({ origin: 'file', kind, text, path: ref.path, key: loaded.key, baseline, lineEnding, tabId: ref.tabId, ...view });
+      return this.makeTab({ origin: 'file', text, path: ref.path, key: loaded.key, baseline, lineEnding, tabId: ref.tabId, ...view });
     }
     if (ref.origin === 'welcome') return this.makeTab({ origin: 'welcome', text: welcome[currentLanguage()], tabId: ref.tabId, ...view });
     if (ref.origin === 'blank') return this.makeTab({ origin: 'blank', text: '', tabId: ref.tabId, ...view });
@@ -421,7 +440,7 @@ export class Workbench {
       this.notify(openError(entry?.record.path ?? ref.path ?? '', error));
       if (!entry) return null;
       const { record } = entry;
-      return this.makeTab({ origin: 'note', recoveredFrom: record.path, docId: record.docId, tabId: record.tabId, text: record.text, version: record.version, dirty: true });
+      return this.makeTab({ origin: 'note', recoveredFrom: record.path, docId: record.docId, tabId: record.tabId, text: record.text, kind: record.kind, version: record.version, dirty: true });
     }
   }
 

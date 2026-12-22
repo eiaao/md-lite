@@ -10,8 +10,8 @@
 
 | 期 | 内容 | 状态 |
 |---|---|---|
-| 0 | 每窗口文档模型、Rust 服务层、Svelte 重写、测试 | 已实现；Windows 上 T1–T7、重启、查找已通过。待复验：裸域名渲染、T8。未测：安装程序、文件关联 |
-| 1 | 多窗口、双窗格、更多文件类型 | 未开始 |
+| 0 | 每窗口文档模型、Rust 服务层、Svelte 重写、测试 | 已实现；Windows 上 T1–T8、重启、查找、裸域名渲染已通过，仓库所有者已用单 exe 验收。未测：安装程序、双击打开 |
+| 1 | 多窗口、双窗格、更多文件类型 | 进行中：1.5–1.8 已完成，1.1–1.4、1.9 未开始 |
 | 2 | 本仓库对 macOS 版的改动（中文、右侧大纲、Git 等） | 未开始 |
 | 3 | 上游其余功能（网页、终端、演示、数学公式、更新等） | 未开始 |
 
@@ -37,7 +37,7 @@ npx playwright install chromium
 | `cargo test`（在 `src-tauri` 目录） | Rust 测试 |
 | `npx tauri build` | 安装包，输出在 `src-tauri\target\release\bundle\nsis\` |
 
-7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。
+7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
 
 调试版里打开第二个窗口：在开发者工具运行 `window.__TAURI_INTERNALS__.invoke('dev_open_second_window')`。
 
@@ -73,12 +73,20 @@ npx playwright install chromium
 | 1.8 | 打开和另存为对话框、文件关联按类型处理 | `FileTypes.swift`、`tauri.conf.json` |
 | 1.9 | 恢复多个窗口、窗格和各自的标签 | `Session.swift` |
 
+### 1.5–1.8 行为清单（已完成）
+
+- 类型由前端 `src/lib/fileTypes.js` 判断：先看扩展名和文件名，看不出再看内容。取值为 `markdown`、`text`、`csv`、`tsv`、`log`、`code:<语言>`。保存内容不会改变类型，重新读取和另存为会重新判断。
+- 非 Markdown 没有编辑模式（Ctrl+2 进源码）、格式栏和大纲；状态栏显示行数和类型，纯文本仍显示字数。
+- CSV/TSV 显示为表格，最多 1000 行，超出时注明总数。代码超过 40 万字符不高亮。
+- 日志只读，也不会被 Ctrl+S 写回。超过 2 MB 只读末尾，从整行开始。停在末尾时跟随新行，往上滚就停止跟随，滚回末尾恢复。
+- 压缩成一行的 JSON 只在阅读时缩进，文件不变。
+- 打开对话框可多选，不按类型过滤；另存为沿用原扩展名。
+- 安装程序只把 `.md` 类设为默认打开，其他类型只出现在“打开方式”里（`src-tauri/open-with.nsh`，扩展名清单要与 `fileTypes.js` 一致）。
+
 实现要点：
 - 跨窗口移动标签：编辑器状态用 `serializeState` / `restoreState`（`src/editor.js`），归属用 `transfer_owner`。**目标窗口确认安装后，源窗口才移除标签**；转移要进入该文档的操作链。
 - 标签拖动用指针事件，不用 HTML5 拖放，否则会和 Tauri 的原生文件拖放冲突。
 - `origin`（来源）和 `kind`（类型）是两个字段，不要合并。
-- 日志要处理截断和轮转：文件变短或被替换时重新读取；只有停在末尾时才跟随。
-- 文件关联不要抢占代码类文件的默认应用。
 - 双窗格同时显示两份文档，而 `PaneView` 现在按单窗格写（`src/lib/view.svelte.js`），查找高亮名 `find` 也是全局的，都需要按窗格分开。
 
 ## 第 2 期：本仓库对 macOS 版的改动
@@ -167,14 +175,14 @@ npx playwright install chromium
 
 ### §2 读写（`disk.rs`、`watch.rs`）
 
-- `read_document` 返回 `{ text, lineEnding, baseline, kind, size }`。换行统一为 `\n`；非文本返回 `not-text`；超过 5 MB 返回 `too-large`；不是普通文件返回 `not-a-file`。`kind` 目前只有 `markdown`、`text`，第 1 期扩充。
+- `read_document` 返回 `{ text, lineEnding, baseline, size, tail }`。换行统一为 `\n`；非文本返回 `not-text`；超过 5 MB 返回 `too-large`；不是普通文件返回 `not-a-file`。`.log` 超过 2 MB 时只返回末尾并置 `tail`，不受 5 MB 限制，基准的 hash 也只算这一段。
 - `write_document(path, text, lineEnding, expected)`：
   - `expected` 是基准时，只按内容 hash 判断冲突，不看时间和大小。
   - `"absent"` 表示目标必须不存在。
   - `null` 只用于用户明确选择覆盖。
 - 写入：先确认可写，再写随机名临时文件，最后原子替换。保留换行符和 Unix 权限；符号链接写到它指向的文件，链接保留；只清理自己建的临时文件。同一文件的读写串行。
 - 基准里的 `mtimeNs`、`fileId` 是字符串，避免 JS 丢精度。
-- `watch` / `unwatch` 发送 `file-changed { path, baseline }`，跟随符号链接。
+- `watch` / `unwatch` 发送 `file-changed { path, baseline }`，跟随符号链接。100 毫秒内的变化合并成一次。日志另外每秒轮询：写入方不关闭文件时，Windows 不会及时报告追加。
 
 ### §3 恢复（`recovery.rs`）
 
@@ -235,12 +243,13 @@ npx playwright install chromium
 ## 已知限制
 
 需要处理或再决定：
-- **大写锁定**：开着时 Ctrl+Shift+K 插入链接，Ctrl+Shift+Z 变成再撤销一次。Ctrl+Y 不走这条路径。建议第 1 期修，**待定**。
 - **本地文件访问范围**：选择或拖入文件夹后，前端可读取的范围会超出“仅图片”。这是根据代码推断的，没有实测。彻底的做法是由 Rust 读图片并返回数据。**待定**。
 - **大文件**：打开、切到阅读模式、分屏里停止输入时，仍会渲染全文并卡顿。
 - 编辑模式的大纲：脚注里的标题，以及与 `<h1>` 标签隔了空行的标题，可能与阅读模式不一致。
 
 少见，暂不处理：
+- Linux 上，代码和文本类文件没有登记到“打开方式”。
+- UTF-16 日志（例如 PowerShell 5.1 用 `>` 生成的）按非文本拒绝，与 macOS 相同。
 - 网络盘写入很慢时，恢复记录要排队，崩溃可能丢失超过 5 秒的编辑。
 - 多层悬空符号链接、经过符号链接的 `..` 路径，可能写到别的文件（Linux、macOS）。
 - 外部程序改名后又新建同名文件，或另存为到同一文件的硬链接，归属可能错位。
@@ -262,4 +271,6 @@ npx playwright install chromium
 | T7 | F5、Ctrl+Shift+R | 页面不刷新 |
 | T8 | 约 4.8 MB 的文件，Ctrl+3 打字后停手 | 只有短暂停顿 |
 
-第 0 期剩余项：复验 T8；打开正文含 `README.md`、`example.com` 的文档，确认正文更新且两者不是链接；用安装程序安装后双击 `.md`（T6）；亲手按一次 T7 的按键。
+T8 在 7f0ff84 的 Windows 正式版上的结果：停手后停顿约 0.9 秒，刚打开后的第一次有时 1.8 秒；打开约 9 秒，切回阅读约 8 秒。8 次运行中前 2 次异常（一次切到源码模式后超过 20 秒没响应，一次脚本超时、没有输出），之后 6 次正常，原因未查明。
+
+第 0 期剩余项：用安装程序安装后双击 `.md`（T6）。

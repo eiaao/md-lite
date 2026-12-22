@@ -3,23 +3,25 @@
   import { t } from '../i18n.svelte.js';
   import { titleOf } from '../lib/workbench.svelte.js';
   import Icon from './Icon.svelte';
+  import { extensionOf, iconOf } from '../lib/fileTypes.js';
   let { actions } = $props();
   const wb = getContext('wb');
   const view = getContext('view');
   const doc = $derived(wb.doc);
+  const extension = $derived(doc?.path ? extensionOf(doc.path) : 'md');
   const modes = [['read', 'book', 'Lectura', 'Ctrl+1'], ['edit', 'pencil', 'Editor', 'Ctrl+2'], ['source', 'code', 'Código', 'Ctrl+3'], ['split', 'split', 'Dividida', 'Ctrl+4']];
 </script>
 
 <header id="toolbar">
   <button class="icon-button" id="sidebar-button" title="{t('Mostrar u ocultar la barra lateral')} · Ctrl+\" aria-label={t('Mostrar u ocultar la barra lateral')} onclick={actions.toggleSidebar}><Icon name="sidebar" /></button>
   <div class="title">
-    <span class="muted"><Icon name="file" /></span><span id="doc-title">{doc ? titleOf(doc) : ''}</span>
-    <span id="dirty-dot" hidden={!doc?.dirty}></span><span class="ext" hidden={doc?.dirty}>.md</span>
+    <span class="muted"><Icon name={iconOf(doc?.kind ?? 'markdown')} /></span><span id="doc-title">{doc ? titleOf(doc) : ''}</span>
+    <span id="dirty-dot" hidden={!doc?.dirty}></span><span class="ext" hidden={doc?.dirty || !extension}>.{extension}</span>
   </div>
   <div class="spacer"></div>
-  <div class="segmented" id="modes">
+  <div class="segmented" id="modes" hidden={doc?.readOnly}>
     {#each modes as [mode, iconName, label, keys] (mode)}
-      <button data-mode={mode} class:active={wb.tab?.mode === mode} aria-pressed={wb.tab?.mode === mode} title="{t(label)} · {keys}" aria-label={t(label)}
+      <button data-mode={mode} hidden={mode === 'edit' && doc?.kind !== 'markdown'} class:active={wb.tab?.mode === mode} aria-pressed={wb.tab?.mode === mode} title="{t(label)} · {keys}" aria-label={t(label)}
         onclick={() => view.setMode(mode)}><Icon name={iconName} /><span class="label">{t(label)}</span></button>
     {/each}
   </div>

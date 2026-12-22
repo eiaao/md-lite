@@ -2,6 +2,7 @@
   import { getContext } from 'svelte';
   import { t } from '../i18n.svelte.js';
   import Icon from './Icon.svelte';
+  import { iconOf, kindOfName } from '../lib/fileTypes.js';
   const wb = getContext('wb');
   const list = $derived(wb.recent.files.slice(0, 5));
   // A name shared by two recent files also shows its folder.
@@ -18,7 +19,7 @@
   <div id="recent">
     {#each rows as row (row.path)}
       <button class="recent-row" title={row.path} onclick={() => wb.act(wb.openPath(row.path))}>
-        <Icon name="file" size={13} /><span class="name">{row.name}</span>
+        <Icon name={iconOf(kindOfName(row.path) ?? 'text')} size={13} /><span class="name">{row.name}</span>
         {#if row.folder !== null}<span class="folder">{row.folder}</span>{/if}
       </button>
     {/each}

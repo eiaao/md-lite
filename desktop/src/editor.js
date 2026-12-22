@@ -1,11 +1,32 @@
-import { EditorState, EditorSelection, Compartment, Facet } from '@codemirror/state';
+import { EditorState, EditorSelection, Compartment, Facet, Prec } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, ViewPlugin, Decoration, WidgetType } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo, addCursorAbove, addCursorBelow } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
-import { syntaxHighlighting, HighlightStyle, syntaxTree } from '@codemirror/language';
+import { StreamLanguage, syntaxHighlighting, HighlightStyle, syntaxTree } from '@codemirror/language';
+import { c, cpp, csharp, dart, java, kotlin, objectiveC, scala } from '@codemirror/legacy-modes/mode/clike';
+import { css } from '@codemirror/legacy-modes/mode/css';
+import { diff } from '@codemirror/legacy-modes/mode/diff';
+import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile';
+import { go } from '@codemirror/legacy-modes/mode/go';
+import { javascript, json, typescript } from '@codemirror/legacy-modes/mode/javascript';
+import { julia } from '@codemirror/legacy-modes/mode/julia';
+import { lua } from '@codemirror/legacy-modes/mode/lua';
+import { perl } from '@codemirror/legacy-modes/mode/perl';
+import { powerShell } from '@codemirror/legacy-modes/mode/powershell';
+import { properties } from '@codemirror/legacy-modes/mode/properties';
+import { python } from '@codemirror/legacy-modes/mode/python';
+import { r } from '@codemirror/legacy-modes/mode/r';
+import { ruby } from '@codemirror/legacy-modes/mode/ruby';
+import { rust } from '@codemirror/legacy-modes/mode/rust';
+import { shell } from '@codemirror/legacy-modes/mode/shell';
+import { standardSQL } from '@codemirror/legacy-modes/mode/sql';
+import { swift } from '@codemirror/legacy-modes/mode/swift';
+import { html, xml } from '@codemirror/legacy-modes/mode/xml';
+import { yaml } from '@codemirror/legacy-modes/mode/yaml';
 import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches, findNext, findPrevious } from '@codemirror/search';
 import { tags } from '@lezer/highlight';
 import { t } from './i18n.svelte.js';
+import { HIGHLIGHT_LIMIT, languageOf } from './lib/fileTypes.js';
 
 const markStyle = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700' },
@@ -20,6 +41,23 @@ const markStyle = HighlightStyle.define([
   { tag: [tags.processingInstruction, tags.meta, tags.contentSeparator], color: 'var(--faint)' },
   { tag: tags.list, color: 'var(--muted)' },
 ]);
+
+const codeStyle = HighlightStyle.define([
+  { tag: [tags.keyword, tags.bool, tags.null, tags.atom, tags.tagName, tags.standard(tags.name)], color: 'var(--kw)' },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp, tags.inserted], color: 'var(--str)' },
+  { tag: tags.comment, color: 'var(--com)' },
+  { tag: tags.number, color: 'var(--num)' },
+  { tag: [tags.typeName, tags.className], color: 'var(--type)' },
+  { tag: tags.definition(tags.variableName), color: 'var(--fn)' },
+  { tag: [tags.propertyName, tags.attributeName, tags.meta], color: 'var(--attr)' },
+  { tag: tags.deleted, color: 'var(--caution)' },
+]);
+
+/** Highlighting in the editor, by the language names of fileTypes.js; the others are plain. */
+const streamModes = {
+  c, cpp, csharp, css, dart, diff, dockerfile: dockerFile, go, html, ini: properties, java, javascript, json, julia, kotlin, lua, objectivec: objectiveC,
+  perl, powershell: powerShell, python, r, ruby, rust, scala, shell, sql: standardSQL, swift, typescript, xml, yaml,
+};
 
 class CheckboxWidget extends WidgetType {
   constructor(checked, from) { super(); this.checked = checked; this.from = from; }
@@ -316,6 +354,19 @@ function insertBlock(view, block, caret) {
   return true;
 }
 
+/**
+ * With Caps Lock on, Ctrl+Shift+K arrives as a lower-case "k" and CodeMirror takes it for Ctrl+K.
+ * Runs the binding written with Shift instead.
+ */
+function withCapsLock(bindings) {
+  return [keymap.of(bindings), Prec.highest(EditorView.domEventHandlers({
+    keydown(event, view) {
+      if (!event.shiftKey || !(event.ctrlKey || event.metaKey) || event.altKey || !/^[a-z]$/.test(event.key)) return false;
+      return bindings.find(({ key }) => key === `Mod-Shift-${event.key}`)?.run(view) ?? false;
+    },
+  }))];
+}
+
 const formatKeymap = [
   { key: 'Mod-b', run: formatActions.bold },
   { key: 'Mod-i', run: formatActions.italic },
@@ -332,6 +383,9 @@ const formatKeymap = [
   { key: "Mod-'", run: formatActions.quote },
   { key: 'Mod-Shift-m', run: formatActions.codeBlock },
   { key: 'Mod-Alt-t', run: formatActions.table },
+];
+
+const redoKeymap = [
   { key: 'Mod-Shift-z', run: redo, preventDefault: true },
   { key: 'Mod-y', run: redo, preventDefault: true },
 ];
@@ -339,8 +393,17 @@ const formatKeymap = [
 /** The document a state belongs to, so an edit always lands on its own document. */
 const ownerFacet = Facet.define({ combine: (values) => values[0] ?? null });
 const modeSlot = new Compartment();
+const kindSlot = new Compartment();
 const lockSlot = new Compartment();
 const modeExtension = (mode) => (mode === 'edit' ? [livePreview, liveTheme] : [sourceTheme]);
+const proseTheme = Prec.high(EditorView.theme({ '.cm-content': { fontFamily: 'var(--body-font)', fontSize: 'var(--font-size)' } }));
+/** Markdown has its syntax and shortcuts; other files are edited as they are. */
+function kindExtension(kind, length) {
+  if (kind === 'markdown') return [markdown({ base: markdownLanguage }), syntaxHighlighting(markStyle), withCapsLock(formatKeymap)];
+  if (kind === 'text') return proseTheme;
+  const mode = length < HIGHLIGHT_LIMIT ? streamModes[languageOf(kind)] : null;
+  return mode ? [StreamLanguage.define(mode), syntaxHighlighting(codeStyle)] : [];
+}
 const lockExtension = (locked) => (locked ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []);
 
 /** Ctrl+Alt+Up/Down move between headings in the whole app (App.svelte), so they add no cursors here. */
@@ -350,7 +413,7 @@ const editingKeymap = defaultKeymap.filter(({ run }) => run !== addCursorAbove &
  * Editor configuration shared by every state. `onChange(owner, update)` hears only transactions
  * that change the text; selection, scrolling and reconfiguration do not reach it.
  */
-export function editorExtensions({ owner, mode = 'edit', locked = false, onChange }) {
+export function editorExtensions({ owner, mode = 'edit', locked = false, onChange, length = 0 }) {
   return [
     ownerFacet.of(owner),
     history(),
@@ -358,11 +421,11 @@ export function editorExtensions({ owner, mode = 'edit', locked = false, onChang
     dropCursor(),
     EditorView.lineWrapping,
     EditorState.allowMultipleSelections.of(true),
-    markdown({ base: markdownLanguage }),
-    syntaxHighlighting(markStyle),
+    kindSlot.of(kindExtension(owner?.kind ?? 'markdown', length)),
     search({ top: true }),
     highlightSelectionMatches(),
-    keymap.of([...formatKeymap, ...searchKeymap, ...historyKeymap, indentWithTab, ...editingKeymap]),
+    withCapsLock(redoKeymap),
+    keymap.of([...searchKeymap, ...historyKeymap, indentWithTab, ...editingKeymap]),
     modeSlot.of(modeExtension(mode === 'split' ? 'source' : mode)),
     lockSlot.of(lockExtension(locked)),
     EditorView.contentAttributes.of({ spellcheck: 'true', autocapitalize: 'off' }),
@@ -399,7 +462,7 @@ export function createEditor(parent, { onChange }) {
     view,
     get text() { return view.state.doc.toString(); },
     /** A fresh state for a document; each document keeps its own state and undo history. */
-    createState(text, owner, stateMode = 'edit') { return EditorState.create({ doc: text, extensions: editorExtensions(options(owner, stateMode)) }); },
+    createState(text, owner, stateMode = 'edit') { return EditorState.create({ doc: text, extensions: editorExtensions({ ...options(owner, stateMode), length: text.length }) }); },
     get state() { return view.state; },
     restore(state, stateMode) {
       mode = stateMode === 'split' ? 'source' : stateMode;
@@ -411,6 +474,8 @@ export function createEditor(parent, { onChange }) {
       mode = next === 'split' ? 'source' : next;
       applyMode();
     },
+    /** The document on screen became another kind of file (Save As). */
+    setKind(kind) { view.dispatch({ effects: kindSlot.reconfigure(kindExtension(kind, view.state.doc.length)) }); },
     /** Stops all editing while the window closes or quits. */
     setLocked(value) {
       locked = value;

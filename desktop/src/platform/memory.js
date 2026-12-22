@@ -2,7 +2,7 @@
 // It keeps files, ownership, recovery records, preferences and the close/quit coordinator the
 // way the native side does, and lets a test hold any command to prove the order of operations.
 
-const MAX_SIZE = 5 * 1024 * 1024;
+const MAX_SIZE = 5_000_000;
 
 function fail(code, extra = {}) {
   return Object.assign({ code, message: code }, extra);
@@ -156,7 +156,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       if (!file || file.data) throw fail(file ? 'not-text' : 'not-found');
       if (file.text.length > MAX_SIZE) throw fail('too-large');
       if (/[\u0000-\u0008\u000e-\u001a]/.test(file.text)) throw fail('not-text');
-      return { text: file.text, lineEnding: file.lineEnding, baseline: baseline(file), kind: /\.txt$/i.test(path) ? 'text' : 'markdown', size: file.text.length };
+      return { text: file.text, lineEnding: file.lineEnding, baseline: baseline(file), size: file.text.length, tail: false };
     },
     write_document({ path, text, lineEnding, expected }) {
       check(path, expected);
@@ -272,7 +272,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
 
     async openDialog() {
       const path = window.prompt('Open', '/memory/');
-      return path || null;
+      return path ? [path] : [];
     },
     async saveDialog(defaultName) {
       const name = window.prompt('Save as', defaultName);

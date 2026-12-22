@@ -5,8 +5,6 @@ import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import * as dialog from '@tauri-apps/plugin-dialog';
 
-const markdownFilter = [{ name: 'Markdown', extensions: ['md', 'markdown', 'mdown', 'mkd', 'txt'] }];
-
 export function createTauriPlatform() {
   const current = getCurrentWindow();
   return {
@@ -15,12 +13,13 @@ export function createTauriPlatform() {
     /** Events sent to this window and broadcasts to every window. */
     listen(event, handler) { return current.listen(event, handler); },
 
+    /** The chosen files; none when cancelled. No filter: Makefile and .env have no extension to list. */
     async openDialog() {
-      const result = await dialog.open({ multiple: false, directory: false, filters: markdownFilter });
-      return typeof result === 'string' ? result : null;
+      return (await dialog.open({ multiple: true, directory: false })) ?? [];
     },
-    async saveDialog(defaultPath) {
-      return dialog.save({ defaultPath, filters: [{ name: 'Markdown', extensions: ['md'] }] });
+    async saveDialog(defaultPath, extension) {
+      const name = extension === 'md' ? 'Markdown' : extension.toUpperCase();
+      return dialog.save({ defaultPath, filters: extension ? [{ name, extensions: [extension] }] : [] });
     },
     async folderDialog() {
       const result = await dialog.open({ multiple: false, directory: true });

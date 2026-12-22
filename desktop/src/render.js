@@ -25,9 +25,23 @@ import swift from 'highlight.js/lib/languages/swift';
 import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
+import dart from 'highlight.js/lib/languages/dart';
+import elixir from 'highlight.js/lib/languages/elixir';
+import graphql from 'highlight.js/lib/languages/graphql';
+import julia from 'highlight.js/lib/languages/julia';
+import lua from 'highlight.js/lib/languages/lua';
+import makefile from 'highlight.js/lib/languages/makefile';
+import nix from 'highlight.js/lib/languages/nix';
+import objectivec from 'highlight.js/lib/languages/objectivec';
+import perl from 'highlight.js/lib/languages/perl';
+import powershell from 'highlight.js/lib/languages/powershell';
+import r from 'highlight.js/lib/languages/r';
+import scala from 'highlight.js/lib/languages/scala';
+import { HIGHLIGHT_LIMIT, languageOf, markdownTable, prettyJSON } from './lib/fileTypes.js';
 import { t } from './i18n.svelte.js';
 
-const languages = { bash, c, cpp, csharp, css, diff, dockerfile, go, ini, java, javascript, json, kotlin, markdown, php, python, ruby, rust, sql, swift, typescript, xml, yaml };
+const languages = { bash, c, cpp, csharp, css, diff, dockerfile, go, ini, java, javascript, json, kotlin, markdown, php, python, ruby, rust, sql, swift, typescript, xml, yaml,
+  dart, elixir, graphql, julia, lua, makefile, nix, objectivec, perl, powershell, r, scala };
 for (const [name, definition] of Object.entries(languages)) hljs.registerLanguage(name, definition);
 hljs.registerAliases(['sh', 'shell', 'zsh', 'console'], { languageName: 'bash' });
 hljs.registerAliases(['toml', 'env', 'conf'], { languageName: 'ini' });
@@ -94,6 +108,55 @@ function frontMatter(source) {
   if (!match) return null;
   const lines = match[0].split('\n').length - 1;
   return { yaml: match[1], masked: '\n'.repeat(lines) + source.slice(match[0].length) };
+}
+
+function codeBox(text, language, label) {
+  const box = document.createElement('div');
+  box.className = 'codeblock';
+  box.innerHTML = `<div class="codehead"><span class="lang"></span><button class="copy" type="button" title="${t('Copiar')}">${copyIcon}</button></div><pre><code class="hljs"></code></pre>`;
+  box.querySelector('.lang').textContent = label;
+  const code = box.querySelector('code');
+  if (language && hljs.getLanguage(language)) code.innerHTML = hljs.highlight(text, { language, ignoreIllegals: true }).value;
+  else code.textContent = text;
+  return box;
+}
+
+const CHUNK_LINES = 200;
+
+/**
+ * Text in blocks of lines. The browser lays out only the blocks near the screen (styles.css), so
+ * a 2 MB log can be drawn again at every new line. The last blocks are always laid out: a log is
+ * read at its end, which must not move as they appear.
+ */
+function plainText(text, kind) {
+  const plain = document.createElement('div');
+  plain.className = `plain ${kind}`;
+  const lines = text.split(/(?<=\n)/);
+  for (let i = 0; i < lines.length; i += CHUNK_LINES) {
+    const chunk = document.createElement('div');
+    const own = lines.slice(i, i + CHUNK_LINES);
+    chunk.textContent = own.join('');
+    if (i + 2 * CHUNK_LINES < lines.length) {
+      chunk.className = 'chunk';
+      chunk.style.setProperty('--lines', own.length);
+    }
+    plain.append(chunk);
+  }
+  return plain;
+}
+
+/** A file that is not Markdown, shown as it is. Same result as `renderMarkdown`; it has no outline. */
+export function renderFile(text, kind) {
+  if (kind === 'csv' || kind === 'tsv') return { ...renderMarkdown(markdownTable(text, kind === 'csv' ? ',' : '\t')), outline: [] };
+  const fragment = document.createDocumentFragment();
+  const language = languageOf(kind);
+  if (language) {
+    const body = (language === 'json' ? prettyJSON(text) : text).replace(/\n+$/, '');
+    fragment.append(codeBox(body, body.length < HIGHLIGHT_LIMIT ? language : null, language));
+  } else {
+    fragment.append(plainText(text, kind));
+  }
+  return { fragment, outline: [], blocked: 0 };
 }
 
 /**
@@ -178,18 +241,9 @@ export function renderMarkdown(source, { allowRemote = false, outlineOnly = fals
       pre.replaceWith(diagram);
       continue;
     }
-    if (language && hljs.getLanguage(language)) {
-      code.innerHTML = hljs.highlight(code.textContent, { language, ignoreIllegals: true }).value;
-    }
-    code.classList.add('hljs');
-    const box = document.createElement('div');
-    box.className = 'codeblock';
+    const box = codeBox(code.textContent, language, code.dataset.label || language);
     if (line) box.dataset.line = line;
-    const label = code.dataset.label || language;
-    box.innerHTML = `<div class="codehead"><span class="lang"></span><button class="copy" type="button" title="${t('Copiar')}">${copyIcon}</button></div>`;
-    box.querySelector('.lang').textContent = label;
     pre.replaceWith(box);
-    box.append(pre);
   }
 
   // Tables scroll horizontally instead of overflowing the column.

@@ -2,7 +2,8 @@
 // Each tab keeps its own editor state, mode and scroll; showing a tab swaps them in.
 
 import { createEditor } from '../editor.js';
-import { outlineOf, renderMarkdown, renderDiagrams } from '../render.js';
+import { outlineOf, renderFile, renderMarkdown, renderDiagrams } from '../render.js';
+import { allowedMode } from './fileTypes.js';
 import { t } from '../i18n.svelte.js';
 
 export const darkQuery = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -54,7 +55,10 @@ export class PaneView {
     let reportTimer;
     reader.addEventListener('scroll', () => {
       onScroll();
-      if (this.shown && !this.#loading) this.shown.readerScroll = reader.scrollTop;
+      if (this.shown && !this.#loading) {
+        this.shown.readerScroll = reader.scrollTop;
+        this.shown.followsEnd = reader.scrollTop + reader.clientHeight >= reader.scrollHeight - 40;
+      }
       clearTimeout(reportTimer);
       reportTimer = setTimeout(() => this.wb.reportLayout(), 800);
     }, { passive: true });
@@ -90,20 +94,33 @@ export class PaneView {
     this.findStatus = '';
     this.#findHit = null;
     this.#loading = true;
-    tab.editorState ??= this.editor.createState(tab.doc.text, tab.doc);
+    tab.editorState ??= this.#editorStateOf(tab);
     this.editor.restore(tab.editorState, tab.mode === 'read' ? tab.lastEditMode : tab.mode);
     // Only a real position is put back: a pending "top" would undo the first scroll the user makes
     // once a hidden editor shows.
     if (tab.editorScroll) this.editor.scrollToPosition(tab.editorScroll);
     this.render({ keepScroll: false });
-    this.reader.scrollTop = tab.readerScroll;
+    if (!this.#follows(tab)) this.reader.scrollTop = tab.readerScroll;
     this.#loading = false;
     this.trackPosition();
   }
 
+  /** A log never shows the editor, so its text does not go there. */
+  #editorStateOf(tab) { return this.editor.createState(tab.doc.readOnly ? '' : tab.doc.text, tab.doc); }
+
+  #follows(tab) { return tab.doc.kind === 'log' && tab.followsEnd; }
+
+  /** Saved as another kind of file: the undo history stays. */
+  kindChanged() {
+    this.editor.setKind(this.shown.doc.kind);
+    if (this.shown.mode !== 'read') this.editor.setMode(this.shown.mode);
+    this.render();
+  }
+
   /** The document's text was replaced (reload, external change): a fresh editor state, no history. */
   documentReplaced(tab) {
-    tab.editorState = this.editor.createState(tab.doc.text, tab.doc);
+    tab.editorState = this.#editorStateOf(tab);
+    tab.fitMode();
     if (tab !== this.shown) return;
     this.#loading = true;
     this.editor.restore(tab.editorState, tab.mode === 'read' ? tab.lastEditMode : tab.mode);
@@ -119,15 +136,17 @@ export class PaneView {
     clearTimeout(this.#renderTimer);
     // The page is hidden: only the outline follows the text. setMode draws the page when it shows.
     if (tab.mode === 'edit' || tab.mode === 'source') {
-      tab.outline = outlineOf(tab.doc.text, { allowRemote: tab.remote });
+      tab.outline = tab.doc.kind === 'markdown' ? outlineOf(tab.doc.text, { allowRemote: tab.remote }) : [];
       return;
     }
     const scroll = this.reader.scrollTop;
-    const { fragment, outline, blocked } = renderMarkdown(tab.doc.text, { allowRemote: tab.remote });
+    const { fragment, outline, blocked } = tab.doc.kind === 'markdown'
+      ? renderMarkdown(tab.doc.text, { allowRemote: tab.remote }) : renderFile(tab.doc.text, tab.doc.kind);
     this.article.replaceChildren(fragment);
     tab.outline = outline;
     tab.blocked = blocked;
-    if (keepScroll) this.reader.scrollTop = scroll;
+    if (this.#follows(tab)) this.reader.scrollTop = this.reader.scrollHeight;
+    else if (keepScroll) this.reader.scrollTop = scroll;
     this.resolveImages();
     renderDiagrams(this.article, this.dark);
   }
@@ -167,7 +186,9 @@ export class PaneView {
 
   // ---------------------------------------------------------------- modes and navigation
 
+  /** Files that are not Markdown have no line numbers on the page; their text is laid out evenly. */
   readerTopLine() {
+    if (this.shown.doc.kind !== 'markdown') return Math.round(this.reader.scrollTop / this.reader.scrollHeight * this.editor.view.state.doc.lines);
     const top = this.reader.getBoundingClientRect().top + 16;
     let best = 0;
     for (const node of this.article.querySelectorAll('[data-line]')) {
@@ -178,6 +199,7 @@ export class PaneView {
   }
 
   scrollReaderToLine(line) {
+    if (this.shown.doc.kind !== 'markdown') { this.reader.scrollTop = line / this.editor.view.state.doc.lines * this.reader.scrollHeight; return; }
     let target = null;
     for (const node of this.article.querySelectorAll('[data-line]')) {
       if (Number(node.dataset.line) > line) break;
@@ -189,6 +211,7 @@ export class PaneView {
 
   setMode(next) {
     const tab = this.shown;
+    next = allowedMode(tab.doc.kind, next);
     if (next === tab.mode) return;
     const anchor = tab.mode === 'read' ? this.readerTopLine() : this.editor.topLine();
     const previous = tab.mode;
@@ -213,6 +236,7 @@ export class PaneView {
 
   toggleEditing() {
     const tab = this.shown;
+    if (tab.doc.kind !== 'markdown') { this.setMode(tab.mode === 'read' ? 'source' : 'read'); return; }
     this.setMode(tab.mode === 'edit' || tab.mode === 'source' ? 'read' : tab.lastEditMode);
   }
 
@@ -220,6 +244,7 @@ export class PaneView {
     if (action === 'undo') return this.editor.undo();
     if (action === 'redo') return this.editor.redo();
     const tab = this.shown;
+    if (tab.doc.kind !== 'markdown') return;
     if (tab.mode === 'read') this.setMode('edit');
     // Only on the tab it was asked for (the frozen check is the editor's own, see editor.js).
     requestAnimationFrame(() => { if (this.shown === tab) this.editor.format(action); });

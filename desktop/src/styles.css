@@ -297,6 +297,9 @@ html { overflow: hidden; }
 .codehead .copy:hover { color: var(--text); background: var(--hover); }
 .codehead .copy.copied { color: var(--accent); }
 .codeblock pre { margin: 0; padding: 6px 16px 14px; overflow-x: auto; }
+.markdown .plain { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.markdown .plain .chunk { content-visibility: auto; contain-intrinsic-block-size: auto calc(var(--lines) * 1lh); }
+.markdown .plain.log { font-family: var(--mono-font); font-size: calc(var(--font-size) * 0.8); line-height: 1.5; }
 .codeblock code { font-size: calc(var(--font-size) * 0.8); line-height: 1.55; color: var(--text); tab-size: 4; }
 .hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-selector-tag, .hljs-meta .hljs-keyword { color: var(--kw); }
 .hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-addition { color: var(--str); }

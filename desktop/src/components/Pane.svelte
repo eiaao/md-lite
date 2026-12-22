@@ -49,7 +49,7 @@
 <main id="main">
   <TabStrip {pane} />
   <Toolbar {actions} />
-  <FormatBar hidden={mode === 'read' || view.focusMode} />
+  <FormatBar hidden={mode === 'read' || view.focusMode || doc?.kind !== 'markdown'} />
   <div id="banner" hidden={!(mode === 'read' && tab?.blocked > 0 && !tab?.remote)}>
     <span id="banner-text">{t('%d imágenes remotas bloqueadas para proteger tu privacidad.', tab?.blocked ?? 0)}</span>
     <button id="banner-button" onclick={() => view.showRemoteImages()}>{t('Mostrar')}</button>
