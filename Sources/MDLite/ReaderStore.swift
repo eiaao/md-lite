@@ -372,7 +372,7 @@ final class ReaderStore: ObservableObject {
             fileURL = url
             remoteURL = nil
             lastWritten = file.text
-            lastBytes = SHA256.hash(data: file.data)
+            lastBytes = file.bytes
             if !prefs.alwaysLoadRemoteImages { remoteImagesAllowed = false }
             // The live Markdown editor means nothing for code; logs are only read.
             if kind.isReadOnly || (!kind.isMarkdown && mode == .edit) { mode = .read }
@@ -390,7 +390,8 @@ final class ReaderStore: ObservableObject {
     private struct FileContent {
         var text = ""
         var encoding = TextEncoding.utf8
-        var data = Data()
+        /// Of what was read.
+        var bytes: SHA256Digest?
         /// For a long log, of which only the end is read, starting at a line: where that is in the file.
         var logWindow: (readLength: Int, tailStart: Int)?
     }
@@ -421,14 +422,21 @@ final class ReaderStore: ObservableObject {
                 tailStart = offset + (newline - data.startIndex) + 1
                 data = data[(newline + 1)...]
             }
-            let decoded = FileTypes.decode(data)
+            let bytes = SHA256.hash(data: data)
+            let decoded = known(bytes) ?? FileTypes.decode(data)
             return FileContent(text: decoded?.text ?? String(decoding: data, as: UTF8.self), encoding: decoded?.encoding ?? .utf8,
-                               data: data, logWindow: (readLength, tailStart))
+                               bytes: bytes, logWindow: (readLength, tailStart))
         }
         guard size <= Self.sizeLimit else { throw ReaderError.tooLarge }
         let data = try Data(contentsOf: url)
-        guard let decoded = FileTypes.decode(data) else { throw ReaderError.invalidText }
-        return FileContent(text: decoded.text, encoding: decoded.encoding, data: data)
+        let bytes = SHA256.hash(data: data)
+        guard let decoded = known(bytes) ?? FileTypes.decode(data) else { throw ReaderError.invalidText }
+        return FileContent(text: decoded.text, encoding: decoded.encoding, bytes: bytes)
+    }
+
+    /// The text and encoding of bytes this document last read or wrote.
+    private func known(_ bytes: SHA256Digest) -> (text: String, encoding: TextEncoding)? {
+        bytes == lastBytes ? lastWritten.map { ($0, encoding) } : nil
     }
 
     private static let logTail = 2_000_000
@@ -877,6 +885,8 @@ final class ReaderStore: ObservableObject {
 
     private func loadFromDisk(_ url: URL, force: Bool = false) {
         do {
+            // Another kind of file took its place, such as a presentation where a pointer to it was.
+            if !isDirty, FileTypes.viewer(of: url) != kind.viewer { open(url, remember: false); return }
             if kind.viewer != nil {
                 _ = try checkedForViewer(url)
                 watch(url)
@@ -885,25 +895,22 @@ final class ReaderStore: ObservableObject {
             }
             let file = try readFile(url)
             watch(url)
-            let bytes = SHA256.hash(data: file.data)
             // This app's own saves come back here too; only a change from outside counts.
-            let unchanged = bytes == lastBytes
-            if unchanged, !force { return }
-            let updated = unchanged ? lastWritten ?? file.text : file.text
-            let stored = unchanged ? encoding : file.encoding
+            if file.bytes == lastBytes, !force { return }
+            let updated = file.text
             if !force && (updated == lastWritten || updated == source || isDirty) {
                 // The same text stored another way: this document follows, with its edits.
                 if updated == lastWritten || updated == source {
-                    encoding = stored
+                    encoding = file.encoding
                     lastWritten = updated
-                    lastBytes = bytes
+                    lastBytes = file.bytes
                 }
                 return
             }
             logWindow = file.logWindow
-            encoding = stored
+            encoding = file.encoding
             lastWritten = updated
-            lastBytes = bytes
+            lastBytes = file.bytes
             let top = currentHeading
             let following = kind == .log && followsEnd
             localKind = FileTypes.kind(of: url, source: updated)

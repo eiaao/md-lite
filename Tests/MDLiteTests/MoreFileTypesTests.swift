@@ -268,6 +268,31 @@ final class MoreFileTypesTests: XCTestCase {
         XCTAssertEqual(store.encoding, .gbk)
     }
 
+    func testItsOwnSaveIsNeverRefused() throws {
+        // DE AD BE EF: on its own nobody would take it for Chinese.
+        let (store, _) = try gbkStore("a.txt", "你好")
+        store.editorDidChange("蕲撅")
+        XCTAssertTrue(store.save())
+        store.reloadIfChanged()
+        store.reload()
+        XCTAssertNil(store.error)
+        XCTAssertEqual(store.source, "蕲撅")
+    }
+
+    func testAFileReplacedByAnotherKindIsShownAsThatKind() throws {
+        let file = try directory().appendingPathComponent("talk.key")
+        try Data("version https://git-lfs.github.com/spec/v1\n".utf8).write(to: file)
+        let store = ReaderStore()
+        store.open(file)
+        XCTAssertNil(store.kind.viewer)
+        let presentation = Data([0x50, 0x4b, 3, 4, 0, 0, 0, 0])
+        try presentation.write(to: file)
+        store.reloadIfChanged()
+        XCTAssertEqual(store.kind, .viewer(.office))
+        XCTAssertTrue(store.save())
+        XCTAssertEqual(try Data(contentsOf: file), presentation)
+    }
+
     func testAnEncodingChangedOutsideIsKeptWithEditsInProgress() throws {
         let (store, file) = try gbkStore("a.txt", "你好")
         store.editorDidChange("你好吗")
