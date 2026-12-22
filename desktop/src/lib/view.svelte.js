@@ -12,6 +12,8 @@ export class PaneView {
   progress = $state(0);
   findOpen = $state(false);
   findStatus = $state('');
+  /** Bumped each time find is asked for: the box takes the focus even when it is already open. */
+  findRequests = $state(0);
   focusMode = $state(false);
   systemDark = $state(darkQuery?.matches ?? false);
   shown = null;
@@ -64,7 +66,11 @@ export class PaneView {
       if (this.shown && !this.#loading && this.editor.view.scrollDOM.clientHeight) this.shown.editorScroll = this.editor.topPosition();
       if (this.shown?.mode !== 'split' || syncing) return;
       syncing = true;
-      requestAnimationFrame(() => { syncing = false; this.scrollReaderToLine(this.editor.topLine()); });
+      const tab = this.shown;
+      requestAnimationFrame(() => {
+        syncing = false;
+        if (this.shown === tab && tab.mode === 'split') this.scrollReaderToLine(this.editor.topLine());
+      });
     }, { passive: true });
   }
 
@@ -81,6 +87,8 @@ export class PaneView {
     this.shown = tab;
     this.currentHeading = null;
     this.findOpen = false;
+    this.findStatus = '';
+    this.#findHit = null;
     this.#loading = true;
     tab.editorState ??= this.editor.createState(tab.doc.text, tab.doc);
     this.editor.restore(tab.editorState, tab.mode === 'read' ? tab.lastEditMode : tab.mode);
@@ -270,9 +278,10 @@ export class PaneView {
   showFind() {
     if (this.shown.mode !== 'read') { this.editor.find(); return; }
     this.findOpen = true;
+    this.findRequests++;
   }
 
-  /** The last reading-mode hit: its offset in the page text, valid while that text is unchanged. */
+  /** The last reading-mode hit: its offset, valid for the same term in the same text of this tab. */
   #findHit = null;
 
   /**
@@ -291,11 +300,11 @@ export class PaneView {
     const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
     const matches = [...text.matchAll(pattern)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
     if (!matches.length) { this.findStatus = t('Sin resultados'); return false; }
-    const last = this.#findHit?.text === text ? this.#findHit.start : null;
+    const last = this.#findHit?.text === text && this.#findHit.term === term ? this.#findHit.start : null;
     const match = backwards
       ? (last === null ? matches.at(-1) : matches.findLast((m) => m.start < last) ?? matches.at(-1))
       : (last === null ? matches[0] : matches.find((m) => m.start > last) ?? matches[0]);
-    this.#findHit = { text, start: match.start };
+    this.#findHit = { text, term, start: match.start };
     // The text node a match starts in, and the one its last character is in.
     const point = (offset, within) => {
       const { node, start: from } = nodes.findLast((item) => (within ? item.start < offset : item.start <= offset));

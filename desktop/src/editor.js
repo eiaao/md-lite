@@ -1,6 +1,6 @@
 import { EditorState, EditorSelection, Compartment, Facet } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, ViewPlugin, Decoration, WidgetType } from '@codemirror/view';
-import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo, addCursorAbove, addCursorBelow } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { syntaxHighlighting, HighlightStyle, syntaxTree } from '@codemirror/language';
 import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpen, highlightSelectionMatches, findNext, findPrevious } from '@codemirror/search';
@@ -343,6 +343,9 @@ const lockSlot = new Compartment();
 const modeExtension = (mode) => (mode === 'edit' ? [livePreview, liveTheme] : [sourceTheme]);
 const lockExtension = (locked) => (locked ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []);
 
+/** Ctrl+Alt+Up/Down move between headings in the whole app (App.svelte), so they add no cursors here. */
+const editingKeymap = defaultKeymap.filter(({ run }) => run !== addCursorAbove && run !== addCursorBelow);
+
 /**
  * Editor configuration shared by every state. `onChange(owner, update)` hears only transactions
  * that change the text; selection, scrolling and reconfiguration do not reach it.
@@ -359,7 +362,7 @@ export function editorExtensions({ owner, mode = 'edit', locked = false, onChang
     syntaxHighlighting(markStyle),
     search({ top: true }),
     highlightSelectionMatches(),
-    keymap.of([...formatKeymap, ...searchKeymap, ...historyKeymap, indentWithTab, ...defaultKeymap]),
+    keymap.of([...formatKeymap, ...searchKeymap, ...historyKeymap, indentWithTab, ...editingKeymap]),
     modeSlot.of(modeExtension(mode === 'split' ? 'source' : mode)),
     lockSlot.of(lockExtension(locked)),
     EditorView.contentAttributes.of({ spellcheck: 'true', autocapitalize: 'off' }),
@@ -389,6 +392,9 @@ export function createEditor(parent, { onChange }) {
     view.contentDOM.spellcheck = mode === 'edit';
   };
 
+  /** The start of the line `pixels` below the top edge of the editor's viewport. */
+  const positionBelowTop = (pixels) => view.lineBlockAtHeight(view.scrollDOM.scrollTop - view.documentPadding.top + pixels).from;
+
   return {
     view,
     get text() { return view.state.doc.toString(); },
@@ -412,7 +418,7 @@ export function createEditor(parent, { onChange }) {
     },
     focus() { view.focus(); },
     /** The document position at the top of the editor's viewport (kept per tab). */
-    topPosition() { return view.lineBlockAtHeight(view.scrollDOM.scrollTop - view.documentPadding.top).from; },
+    topPosition() { return positionBelowTop(0); },
     /** Scrolls so `position` is at the top, once CodeMirror has laid the text out. */
     scrollToPosition(position) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(position, view.state.doc.length), { y: 'start' }) }); },
     format(action) { formatActions[action]?.(view); view.focus(); },
@@ -431,8 +437,7 @@ export function createEditor(parent, { onChange }) {
       view.dispatch({ changes: { from: at, to: at + 1, insert: match[1] === ' ' ? 'x' : ' ' } });
     },
     topLine() {
-      const block = view.lineBlockAtHeight(view.scrollDOM.scrollTop - view.documentTop + view.scrollDOM.getBoundingClientRect().top + 8);
-      return view.state.doc.lineAt(block.from).number - 1;
+      return view.state.doc.lineAt(positionBelowTop(8)).number - 1;
     },
     scrollToLine(lineIndex, select = true) {
       const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, lineIndex + 1)));

@@ -92,11 +92,9 @@ fn read_limited(file: &mut File) -> io::Result<Option<Vec<u8>>> {
 
 pub fn read_document(path: &Path) -> AppResult<ReadResult> {
     let at = |e| AppError::io_at(e, path.display());
+    pathkey::require_file(path)?;
     let mut file = File::open(path).map_err(at)?;
     let meta = file.metadata().map_err(at)?;
-    if !meta.is_file() {
-        return Err(AppError::new("not-a-file", path.display().to_string()));
-    }
     if meta.len() > MAX_TEXT {
         return Err(AppError::new("too-large", path.display().to_string()));
     }
@@ -174,8 +172,8 @@ pub fn write_document(path: &Path, text: &str, line_ending: LineEnding, expected
 /// ever removed. `before_replace` runs between writing and renaming (a seam for tests).
 pub fn atomic_replace(target: &Path, bytes: &[u8], before_replace: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     let dir = target.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent folder"))?;
-    let name = target.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
-    let temporary = dir.join(format!(".{}.{}.mdlite-tmp", name.to_string_lossy(), uuid::Uuid::new_v4().simple()));
+    // Without the target's name, which may already be as long as the file system allows.
+    let temporary = dir.join(format!(".{}.mdlite-tmp", uuid::Uuid::new_v4().simple()));
     let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
     let result = (|| {
         file.write_all(bytes)?;
@@ -286,6 +284,32 @@ mod tests {
         atomic_replace(&target, b"same", || Ok(())).unwrap();
         write_document(&target, "edited", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "edited");
+    }
+
+    // A name near the 255-byte limit still leaves room for the temporary file.
+    #[test]
+    fn long_names_can_be_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{}.md", "n".repeat(240)));
+        fs::write(&target, "old").unwrap();
+        write_document(&target, "new", LineEnding::Lf, &Expected::Any).unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+    }
+
+    // Opening a named pipe nobody writes to would wait forever; it is refused before that.
+    #[cfg(unix)]
+    #[test]
+    fn named_pipe_is_not_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("pipe.md");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let (done, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let claimed = pathkey::resolve(&pipe.to_string_lossy()).unwrap_err().code;
+            done.send((claimed, read_document(&pipe).unwrap_err().code)).unwrap();
+        });
+        let codes = answer.recv_timeout(std::time::Duration::from_secs(3)).expect("does not block");
+        assert_eq!(codes, ("not-a-file", "not-a-file"));
     }
 
     // W4 boundary: same size and mtime but other content is still a conflict.

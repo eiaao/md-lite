@@ -406,3 +406,108 @@ test.describe('code review round 3', () => {
     expect(await page.evaluate(() => CSS.highlights.has('find'))).toBe(false);
   });
 });
+
+test.describe('code review round 4', () => {
+  const sections = Array.from({ length: 60 }, (_, i) => `## Part ${i}\n\n${'text '.repeat(60)}`).join('\n\n');
+  const frames = (page) => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+  test('r4 #8 a drop while the window closes is refused like any other input', async ({ app, page }) => {
+    await app.write('/docs/late.md', 'late');
+    await app.open('/docs/a.md', 'alpha');
+    const claims = await page.evaluate(async () => {
+      const { platform, workbench } = window.mdlite;
+      workbench.freeze();
+      platform.drop(['/docs/late.md']);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return platform.state.calls.filter((call) => call.cmd === 'claim_open' && call.args.path === '/docs/late.md').length;
+    });
+    expect(claims).toBe(0);
+  });
+
+  test('r4 #12 split scrolling started in one tab does not move the tab shown next', async ({ app, page }) => {
+    await app.open('/docs/b.md', sections);
+    await page.evaluate(() => { document.querySelector('#reader').scrollTop = 1500; });
+    await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.readerScroll)).toBe(1500);
+    await app.open('/docs/a.md', sections, { newTab: true });
+    await page.keyboard.press(`${mod}+4`);
+    await frames(page);
+    // The scroll event, its frame, and the change of tab in between.
+    await page.evaluate(() => new Promise((resolve) => {
+      const { view, workbench } = window.mdlite;
+      const scroller = view.editor.view.scrollDOM;
+      scroller.addEventListener('scroll', () => {
+        workbench.select(workbench.tabs.find((tab) => tab.doc.path === '/docs/b.md'));
+        queueMicrotask(resolve);
+      }, { once: true });
+      scroller.scrollTop = 600;
+    }));
+    await frames(page);
+    await expect(page.locator('#doc-title')).toHaveText('b');
+    expect(await page.evaluate(() => document.querySelector('#reader').scrollTop)).toBe(1500);
+  });
+
+  test('r4 #13 the line at the top of a scrolled editor is the one shown there', async ({ app, page }) => {
+    await app.open('/docs/long.md', Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n'));
+    await page.keyboard.press(`${mod}+3`);
+    await frames(page);
+    await page.evaluate(() => { window.mdlite.view.editor.view.scrollDOM.scrollTop = 3000; });
+    await frames(page);
+    const { said, shown } = await page.evaluate(() => {
+      const { editor } = window.mdlite.view;
+      const top = editor.view.scrollDOM.getBoundingClientRect().top + 8;
+      const line = [...document.querySelectorAll('.cm-line')].find((item) => item.getBoundingClientRect().bottom > top);
+      return { said: editor.topLine(), shown: Number(line.textContent.split(' ')[1]) };
+    });
+    expect(shown).toBeGreaterThan(50);
+    expect(said).toBe(shown);
+  });
+
+  test('r4 #14 Ctrl+Alt+Down in the editor goes to the next heading', async ({ app, page }) => {
+    await app.open('/docs/parts.md', '# One\n\ntext\n\n# Two\n\ntext\n\n# Three\n');
+    await page.keyboard.press(`${mod}+3`);
+    await frames(page);
+    await page.locator('.cm-content').focus();
+    await page.keyboard.press(`${mod}+Alt+ArrowDown`);
+    const { ranges, line } = await page.evaluate(() => {
+      const { state } = window.mdlite.view.editor.view;
+      return { ranges: state.selection.ranges.length, line: state.doc.lineAt(state.selection.main.head).text };
+    });
+    expect(ranges).toBe(1);
+    expect(line).toBe('# Two');
+  });
+
+  test('r4 #15 Ctrl+F again returns to the find box with the term selected', async ({ app, page }) => {
+    await app.open('/docs/a.md', 'alpha beta');
+    await page.keyboard.press(`${mod}+f`);
+    await page.keyboard.type('alpha');
+    await page.locator('#doc p').click();
+    await expect(page.locator('#find-input')).not.toBeFocused();
+    await page.keyboard.press(`${mod}+f`);
+    await expect(page.locator('#find-input')).toBeFocused();
+    await page.keyboard.type('beta');
+    await expect(page.locator('#find-input')).toHaveValue('beta');
+  });
+
+  test('r4 #16 a new term and another tab each start from the first match', async ({ app, page }) => {
+    const text = 'red blue red blue';
+    await app.open('/docs/a.md', text);
+    await page.keyboard.press(`${mod}+f`);
+    const at = () => page.evaluate(() => [...(CSS.highlights.get('find') ?? [])][0]?.startOffset ?? null);
+    await page.keyboard.type('red');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    await expect.poll(at).toBe(9);
+    await page.locator('#find-input').fill('blue');
+    await page.keyboard.press('Enter');
+    await expect.poll(at).toBe(4);
+    await page.locator('#find-input').fill('missing');
+    await page.keyboard.press('Enter');
+    await page.locator('#find-input').fill('blue');
+    await page.keyboard.press('Enter');
+    await app.open('/docs/b.md', text, { newTab: true });
+    await page.keyboard.press(`${mod}+f`);
+    await expect(page.locator('#find-status')).toHaveText('');
+    await page.keyboard.press('Enter');
+    await expect.poll(at).toBe(4);
+  });
+});

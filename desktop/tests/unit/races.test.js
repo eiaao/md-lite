@@ -483,3 +483,165 @@ describe('code review round 3', () => {
     await until(() => workbench.doc.text === 'changed', 'outside change applied');
   });
 });
+
+describe('code review round 4', () => {
+  const fakeTimers = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+  it('r4 #1 typing while Save As looks at the target goes to the new file, not the old one', async () => {
+    fakeTimers();
+    const { platform, workbench } = await setup();
+    const { doc } = await openFile(workbench, '/docs/a.md');
+    platform.hold('stat_document');
+    const saving = doc.saveAs('/docs/new.md');
+    await until(() => calls(platform, 'stat_document').length === 1, 'target checked');
+    doc.edited('typed');
+    vi.advanceTimersByTime(AUTOSAVE_DELAY);
+    await settle();
+    platform.resume('stat_document');
+    await saving;
+    await doc.idle();
+    expect(platform.file('/docs/a.md').text).toBe('alpha\n');
+    expect(platform.file('/docs/new.md').text).toBe('typed');
+  });
+
+  async function closingDraftBesideDirtyFile() {
+    const context = await setup();
+    const { platform, workbench } = context;
+    const file = await openFile(workbench, '/docs/a.md');
+    const draft = workbench.newTab();
+    draft.doc.edited('thrown away');
+    await draft.doc.idle();
+    platform.ask3 = vi.fn(async () => 'no');
+    platform.hold('delete_recovery');
+    const closing = workbench.closeTab(draft);
+    await until(() => calls(platform, 'delete_recovery').length === 1, 'discard starts');
+    workbench.select(file);
+    file.doc.edited('edited');
+    return { ...context, closing };
+  }
+
+  it('r4 #2 a window close waits for a tab being closed and does not keep its discarded draft', async () => {
+    const { platform, closing } = await closingDraftBesideDirtyFile();
+    const reply = platform.requestClose();
+    await settle();
+    platform.resume('delete_recovery');
+    expect(await closing).toBe(true);
+    expect((await reply).snapshot.panes[0].tabs.map((tab) => tab.path)).toEqual(['/docs/a.md']);
+    expect(calls(platform, 'preserve_draft')).toHaveLength(0);
+  });
+
+  it('r4 #2 a quit waits for a tab being closed and asks about it only once', async () => {
+    const { platform, closing } = await closingDraftBesideDirtyFile();
+    await platform.invoke('request_quit');
+    await settle();
+    platform.resume('delete_recovery');
+    expect(await closing).toBe(true);
+    await until(() => platform.state.quit, 'quit');
+    expect(platform.ask3).toHaveBeenCalledTimes(1);
+  });
+
+  it('r4 #3 a draft that could not be kept goes on being recorded', async () => {
+    fakeTimers();
+    const { platform, workbench } = await setup();
+    const { doc } = workbench.newNote();
+    doc.edited('one');
+    await doc.idle();
+    doc.edited('two');
+    platform.failNext('preserve_draft', 'permission-denied');
+    expect((await platform.requestClose()).ok).toBe(false);
+    await until(() => !workbench.frozen, 'window works again');
+    vi.advanceTimersByTime(RECOVERY_MAX);
+    await doc.idle();
+    expect(platform.recovery(doc.docId).text).toBe('two');
+  });
+
+  it('r4 #3 a draft whose discard failed goes on being recorded', async () => {
+    fakeTimers();
+    const { platform, workbench } = await setup();
+    const tab = workbench.newNote();
+    tab.doc.edited('one');
+    await tab.doc.idle();
+    tab.doc.edited('two');
+    platform.ask3 = async () => 'no';
+    platform.failNext('delete_recovery', 'permission-denied');
+    await expect(workbench.closeTab(tab)).rejects.toMatchObject({ code: 'permission-denied' });
+    vi.advanceTimersByTime(RECOVERY_MAX);
+    await tab.doc.idle();
+    expect(platform.recovery(tab.doc.docId).text).toBe('two');
+  });
+
+  it('r4 #4 the end of a failed close does not unfreeze the quit that follows it', async () => {
+    const { platform, workbench } = await setup();
+    const { doc } = await openFile(workbench, '/docs/a.md');
+    doc.edited('edited');
+    platform.failNext('write_document', 'io');
+    platform.hold('lifecycle_reply');
+    const closing = platform.requestClose();
+    await until(() => calls(platform, 'lifecycle_reply').length === 1, 'close answers');
+    const quitting = platform.lifecycle('quit-prepare');
+    await settle();
+    platform.resume('lifecycle_reply');
+    expect((await closing).ok).toBe(false);
+    expect((await quitting).ok).toBe(true);
+    await settle();
+    expect(workbench.frozen).toBe(true);
+  });
+
+  it('r4 #5 closing again after the record could not be deleted leaves no old draft behind', async () => {
+    const { platform, workbench } = await setup();
+    const { doc } = workbench.newNote();
+    doc.edited('draft');
+    await doc.idle();
+    platform.failNext('delete_recovery', 'permission-denied');
+    expect((await platform.requestClose()).ok).toBe(false);
+    await until(() => !workbench.frozen, 'window works again');
+    expect((await platform.requestClose()).ok).toBe(true);
+    expect(platform.recovery(doc.docId)).toBeNull();
+  });
+
+  it('r4 #6 typing while "keep mine" writes is autosaved afterwards', async () => {
+    fakeTimers();
+    const { platform, workbench } = await setup();
+    const { doc } = await openFile(workbench, '/docs/a.md');
+    doc.edited('mine');
+    platform.writeFile('/docs/a.md', 'theirs');
+    expect(await doc.save()).toBe('conflict');
+    platform.hold('write_document');
+    const overwriting = doc.overwrite();
+    await until(() => calls(platform, 'write_document').length === 2, 'overwrite starts');
+    doc.edited('mine and more');
+    platform.resume('write_document');
+    await overwriting;
+    vi.advanceTimersByTime(AUTOSAVE_DELAY);
+    await doc.idle();
+    expect(platform.file('/docs/a.md').text).toBe('mine and more');
+  });
+
+  it('r4 #7 opening a file whose tab is being closed opens it again', async () => {
+    const { platform, workbench } = await setup();
+    const tab = await openFile(workbench, '/docs/a.md');
+    tab.doc.edited('edited');
+    platform.hold('write_document');
+    const closing = workbench.closeTab(tab);
+    await until(() => calls(platform, 'write_document').length === 1, 'save starts');
+    const opening = workbench.openPath('/docs/a.md');
+    await settle();
+    platform.resume('write_document');
+    expect(await closing).toBe(true);
+    await opening;
+    expect(workbench.tabs.includes(tab)).toBe(false);
+    expect([workbench.doc.path, workbench.doc.text]).toEqual(['/docs/a.md', 'edited']);
+  });
+
+  it('r4 #11 saving an untouched file that was deleted offers to write it again', async () => {
+    const { platform, workbench } = await setup();
+    const tab = await openFile(workbench, '/docs/a.md');
+    platform.externalDelete('/docs/a.md');
+    await settle();
+    expect(await workbench.save(tab)).toBe(false);
+    expect(tab.doc.conflict).toEqual({ disk: null });
+    await tab.doc.overwrite();
+    expect(platform.file('/docs/a.md').text).toBe('alpha\n');
+    expect(await tab.doc.save()).toBe('skipped');
+  });
+});

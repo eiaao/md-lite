@@ -88,6 +88,10 @@ export class Workbench {
   #start;
   /** Opens (hand-over, drop, start) run one after another; close and quit wait for them. */
   #opens = Promise.resolve();
+  /** Closing, reloading or saving a tab elsewhere, from the question to the last step. */
+  #operations = new Set();
+  /** Close and quit events are handled one at a time, each to its end. */
+  #lifecycle = Promise.resolve();
 
   constructor(platform) {
     this.platform = platform;
@@ -214,6 +218,8 @@ export class Workbench {
   }
 
   async #openOne(path, { newTab = false } = {}) {
+    // A tab on its way out still owns its file; only what is left after that can be shown.
+    await this.#operationsDone();
     if (await this.invoke('is_dir', { path })) { await this.setWorkspace(path); return; }
     const existing = this.tabs.find((tab) => tab.doc.path === path);
     if (existing) { this.select(existing); return; }
@@ -230,7 +236,22 @@ export class Workbench {
     return (await tab.doc.save()) !== 'conflict';
   }
 
-  async saveAs(tab = this.tab) {
+  /** Runs a whole tab operation; opens, closing the window and quitting wait for its end. */
+  #operate(operation) {
+    const run = operation();
+    this.#operations.add(run);
+    const done = () => this.#operations.delete(run);
+    run.then(done, done);
+    return run;
+  }
+
+  async #operationsDone() {
+    while (this.#operations.size) await Promise.allSettled(this.#operations);
+  }
+
+  saveAs(tab = this.tab) { return this.#operate(() => this.#saveAs(tab)); }
+
+  async #saveAs(tab) {
     const path = await this.platform.saveDialog(suggestedName(tab.doc) + '.md');
     if (!path) return false;
     await tab.doc.saveAs(path);
@@ -241,7 +262,9 @@ export class Workbench {
   }
 
   /** Ctrl+R (asks when there are edits), or "use the one on disk" in a conflict (`ask: false`). */
-  async reload(tab = this.tab, { ask = true } = {}) {
+  reload(tab = this.tab, options) { return this.#operate(() => this.#reload(tab, options)); }
+
+  async #reload(tab, { ask = true } = {}) {
     const { doc } = tab;
     // Frozen: another close or reload has it, or the window is closing.
     if (!doc.path || doc.frozen) return;
@@ -271,7 +294,9 @@ export class Workbench {
   }
 
   /** Closes a tab after saving or asking. The last tab gives way to the welcome page. */
-  async closeTab(tab = this.tab) {
+  closeTab(tab = this.tab) { return this.#operate(() => this.#closeTab(tab)); }
+
+  async #closeTab(tab) {
     // Frozen: already closing, or the window is closing.
     if (tab.doc.frozen) return false;
     this.paneOf(tab).selected = tab;
@@ -491,15 +516,29 @@ export class Workbench {
     for (const tab of this.tabs) tab.doc.unfreeze();
   }
 
+  /** After a freeze: whatever was already under way has ended, and the tabs are the final ones. */
   async #idle() {
-    // An open under way becomes a tab first, so the snapshot and the saves include it.
-    await this.#opens;
-    await Promise.all(this.tabs.map((tab) => tab.doc.idle()));
+    let opens;
+    do {
+      opens = this.#opens;
+      // An open under way becomes a tab, and a tab being closed goes (or stays) first.
+      await opens;
+      await this.#operationsDone();
+      await Promise.all(this.tabs.map((tab) => tab.doc.idle()));
+    } while (opens !== this.#opens);
   }
 
   #reply(id, reply) { return this.invoke('lifecycle_reply', { id, reply }); }
 
-  async onLifecycle({ kind, id, message }) {
+  /** One event at a time: the end of a failed close must not unfreeze the quit that came next. */
+  onLifecycle(event) {
+    const run = this.#lifecycle.then(() => this.#handleLifecycle(event));
+    // The chain only orders the events; the caller still receives the failure through `run`.
+    this.#lifecycle = run.catch(() => {});
+    return run;
+  }
+
+  async #handleLifecycle({ kind, id, message }) {
     if (kind === 'close-window') return this.#closeWindow(id);
     if (kind === 'quit-prepare') return this.#quitPrepare(id);
     if (kind === 'quit-abort') return this.#quitAbort(message);

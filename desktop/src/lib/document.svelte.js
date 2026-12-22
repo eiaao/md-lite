@@ -27,6 +27,8 @@ export class Document {
   baseline = null;
   /** Version in the recovery record on disk; null when there is none. */
   recoveryVersion = null;
+  /** Another program deleted the file. The text here is the only copy, even when nothing was typed. */
+  missing = false;
   /** Bumped by discard and reload: saves queued before that are skipped. */
   saveGeneration = 0;
 
@@ -147,7 +149,10 @@ export class Document {
       this.baseline = baseline;
       this.savedVersion = version;
       this.conflict = null;
+      this.missing = false;
       this.savedAt = Date.now();
+      // Typed while "keep mine" was writing: the conflict held those edits' autosave back.
+      this.#resumeAutosave();
     } catch (error) {
       if (error?.code !== 'conflict') throw error;
       // Someone else changed the file: stop saving on our own and let the user choose.
@@ -161,12 +166,12 @@ export class Document {
     return 'saved';
   }
 
-  /** Saves to the document's file. Skipped when a discard or reload came after it was asked for. */
+  /** Saves to the document's file, also when that was deleted. Skipped when a discard or reload came after it was asked for. */
   save() {
     clearTimeout(this.#autosaveTimer);
     const generation = this.saveGeneration;
     return this.queue(() => {
-      if (generation !== this.saveGeneration || !this.dirty) return 'skipped';
+      if (generation !== this.saveGeneration || !(this.dirty || this.missing)) return 'skipped';
       return this.#write(this.baseline);
     });
   }
@@ -177,11 +182,14 @@ export class Document {
     return this.queue(() => this.#write(null));
   }
 
-  async saveAs(path) {
+  saveAs(path) {
     clearTimeout(this.#autosaveTimer);
-    // What the user agreed to replace is what is there now, not what is there after the queue.
-    const expected = (await this.#invoke('stat_document', { path })) ?? 'absent';
+    // What the user agreed to replace is what is there now, not what is there after the queue. The
+    // save takes its place in the queue at once, so nothing asked for later runs before it.
+    const target = this.#invoke('stat_document', { path });
+    target.catch(() => {}); // Reported by the await below, which may start after it fails.
     return this.queue(async () => {
+      const expected = (await target) ?? 'absent';
       if (this.path && this.dirty) {
         // A crash during the write must not put this text back over the old file.
         const record = this.#record(path);
@@ -201,6 +209,7 @@ export class Document {
       this.recoveredFrom = null;
       this.savedVersion = version;
       this.conflict = null;
+      this.missing = false;
       this.savedAt = Date.now();
       // Typed while the file was being created: those edits now have a file to go to.
       this.#resumeAutosave();
@@ -231,10 +240,13 @@ export class Document {
     });
   }
 
-  /** The file changed on disk. A clean document follows it; a dirty one finds out when it saves. */
-  /** `baseline` is null when the file was deleted: the text stays, and the next save meets a conflict. */
+  /**
+   * The file changed on disk. A clean document follows it; a dirty one finds out when it saves.
+   * `baseline` is null when the file was deleted: the text stays, and the next save meets a conflict.
+   */
   externalChange(baseline) {
     return this.queue(async () => {
+      this.missing = baseline === null;
       if (baseline === null || this.baseline?.hash === baseline.hash || this.dirty) return;
       const version = this.version;
       const loaded = await this.#invoke('read_document', { path: this.path });
@@ -265,14 +277,15 @@ export class Document {
     return this.queue(async () => {
       if (!this.dirty) return true;
       if (this.path) return (await this.#write(this.baseline)) === 'saved';
-      // From here the text lives in Recovered: no recovery write may bring the draft back as well.
-      this.#clearRecoveryTimers();
       const version = this.version;
       await this.#invoke('preserve_draft', { docId: this.docId, suggestedName, text: this.text });
-      this.savedVersion = version;
       if (this.recoveryVersion !== null) await this.#invoke('delete_recovery', { docId: this.docId, version });
       this.recoveryVersion = null;
+      // Clean only when both are done: until then the draft counts as unsaved, so a failure keeps
+      // its recovery going and closing again finishes the job.
+      this.savedVersion = version;
       this.#hasRecord = false;
+      this.#clearRecoveryTimers();
       return true;
     });
   }
@@ -303,6 +316,14 @@ export class Document {
     if (this.path && this.dirty && !this.conflict && !this.frozen) this.#scheduleAutosave();
   }
 
+  /** Back to work after a close, reload or quit that did not go through. */
+  #resume() {
+    if (this.frozen) return;
+    this.#resumeAutosave();
+    // "Don't save" stops recovery writes; if the document stays after all, they start again.
+    if (this.dirty && this.recoveryVersion !== this.version) this.#scheduleRecovery();
+  }
+
   #stopSaves() {
     this.saveGeneration++;
     clearTimeout(this.#autosaveTimer);
@@ -310,9 +331,9 @@ export class Document {
 
   freeze() { this.windowFrozen = true; this.#stopSaves(); }
 
-  unfreeze() { this.windowFrozen = false; this.#resumeAutosave(); }
+  unfreeze() { this.windowFrozen = false; this.#resume(); }
 
   hold() { this.held = true; this.#stopSaves(); }
 
-  release() { this.held = false; this.#resumeAutosave(); }
+  release() { this.held = false; this.#resume(); }
 }

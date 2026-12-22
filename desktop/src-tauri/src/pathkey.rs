@@ -18,6 +18,15 @@ pub struct Resolved {
     pub id: Option<String>,
 }
 
+/// Refuses folders, pipes and devices before they are opened: opening a pipe can wait forever.
+pub fn require_file(path: &Path) -> AppResult<()> {
+    if fs::metadata(path).map_err(|e| AppError::io_at(e, path.display()))?.is_file() {
+        Ok(())
+    } else {
+        Err(AppError::new("not-a-file", path.display().to_string()))
+    }
+}
+
 /// Resolves a native absolute path to its key. The parent folder must exist.
 pub fn resolve(raw: &str) -> AppResult<Resolved> {
     let path = normalize(raw)?;
@@ -28,6 +37,7 @@ pub fn resolve(raw: &str) -> AppResult<Resolved> {
     let parent = path.parent().ok_or_else(|| AppError::invalid(format!("not a file path: {raw}")))?;
     match fs::canonicalize(&path) {
         Ok(canonical) => {
+            require_file(&canonical)?;
             let id = file_id(&File::open(&canonical).map_err(|e| AppError::io_at(e, canonical.display()))?)
                 .map_err(|e| AppError::io_at(e, canonical.display()))?;
             let (dir, leaf) = (canonical.parent().unwrap_or(&canonical), canonical.file_name().unwrap_or(&name));

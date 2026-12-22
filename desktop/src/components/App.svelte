@@ -209,7 +209,8 @@
     const pin = () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); };
     window.addEventListener('scroll', pin);
     window.addEventListener('focus', () => { if (wb.workspace) wb.act(wb.refreshWorkspace()); });
-    wb.platform.onDrop((paths) => wb.act(wb.openPaths(paths)));
+    // While the window closes a drop is refused like any other input; it would miss the session.
+    wb.platform.onDrop((paths) => { if (!wb.frozen) wb.act(wb.openPaths(paths)); });
     wb.act((async () => {
       await wb.init();
       const values = wb.prefs.values;
