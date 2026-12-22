@@ -2,7 +2,9 @@
 // Each tab keeps its own editor state, mode and scroll; showing a tab swaps them in.
 
 import { createEditor, serializeState } from '../editor.js';
-import { outlineOf, renderFile, renderMarkdown, renderDiagrams } from '../render.js';
+import { outlineOf, renderDiagrams } from '../render.js';
+import { renderDocument, resolveImages } from './page.js';
+import { renderMath } from './math.js';
 import { allowedMode } from './fileTypes.js';
 import { blockMarks } from './lineChanges.svelte.js';
 import { t } from '../i18n.svelte.js';
@@ -32,7 +34,6 @@ export class PaneView {
   #renderTimer;
   #restTimer = null;
   #loading = false;
-  #images = new Map();
   /** The version of the text the page shows. */
   #renderedVersion = -1;
 
@@ -228,15 +229,16 @@ export class PaneView {
       return;
     }
     const scroll = this.reader.scrollTop;
-    const { fragment, outline, blocked } = tab.doc.kind === 'markdown'
-      ? renderMarkdown(tab.doc.text, { allowRemote: tab.remote }) : renderFile(tab.doc.text, tab.doc.kind);
+    const { fragment, outline, blocked } = renderDocument(tab.doc, { allowRemote: tab.remote, canRun: this.wb.canRun(tab.doc) });
     this.article.replaceChildren(fragment);
+    // At once when the library is here, so the page is as long as it was before the scroll is put back.
+    renderMath(this.article);
     this.#renderedVersion = tab.doc.version;
     tab.outline = outline;
     tab.blocked = blocked;
     if (this.#follows(tab)) this.reader.scrollTop = this.reader.scrollHeight;
     else if (keepScroll) this.reader.scrollTop = scroll;
-    this.resolveImages();
+    resolveImages(this.article, tab.doc.path, this.wb);
     renderDiagrams(this.article, this.dark);
     this.#markPage();
   }
@@ -313,28 +315,6 @@ export class PaneView {
     this.#renderTimer = setTimeout(() => this.render(), mode === 'read' ? 30 : mode === 'split' ? 140 : 280);
   }
 
-  async resolveImages() {
-    const images = [...this.article.querySelectorAll('img[data-local]')];
-    const path = this.shown.doc.path;
-    if (!images.length || !path) return;
-    for (const image of images) {
-      const source = image.dataset.local;
-      try {
-        // The reference as written: Rust drops ?query and #fragment and decodes %-escapes, once.
-        let url = this.#images.get(path + '\n' + source);
-        if (!url) {
-          const absolute = await this.wb.invoke('resolve_asset', { docPath: path, src: source });
-          url = this.wb.platform.assetURL(absolute);
-          if (url) this.#images.set(path + '\n' + source, url);
-        }
-        if (url) image.src = url;
-      } catch {
-        // A missing image shows as a chip with its name, as before.
-        image.replaceWith(Object.assign(document.createElement('span'), { className: 'image-chip', textContent: image.alt || source }));
-      }
-    }
-  }
-
   showRemoteImages() {
     this.shown.remote = true;
     this.render();
@@ -343,9 +323,9 @@ export class PaneView {
   // ---------------------------------------------------------------- modes and navigation
 
   /** Files that are not Markdown have no line numbers on the page; their text is laid out evenly. */
-  readerTopLine() {
+  readerTopLine(below = 16) {
     if (this.shown.doc.kind !== 'markdown') return Math.round(this.reader.scrollTop / this.reader.scrollHeight * this.editor.view.state.doc.lines);
-    const top = this.reader.getBoundingClientRect().top + 16;
+    const top = this.reader.getBoundingClientRect().top + below;
     let best = 0;
     for (const node of this.article.querySelectorAll('[data-line]')) {
       if (node.getBoundingClientRect().top > top) break;
@@ -438,7 +418,7 @@ export class PaneView {
 
   setMode(next) {
     const tab = this.shown;
-    next = allowedMode(tab.doc.kind, next);
+    next = allowedMode(tab.doc.kind, next, !!tab.doc.link);
     // A blank tab has nothing to show in another way.
     if (next === tab.mode || tab.doc.origin === 'blank') return;
     const anchor = tab.mode === 'read' ? this.readerTopLine() : this.editor.topLine();
@@ -464,7 +444,7 @@ export class PaneView {
 
   toggleEditing() {
     const tab = this.shown;
-    if (tab.doc.kind !== 'markdown') { this.setMode(tab.mode === 'read' ? 'source' : 'read'); return; }
+    if (tab.doc.kind !== 'markdown' || tab.doc.link) { this.setMode(tab.mode === 'read' ? 'source' : 'read'); return; }
     this.setMode(tab.mode === 'edit' || tab.mode === 'source' ? 'read' : tab.lastEditMode);
   }
 
@@ -473,7 +453,7 @@ export class PaneView {
     if (action === 'undo') return this.editor.undo();
     if (action === 'redo') return this.editor.redo();
     const tab = this.shown;
-    if (tab.doc.kind !== 'markdown') return;
+    if (tab.doc.kind !== 'markdown' || tab.doc.link) return;
     if (tab.mode === 'read') this.setMode('edit');
     // Only on the tab it was asked for (the frozen check is the editor's own, see editor.js).
     requestAnimationFrame(() => { if (this.shown === tab) this.editor.format(action); });

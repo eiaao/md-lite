@@ -1,6 +1,7 @@
 <script>
   import { linkedPath } from '../lib/paths.js';
   import { kindOfName } from '../lib/fileTypes.js';
+  import { isWeb, webName } from '../lib/web.js';
   import { getContext } from 'svelte';
   import { t } from '../i18n.svelte.js';
   let { reader = $bindable(), article = $bindable(), marks = $bindable(), hidden } = $props();
@@ -18,6 +19,12 @@
       setTimeout(() => { copy.classList.remove('copied'); copy.title = t('Copiar'); }, 1500);
       return;
     }
+    const run = event.target.closest('.run');
+    if (run) {
+      const box = run.closest('.codeblock');
+      if (box) await wb.runCode(pane.selected, box.querySelector('code').textContent, box.dataset.language ?? '');
+      return;
+    }
     const task = event.target.closest('input.task');
     if (task) {
       event.preventDefault();
@@ -28,13 +35,17 @@
     if (!link) return;
     event.preventDefault();
     if (link.dataset.wiki) { await wb.openWikiLink(link.dataset.wiki, pane.selected); return; }
-    const href = link.getAttribute('href');
+    let href = link.getAttribute('href');
     if (href.startsWith('#')) {
       const id = decodeURIComponent(href.slice(1));
       const target = article.querySelector(`[id="${CSS.escape(id)}"]`) ?? article.querySelector(`[id="${CSS.escape(id.toLowerCase())}"]`);
       if (target) reader.scrollTop += target.getBoundingClientRect().top - reader.getBoundingClientRect().top - 18;
       return;
     }
+    // In a document from the web, links are relative to it.
+    const { link: base } = pane.selected.doc;
+    if (base && URL.canParse(href, base)) href = new URL(href, base).href;
+    if (isWeb(href) && URL.canParse(href) && kindOfName(webName(href)) === 'markdown') { await wb.openLink(href, { pane }); return; }
     if (/^(https?:|mailto:)/i.test(href)) { await wb.invoke('open_external', { url: href }); return; }
     const path = pane.selected.doc.path;
     const file = decodeURIComponent(href.split('#')[0]);

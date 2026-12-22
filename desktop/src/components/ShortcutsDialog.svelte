@@ -3,10 +3,10 @@
   let { dialog = $bindable() } = $props();
   const sections = [
     ['Vista', [['Lectura', 'Ctrl 1'], ['Editor', 'Ctrl 2'], ['Código', 'Ctrl 3'], ['Dividida', 'Ctrl 4'], ['Alternar lectura y edición', 'Ctrl E'],
-      ['Mostrar u ocultar la barra lateral', 'Ctrl \\'], ['Modo enfoque', 'Ctrl ⇧ F'], ['Aumentar / reducir texto', 'Ctrl + −'], ['Tamaño original', 'Ctrl 0']]],
+      ['Mostrar u ocultar la barra lateral', 'Ctrl \\'], ['Modo enfoque', 'Ctrl ⇧ F'], ['Presentar', 'Ctrl Alt ↵'], ['Aumentar / reducir texto', 'Ctrl + −'], ['Tamaño original', 'Ctrl 0']]],
     ['Archivo', [['Nueva pestaña', 'Ctrl T'], ['Cerrar pestaña', 'Ctrl W'], ['Cambiar de pestaña', 'Ctrl ⇥'], ['Todas las pestañas', 'Ctrl ⇧ \\'], ['Nueva nota', 'Ctrl N'], ['Nueva ventana', 'Ctrl ⇧ N'], ['Abrir', 'Ctrl O'],
-      ['Abrir carpeta de trabajo', 'Ctrl ⇧ O'], ['Abrir rápido…', 'Ctrl Alt P'], ['Buscar en la carpeta…', 'Ctrl Alt ⇧ F'], ['Guardar', 'Ctrl S'], ['Guardar como…', 'Ctrl ⇧ S'],
-      ['Pegar Markdown', 'Ctrl ⇧ V'], ['Volver a cargar', 'Ctrl R'], ['Preferencias', 'Ctrl ,']]],
+      ['Abrir carpeta de trabajo', 'Ctrl ⇧ O'], ['Abrir enlace…', 'Ctrl L'], ['Abrir rápido…', 'Ctrl Alt P'], ['Buscar en la carpeta…', 'Ctrl Alt ⇧ F'], ['Guardar', 'Ctrl S'], ['Guardar como…', 'Ctrl ⇧ S'],
+      ['Pegar Markdown', 'Ctrl ⇧ V'], ['Volver a cargar', 'Ctrl R'], ['Imprimir…', 'Ctrl P'], ['Abrir en Terminal', 'Ctrl Alt O'], ['Ejecutar', 'Ctrl Alt R'], ['Preferencias', 'Ctrl ,']]],
     ['Edición', [['Deshacer', 'Ctrl Z'], ['Rehacer', 'Ctrl Y'], ['Buscar', 'Ctrl F'], ['Buscar siguiente / anterior', 'F3 ⇧F3'],
       ['Continuar lista o cita', '↵'], ['Sangrar / quitar sangría', '⇥ ⇧⇥']]],
     ['Formato', [['Negrita', 'Ctrl B'], ['Cursiva', 'Ctrl I'], ['Tachado', 'Ctrl ⇧ X'], ['Código en línea', 'Ctrl ⇧ K'], ['Enlace', 'Ctrl K'],

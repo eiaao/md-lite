@@ -10,11 +10,15 @@ use crate::history::Version;
 use crate::lifecycle::{QuitReason, Reply};
 use crate::notes::{self, Hit};
 use crate::pathkey;
+use crate::print;
 use crate::recovery::{self, RecoveryEntry, RecoveryRecord};
 use crate::registry::ClaimResult;
 use crate::services::{SaveAsResult, Services};
 use crate::session::Snapshot;
 use crate::store::{Prefs, Recent};
+use crate::terminal::{self, Said, Shell, Terminal};
+use crate::update;
+use crate::web::{self, Page};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -572,6 +576,81 @@ pub async fn keep_version(state: State<'_, AppState>, path: String, text: String
 #[tauri::command]
 pub fn is_dir(path: String) -> bool {
     Path::new(&path).is_dir()
+}
+
+// The web, terminals, slides and paper
+
+#[tauri::command]
+pub async fn fetch_page(url: String) -> AppResult<Page> {
+    web::fetch(&url).await
+}
+
+#[tauri::command]
+pub fn list_terminals() -> Vec<Terminal> {
+    terminal::terminals()
+}
+
+/// Where commands run when no folder is named: the user's own.
+fn folder_or_home(app: &AppHandle, folder: Option<String>) -> AppResult<PathBuf> {
+    folder.map_or_else(|| app.path().home_dir().map_err(|e| AppError::new("io", e.to_string())), |folder| pathkey::normalize(&folder))
+}
+
+#[tauri::command]
+pub fn open_terminal(app: AppHandle, folder: Option<String>, terminal: Option<String>) -> AppResult<()> {
+    terminal::open(&folder_or_home(&app, folder)?, terminal.as_deref())
+}
+
+/// Runs a script the user agreed to: the file `path`, or `text` itself when there is none. What it
+/// prints goes to every window, as its tab may move to another one: `run-output { id, text }`, then
+/// `run-ended { id, status }`.
+#[tauri::command]
+pub async fn run_script(app: AppHandle, state: State<'_, AppState>, id: String, shell: Shell, text: String, path: Option<String>, folder: Option<String>) -> AppResult<()> {
+    let folder = folder_or_home(&app, folder)?;
+    let path = path.as_deref().map(pathkey::normalize).transpose()?;
+    let (emitter, name) = (app.clone(), id.clone());
+    state.runs.start(&id, shell, &text, path.as_deref(), &folder, move |said| match said {
+        Said::Output(text) => broadcast(&emitter, "run-output", &serde_json::json!({ "id": name, "text": text })),
+        Said::Ended(status) => broadcast(&emitter, "run-ended", &serde_json::json!({ "id": name, "status": status })),
+    })
+}
+
+#[tauri::command]
+pub async fn stop_run(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    state.runs.stop(&id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_fullscreen(app: AppHandle, window_label: String, fullscreen: bool) -> AppResult<()> {
+    window(&app, &window_label)?.set_fullscreen(fullscreen).map_err(|e| AppError::new("io", e.to_string()))
+}
+
+/// The page as it prints now, as a PDF. `letter`: US Letter instead of A4.
+#[tauri::command]
+pub async fn print_pdf(app: AppHandle, window_label: String, path: String, letter: bool) -> AppResult<()> {
+    print::to_pdf(&window(&app, &window_label)?, &pathkey::normalize(&path)?, letter).await
+}
+
+// Updates (update.rs); installing one is `request_quit` with the reason "update"
+
+#[tauri::command]
+pub fn update_installable() -> bool {
+    update::installable()
+}
+
+#[tauri::command]
+pub fn ready_update(app: AppHandle) -> Option<String> {
+    update::ready(&app)
+}
+
+#[tauri::command]
+pub async fn download_update(app: AppHandle) -> AppResult<Option<String>> {
+    update::download(&app).await
+}
+
+#[tauri::command]
+pub fn just_updated(app: AppHandle) -> AppResult<bool> {
+    update::just_updated(&app)
 }
 
 #[cfg(all(test, unix))]

@@ -39,6 +39,8 @@ import r from 'highlight.js/lib/languages/r';
 import scala from 'highlight.js/lib/languages/scala';
 import { HIGHLIGHT_LIMIT, languageOf, markdownTable, prettyJSON } from './lib/fileTypes.js';
 import { wikiPlugin } from './lib/wiki.js';
+import { mathBlock, mathPlugin } from './lib/math.js';
+import { runnableShell } from './lib/run.svelte.js';
 import { t } from './i18n.svelte.js';
 
 const languages = { bash, c, cpp, csharp, css, diff, dockerfile, go, ini, java, javascript, json, kotlin, markdown, php, python, ruby, rust, sql, swift, typescript, xml, yaml,
@@ -64,6 +66,7 @@ export function slug(text) {
 const md = new MarkdownIt({ html: true, linkify: true, typographer: false });
 md.use(footnote);
 md.use(wikiPlugin);
+md.use(mathPlugin);
 md.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
 // GFM extended autolinks: scheme links, e-mail, and bare domains only when they start with "www.".
 const linkifyMatch = md.linkify.match.bind(md.linkify);
@@ -82,7 +85,7 @@ md.core.ruler.push('source_lines', (state) => {
   const lines = state.src.split('\n');
   for (let i = 0; i < state.tokens.length; i++) {
     const token = state.tokens[i];
-    if (token.map && token.nesting >= 0 && token.level === 0 || token.map && ['list_item_open', 'heading_open', 'fence', 'code_block', 'blockquote_open', 'paragraph_open'].includes(token.type)) {
+    if (token.map && token.nesting >= 0 && token.level === 0 || token.map && ['list_item_open', 'heading_open', 'fence', 'code_block', 'blockquote_open', 'paragraph_open', 'math_block'].includes(token.type)) {
       let [start, end] = token.map;
       // A list item's map takes in the blank lines after it.
       while (end > start + 1 && !lines[end - 1]?.trim()) end--;
@@ -90,7 +93,7 @@ md.core.ruler.push('source_lines', (state) => {
       token.attrSet('data-end', String(end));
     }
     if (token.type === 'heading_open') {
-      const title = state.tokens[i + 1]?.children?.filter((c) => c.type === 'text' || c.type === 'code_inline').map((c) => c.content).join('') ?? '';
+      const title = state.tokens[i + 1]?.children?.filter((c) => ['text', 'code_inline', 'math_inline'].includes(c.type)).map((c) => c.content).join('') ?? '';
       const base = slug(title);
       const count = counts.get(base) ?? 0;
       counts.set(base, count + 1);
@@ -109,19 +112,27 @@ const alertIcons = {
 };
 const svg = (paths, size = 16) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 export const copyIcon = svg('<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>', 14);
+const runIcon = svg('<path d="M4.5 3v10l8-5Z"/>', 14);
 
-function frontMatter(source) {
+/** The YAML a document begins with, and the document with blank lines in its place. */
+export function frontMatter(source) {
   const match = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)\r?\n/.exec(source);
   if (!match) return null;
   const lines = match[0].split('\n').length - 1;
   return { yaml: match[1], lines, masked: '\n'.repeat(lines) + source.slice(match[0].length) };
 }
 
-function codeBox(text, language, label) {
+/** `canRun`: shell code gets a button to run it (Reader.svelte asks first). */
+function codeBox(text, language, label, canRun) {
   const box = document.createElement('div');
   box.className = 'codeblock';
   box.innerHTML = `<div class="codehead"><span class="lang"></span><button class="copy" type="button" title="${t('Copiar')}">${copyIcon}</button></div><pre><code class="hljs"></code></pre>`;
   box.querySelector('.lang').textContent = label;
+  if (canRun && runnableShell(language ?? '')) {
+    const run = Object.assign(document.createElement('button'), { className: 'run', type: 'button', title: t('Ejecutar'), innerHTML: runIcon });
+    box.dataset.language = language;
+    box.querySelector('.copy').before(run);
+  }
   const code = box.querySelector('code');
   if (language && hljs.getLanguage(language)) code.innerHTML = hljs.highlight(text, { language, ignoreIllegals: true }).value;
   else code.textContent = text;
@@ -153,13 +164,13 @@ function plainText(text, kind) {
 }
 
 /** A file that is not Markdown, shown as it is. Same result as `renderMarkdown`; it has no outline. */
-export function renderFile(text, kind) {
+export function renderFile(text, kind, { canRun = false } = {}) {
   if (kind === 'csv' || kind === 'tsv') return { ...renderMarkdown(markdownTable(text, kind === 'csv' ? ',' : '\t')), outline: [] };
   const fragment = document.createDocumentFragment();
   const language = languageOf(kind);
   if (language) {
     const body = (language === 'json' ? prettyJSON(text) : text).replace(/\n+$/, '');
-    fragment.append(codeBox(body, body.length < HIGHLIGHT_LIMIT ? language : null, language));
+    fragment.append(codeBox(body, body.length < HIGHLIGHT_LIMIT ? language : null, language, canRun));
   } else {
     fragment.append(plainText(text, kind));
   }
@@ -176,9 +187,10 @@ export function outlineOf(source, options) {
 
 /**
  * Renders Markdown to a sanitized DOM fragment plus its outline.
- * Images and diagrams are resolved later by the caller (they are asynchronous).
+ * Images, diagrams and formulas are resolved later by the caller (they are asynchronous).
+ * `base` is the address of a document from the web, which its images are relative to.
  */
-export function renderMarkdown(source, { allowRemote = false, outlineOnly = false } = {}) {
+export function renderMarkdown(source, { allowRemote = false, outlineOnly = false, base = null, canRun = false } = {}) {
   let text = source;
   let yaml = null;
   let yamlLines = 0;
@@ -250,7 +262,13 @@ export function renderMarkdown(source, { allowRemote = false, outlineOnly = fals
       pre.replaceWith(diagram);
       continue;
     }
-    const box = codeBox(code.textContent, language, code.dataset.label || language);
+    if (language === 'math') {
+      const block = mathBlock(code.textContent);
+      if (line) Object.assign(block.dataset, { line, end });
+      pre.replaceWith(block);
+      continue;
+    }
+    const box = codeBox(code.textContent, language, code.dataset.label || language, canRun);
     if (line) Object.assign(box.dataset, { line, end });
     pre.replaceWith(box);
   }
@@ -270,7 +288,11 @@ export function renderMarkdown(source, { allowRemote = false, outlineOnly = fals
     if (!/^(https?:|data:)/i.test(set) || (!allowRemote && /^https?:/i.test(set))) source.remove();
   }
   for (const image of fragment.querySelectorAll('img')) {
-    const src = image.getAttribute('src') ?? '';
+    let src = image.getAttribute('src') ?? '';
+    if (base && URL.canParse(src, base)) {
+      src = new URL(src, base).href;
+      image.setAttribute('src', src);
+    }
     image.loading = 'lazy';
     image.decoding = 'async';
     if (/^data:image\//i.test(src)) continue;
@@ -313,12 +335,14 @@ export async function renderDiagrams(root, dark) {
     const source = node.dataset.source;
     const key = (dark ? 'd:' : 'l:') + source;
     try {
-      let svgText = diagramCache.get(key);
-      if (!svgText) {
-        ({ svg: svgText } = await mermaidModule.render('m' + Math.random().toString(36).slice(2), source));
-        diagramCache.set(key, svgText);
+      // Its arrowheads and styles go by its id. The same diagram may be in a hidden page too, so each has its own.
+      const id = `m${crypto.randomUUID()}`;
+      let drawn = diagramCache.get(key);
+      if (!drawn) {
+        drawn = { id, ...await mermaidModule.render(id, source) };
+        diagramCache.set(key, drawn);
       }
-      node.innerHTML = svgText;
+      node.innerHTML = drawn.svg.replaceAll(drawn.id, id);
       node.classList.remove('pending', 'failed');
     } catch (error) {
       node.classList.remove('pending');

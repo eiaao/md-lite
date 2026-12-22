@@ -14,7 +14,7 @@
 | 1 | 多窗口、双窗格、更多文件类型 | 已实现，仓库所有者已在 Windows 上验收（1.1–1.9） |
 | 2 | 本仓库对 macOS 版的改动（中文、右侧大纲、Git 等） | 已实现，仓库所有者已在 Windows 上验收（2.1–2.11） |
 | 3a | 笔记与文件：3.1–3.7、3.13 | 已实现，仓库所有者已在 Windows 上验收 |
-| 3b | 网页、终端、演示、数学公式、导出、更新：3.8–3.12、3.14、3.15 | 未开始 |
+| 3b | 网页、终端、演示、数学公式、导出、更新：3.8–3.12、3.14、3.15 | 已实现，仓库所有者已在 Windows 上验收；自动更新待填入正式公钥 |
 
 第 0 期最后两批修复（4dcfce3、7f0ff84）没有再经代码审查。
 
@@ -40,7 +40,7 @@ npx playwright install chromium
 
 7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
 
-第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。
+第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。
 
 ## 工作规则
 
@@ -189,11 +189,35 @@ npx playwright install chromium
 - 去某一行统一用 `Tab.goTo`：标签还没显示时先记下，由 `PaneView.show` 处理。
 - `notes.rs` 和 `wiki.js` 各有一份 `[[ ]]` 解析规则，要保持一致。
 
-### 3b 待办的要求
+### 3.8–3.12、3.14、3.15 行为清单
 
-- **来自网页的内容绝不能运行。**
-- 从浏览器拖入网址：先调研 WebView2 能否拿到 URL；拿不到就记为已知限制，保留“打开链接”和粘贴。
-- 自动更新：退出流程已支持原因 `update`，但还没有调用方。需要先决定 Windows 安装包的签名和校验方式；macOS 的公证检查不能照搬。
+- **打开链接**（Ctrl+L，或粘贴单独一个网址）：GitHub 文件页、仓库主页和 gist 换成原始文件。只读，可看源码，Ctrl+S 另存后才能编辑；Ctrl+R 重新读取。上限 5 MB，不带 cookie。没有扩展名的按 Markdown 显示，XML、HTML 和订阅源按代码显示。
+- 正文里指向 Markdown 的网页链接在应用内打开，其他网址交给浏览器。已打开的网址会切到那个标签。重启后标签还在，显示到屏幕上时才读取。读不到时显示原因，可重试。
+- **运行**：Shell 和 PowerShell 代码块右上角有运行按钮，`.sh`、`.bash`、`.zsh`、`.command`、`.ps1` 文件用工具栏按钮或 Ctrl+Alt+R。每次都先显示**全部**内容和所在文件夹，焦点在“取消”上。输出显示在文档下方，可停止。
+- **来自网页的内容绝不能运行**；只有内容像脚本、扩展名不是的文件也不提供运行。
+- Shell 代码用 Git for Windows 的 bash（登录 shell），没装时提示；**不用** Windows 自带的 `bash.exe`，那是 WSL。PowerShell 优先用 7。输入是关闭的。停止、关标签、关窗口、换文件夹、退出都会结束脚本和它启动的程序。
+- **在终端打开**（Ctrl+Alt+O，或各右键菜单）：默认 Windows Terminal，设置里可换。
+- **演示**（Ctrl+Alt+Enter，有分页时工具栏有按钮）：空行后的 `---` 分页，从正在读的那页开始。方向键、空格、单击翻页，Esc 或切到别的程序结束。放不下时缩小字号，最小 14，再放不下可以滚动。
+- **公式**：`$…$`、`$$…$$` 和 ` ```math `，由 MathJax 3.2.2（与 macOS 同版）离线排版，有公式的文档才加载。`$5` 仍是价格。`$$` 可以直接接在一段文字后面，这点比 macOS 宽。
+- **导出和打印**（右键菜单，Ctrl+P）：HTML 是单个文件，不含脚本，图片保留原引用；PDF 和打印总是浅色，只含正文，A4（美国等地区用 Letter）。用的是未保存的最新文字。
+- **更新日志**在设置里打开；更新后第一次启动自动显示。
+- **自动更新**：安装版在后台下载，校验后状态栏出现“更新到 x”，点击重启安装，不点则退出时安装。单独的 exe 不能替换自己，只提供下载页。
+
+实现要点：
+- `page.js` 的 `renderDocument` 供屏幕、演示、纸张和导出共用。打印内容是 `#print`，`styles.css` 的 `@media print` 只显示它。
+- 网页文档的 `doc.link` 不为空，`doc.page` 是读取状态。读取不在文档操作链里，关闭时不等网络。能不能运行只由 `workbench.canRun` 和 `scriptShellOf` 判断。
+- 脚本由前端给 id，输出事件发给所有窗口，标签移到别的窗口后仍能收到。
+- 代码块先写到临时文件再运行，避开命令行的长度和引号规则。脚本放进一个 Job，停止时一起结束。
+- 同一张流程图会同时出现在屏幕和打印页里，每次插入都换 SVG 标识，否则箭头不显示。
+
+### 发布自动更新
+
+更新包用 Tauri 的更新签名校验，公钥在 `tauri.conf.json` 的 `plugins.updater.pubkey`。签名同时绑定版本号（`requireSignedVersion`），旧包不能冒充新版本。它与 Windows 代码签名无关，首次安装仍有 SmartScreen 提示。
+
+1. 生成密钥（只做一次，私钥和密码由仓库所有者保管；丢失后，已安装的旧版本无法再自动更新）：`npx tauri signer generate -w <私钥路径>`。
+2. 把公钥填入 `tauri.conf.json`。
+3. 发布时设置 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，并打开 `bundle.createUpdaterArtifacts`。平时构建不需要私钥。
+4. 发布页要有 `latest.json` 和带 `.sig` 签名的安装包。
 
 ## 快捷键：需要先定的冲突
 
@@ -204,6 +228,8 @@ npx playwright install chromium
 | ⌃⌘T 在终端打开 | Ctrl+Alt+T 已是插入表格 |
 | ⇧⌘R 运行 | Ctrl+Shift+R 现在被拦截，防止页面刷新（T7） |
 | ⌃⌘ 与 ⌥⌘ 组合 | 两者都容易落到 Ctrl+Alt；Ctrl+Alt 在部分键盘布局上等于 AltGr，会影响输入字符 |
+
+第 3 期第二批已定：在终端打开用 Ctrl+Alt+O，运行用 Ctrl+Alt+R，演示用 Ctrl+Alt+Enter。⌥⌘O（打开链接）因此改用 Ctrl+L，与浏览器地址栏相同。
 
 第 3 期第一批已定：⌥⌘P、⌥⇧⌘F、⇧⌘\ 分别用 Ctrl+Alt+P、Ctrl+Alt+Shift+F、Ctrl+Shift+\。
 
@@ -296,6 +322,10 @@ npx playwright install chromium
 - 版本历史（`history.rs`）：`file_versions(path)`、`version_text(path, time)`、`keep_version(path, text)`。`write_document` 和 `save_as` 自动保留被替换的文字；保留失败只写日志，不影响保存。
 - `other_windows(windowLabel)` 返回其他窗口的布局；`close_tab_in(windowLabel, tabId)` 向那个窗口发 `close-tab`。`focus_window` 可带 `line`。
 - `remove_recent_file`、`clear_recent_files`、`toggle_favorite`；收藏存在 `recent.json`。
+- 网页（`web.rs`）：`fetch_page(url)` 返回 `{ text, source }`，`source` 是重定向后的地址；错误码 `http-status`（`message` 是状态码）、`too-large`、`not-text`。用系统的 TLS 和代理设置。
+- 终端和运行（`terminal.rs`）：`list_terminals`、`open_terminal(folder, terminal)`；`run_script(id, shell, text, path, folder)`，`path` 为空时运行 `text`；之后广播 `run-output { id, text }` 和 `run-ended { id, status }`；`stop_run(id)`。没有 Git for Windows 时错误码为 `no-bash`。`folder` 为空表示用户文件夹。
+- `set_fullscreen`；`print_pdf(windowLabel, path, letter)`（只在 Windows 上，其他系统用打印对话框）。
+- 更新（`update.rs`）：`update_installable`、`download_update`、`ready_update`、`just_updated`（只对一个窗口返回真）；广播 `update-progress { fraction }`、`update-ready { version }`。安装走 `request_quit`，原因为 `update`。
 - `window_under_pointer`：指针下的另一个 MD Lite 窗口和其中的坐标，同时向它发 `tab-over` 以显示落点。Windows 用 `WindowFromPoint`，会考虑遮挡。
 
 ### §8 前端文档模型（`document.svelte.js`、`workbench.svelte.js`）
@@ -322,6 +352,7 @@ npx playwright install chromium
 - 标题文字恰好是 DOM 属性名时（例如 `Links`、`Images`、`Part`），净化会去掉它的 id，指向它的页内链接不跳转。第 0 期就有。
 - 阅读模式下，原始 HTML 块没有行号，里面的改动不显示 Git 标记。
 - 所有标签列表里，其他窗口的标签不显示未保存标记（布局快照里没有这个状态）。
+- 从浏览器直接拖网址进来不起作用：Tauri 的拖放只接受文件，网址在它那一层就被拒绝。用 Ctrl+L 或粘贴。
 - 大写锁定打开时，在编辑器里按 Ctrl+Shift+F 会打开查找，而不是专注模式。第 0 期就有。
 
 少见，暂不处理：

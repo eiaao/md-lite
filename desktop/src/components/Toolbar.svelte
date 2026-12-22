@@ -5,6 +5,7 @@
   import Icon from './Icon.svelte';
   import { extensionOf, iconOf } from '../lib/fileTypes.js';
   import { openMenu, openPlace } from '../lib/contextMenu.svelte.js';
+  import { hasSlides } from '../lib/slides.js';
   let { actions } = $props();
   const wb = getContext('wb');
   const view = getContext('view');
@@ -15,7 +16,9 @@
   const first = $derived(wb.panes[0] === pane || wb.focusMode);
   const last = $derived(wb.panes.at(-1) === pane || wb.focusMode);
   const blank = $derived(doc?.origin === 'blank');
-  const extension = $derived(blank ? '' : doc?.path ? extensionOf(doc.path) : 'md');
+  const extension = $derived(blank || doc?.link ? '' : doc?.path ? extensionOf(doc.path) : 'md');
+  const script = $derived(!!doc && !!wb.scriptShellOf(doc));
+  const slides = $derived(!!doc && hasSlides(doc));
   const outline = $derived(wb.prefs.values.outline);
   const outlineLabel = $derived(outline ? t('Ocultar el esquema') : t('Mostrar el esquema'));
   const modes = [['read', 'book', 'Lectura', 'Ctrl+1'], ['edit', 'pencil', 'Editor', 'Ctrl+2'], ['source', 'code', 'Código', 'Ctrl+3'], ['split', 'split', 'Dividida', 'Ctrl+4']];
@@ -30,10 +33,12 @@
   <div class="spacer"></div>
   <div class="p-modes segmented" hidden={doc?.readOnly || blank}>
     {#each modes as [mode, iconName, label, keys] (mode)}
-      <button data-mode={mode} hidden={mode === 'edit' && doc?.kind !== 'markdown'} class:active={tab?.mode === mode} aria-pressed={tab?.mode === mode} title="{t(label)} · {keys}" aria-label={t(label)}
+      <button data-mode={mode} hidden={mode === 'edit' && (doc?.kind !== 'markdown' || !!doc?.link)} class:active={tab?.mode === mode} aria-pressed={tab?.mode === mode} title="{t(label)} · {keys}" aria-label={t(label)}
         onclick={() => view.setMode(mode)}><Icon name={iconName} /><span class="label">{t(label)}</span></button>
     {/each}
   </div>
+  <button class="p-run-button icon-button" hidden={!script} title="{t('Ejecutar')} · Ctrl+Alt+R" aria-label={t('Ejecutar')} onclick={() => wb.act(wb.runScript(tab))}><Icon name="play" /></button>
+  <button class="p-present-button icon-button" hidden={!slides} title="{t('Presentar')} · Ctrl+Alt+Enter" aria-label={t('Presentar')} onclick={() => wb.present(tab)}><Icon name="present" /></button>
   <button class="p-find-button icon-button" hidden={blank} title="{t('Buscar')} · Ctrl+F" aria-label={t('Buscar')} onclick={() => view.showFind()}><Icon name="search" /></button>
   <button class="p-outline-button icon-button" class:active={outline} hidden={!offersOutline(tab)} aria-pressed={outline} title={outlineLabel} aria-label={outlineLabel} onclick={() => wb.act(wb.prefs.update({ outline: !outline }))}><Icon name="outline" /></button>
   <div class="zoom" hidden={!last}>

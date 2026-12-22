@@ -8,12 +8,16 @@ mod history;
 mod lifecycle;
 mod notes;
 mod pathkey;
+mod print;
 mod recovery;
 mod registry;
 mod services;
 mod session;
 mod store;
+mod terminal;
+mod update;
 mod watch;
+mod web;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -22,6 +26,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(app::second_instance))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| app::setup(app.handle()))
         .on_window_event(app::window_event)
         .invoke_handler(tauri::generate_handler![
@@ -88,7 +93,18 @@ pub fn run() {
             commands::file_versions,
             commands::version_text,
             commands::keep_version,
-            commands::is_dir
+            commands::is_dir,
+            commands::fetch_page,
+            commands::list_terminals,
+            commands::open_terminal,
+            commands::run_script,
+            commands::stop_run,
+            commands::set_fullscreen,
+            commands::print_pdf,
+            commands::update_installable,
+            commands::ready_update,
+            commands::download_update,
+            commands::just_updated
         ])
         .build(tauri::generate_context!())
         .expect("error while starting MD Lite CN")

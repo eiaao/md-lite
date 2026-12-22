@@ -35,6 +35,16 @@
   {@render item(t('Copiar ruta'), () => navigator.clipboard.writeText(path))}
 {/snippet}
 
+{#snippet paper(source)}
+  {@render item(t('Exportar como HTML…'), () => wb.export(source, 'html'))}
+  {#if wb.platform.windows}{@render item(t('Exportar como PDF…'), () => wb.export(source, 'pdf'))}{/if}
+  {@render item(t('Imprimir…'), () => wb.print(source), source.tab === wb.tab ? 'Ctrl+P' : '')}
+{/snippet}
+
+{#snippet terminal(folder, keys = '')}
+  {@render item(t('Abrir en Terminal'), () => wb.openTerminal(folder), keys)}
+{/snippet}
+
 {#snippet favorite(path)}
   {@render item(wb.recent.favorites.includes(path) ? t('Quitar de favoritos') : t('Añadir a favoritos'), () => wb.toggleFavorite(path))}
 {/snippet}
@@ -49,15 +59,25 @@
       {@render item(t('Historial de versiones…'), () => wb.showHistory(tab), '', tab.doc.readOnly)}
     {/if}
     <hr>
+    {#if tab.doc.origin !== 'blank'}
+      {@render paper({ tab })}
+      {@render item(t('Presentar'), () => wb.present(tab), 'Ctrl+Alt+Enter', tab.doc.kind !== 'markdown')}
+      <hr>
+    {/if}
     {@render item(t('Mover al panel izquierdo'), () => wb.moveTab(tab, { side: 'left' }), 'Ctrl+Alt+←', alone || (two && pane === wb.panes[0]))}
     {@render item(t('Mover al panel derecho'), () => wb.moveTab(tab, { side: 'right' }), 'Ctrl+Alt+→', alone || (two && pane === wb.panes[1]))}
     {@render item(t('Mover a una ventana nueva'), () => wb.moveToWindow(tab), 'Ctrl+Alt+N', wb.tabs.length < 2)}
     {@render item(t('Nueva ventana'), () => wb.newWindow(), 'Ctrl+Shift+N')}
+    <hr>
     {#if path}
-      <hr>
       {@render favorite(path)}
       {@render place(path)}
+    {:else if tab.doc.link}
+      {const { link } = $derived(tab.doc)}
+      {@render item(t('Abrir en el navegador'), () => wb.invoke('open_external', { url: link }))}
+      {@render item(t('Copiar enlace'), () => navigator.clipboard.writeText(link))}
     {/if}
+    {@render terminal(wb.folderOf(tab.doc), 'Ctrl+Alt+O')}
     <hr>
     {@render item(t('Cerrar pestaña'), () => wb.closeTab(tab), 'Ctrl+W')}
     {@render item(t('Cerrar las demás'), () => wb.closeOthers(tab), '', pane.tabs.length < 2)}
@@ -70,8 +90,11 @@
     {@render item(t('Guardar una copia como…'), () => wb.saveCopy(path))}
     {@render item(t('Duplicar'), () => wb.duplicate(path))}
     <hr>
+    {@render paper({ path })}
+    <hr>
     {@render favorite(path)}
     {@render place(path)}
+    {@render terminal(wb.folderOf({ path }))}
     {#if target.recent}
       <hr>
       {@render item(t('Quitar de recientes'), () => wb.invoke('remove_recent_file', { path }))}
@@ -81,6 +104,7 @@
     {const { path, open } = $derived(target.node)}
     {#if open === 'system'}{@render item(t('Abrir con la aplicación predeterminada'), () => wb.invoke('open_with_system', { path }))}{/if}
     {@render place(path)}
+    {@render terminal(wb.folderOf({ path }))}
   {:else if target?.folder}
     {const path = $derived(target.folder)}
     {#if target.root}
@@ -91,5 +115,6 @@
     {/if}
     <hr>
     {@render place(path)}
+    {@render terminal(path)}
   {/if}
 </div>

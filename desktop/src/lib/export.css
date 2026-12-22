@@ -1,0 +1,57 @@
+:root {
+  color-scheme: light dark;
+  --text: #1f2328; --muted: #5f6670; --faint: #8a8f99; --paper: #fbfaf7; --rule: rgba(0, 0, 0, 0.12); --code-bg: rgba(0, 0, 0, 0.035); --inline-code: rgba(0, 0, 0, 0.055);
+  --kw: #9b2393; --str: #c41a16; --com: #6e7781; --num: #1c00cf; --type: #0b4f79; --fn: #326d74; --attr: #815f03;
+  --note: #0969da; --tip: #1a7f37; --important: #8250df; --warning: #9a6700; --caution: #cf222e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6e8eb; --muted: #a2a8b1; --faint: #7d838d; --paper: #16181c; --rule: rgba(255, 255, 255, 0.14); --code-bg: rgba(255, 255, 255, 0.05); --inline-code: rgba(255, 255, 255, 0.1);
+    --kw: #ff7ab2; --str: #ff8170; --com: #8b949e; --num: #d9c97c; --type: #5dd8ff; --fn: #67b7a4; --attr: #e3a869;
+    --note: #4493f8; --tip: #3fb950; --important: #ab7df8; --warning: #d29922; --caution: #f85149;
+  }
+}
+body { margin: 0; font: 17px/1.65 -apple-system, "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif; color: var(--text); background: var(--paper); }
+article { max-width: 780px; margin: 0 auto; padding: 40px 32px 80px; overflow-wrap: break-word; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin: 1.5em 0 0.6em; }
+h1, h2 { border-bottom: 1px solid var(--rule); padding-bottom: 0.3em; }
+a { color: #0a84ff; }
+img { max-width: 100%; }
+[align="center"] { text-align: center; }
+[align="right"] { text-align: right; }
+code, pre, kbd { font-family: "Cascadia Code", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.86em; }
+:not(pre) > code { background: var(--inline-code); border-radius: 5px; padding: 0.12em 0.36em; }
+.codeblock, .diagram, .math-block.failed { margin: 0 0 1em; background: var(--code-bg); border: 1px solid var(--rule); border-radius: 10px; }
+.codehead { padding: 8px 16px 0; font-size: 11px; color: var(--faint); }
+pre { margin: 0; padding: 10px 16px 14px; overflow-x: auto; }
+pre code { font-size: 1em; }
+.plain { white-space: pre-wrap; }
+.diagram { padding: 20px; text-align: center; overflow-x: auto; }
+.diagram svg { max-width: 100%; height: auto; }
+.math-block { margin: 0 0 1em; text-align: center; overflow-x: auto; }
+.math-block.failed { text-align: left; }
+.diagram-note { font-size: 11px; color: var(--faint); }
+blockquote { margin: 0 0 1em; padding: 0.1em 1em; border-left: 3px solid var(--rule); color: var(--muted); }
+.alert { color: inherit; padding: 0.5em 1em; }
+.alert-title { display: flex; align-items: center; gap: 0.45em; margin: 0 0 0.3em; font-weight: 650; }
+.alert > :last-child { margin-bottom: 0; }
+.alert-note { border-color: var(--note); } .alert-note .alert-title { color: var(--note); }
+.alert-tip { border-color: var(--tip); } .alert-tip .alert-title { color: var(--tip); }
+.alert-important { border-color: var(--important); } .alert-important .alert-title { color: var(--important); }
+.alert-warning { border-color: var(--warning); } .alert-warning .alert-title { color: var(--warning); }
+.alert-caution { border-color: var(--caution); } .alert-caution .alert-title { color: var(--caution); }
+.table-wrap { margin: 0 0 1em; overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.92em; }
+th, td { border: 1px solid var(--rule); padding: 0.45em 0.8em; }
+th { background: var(--code-bg); text-align: left; }
+hr { border: 0; border-top: 1px solid var(--rule); margin: 1.6em 0; }
+.contains-task { list-style: none; padding-left: 0.4em; }
+.footnotes { font-size: 0.88em; color: var(--muted); }
+.hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-selector-tag, .hljs-tag, .hljs-name { color: var(--kw); }
+.hljs-string, .hljs-regexp, .hljs-template-tag, .hljs-addition { color: var(--str); }
+.hljs-comment, .hljs-quote { color: var(--com); }
+.hljs-number, .hljs-symbol { color: var(--num); }
+.hljs-title.class_, .hljs-type, .hljs-selector-class { color: var(--type); }
+.hljs-title, .hljs-title.function_ { color: var(--fn); }
+.hljs-attr, .hljs-attribute, .hljs-meta, .hljs-variable, .hljs-property { color: var(--attr); }
+.hljs-deletion { color: var(--caution); }

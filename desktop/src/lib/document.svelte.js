@@ -3,6 +3,7 @@
 // one operation at a time, so a save, a save-as, a reload and a close never overlap.
 
 import { kindOf } from './fileTypes.js';
+import { webKind } from './web.js';
 
 export const AUTOSAVE_DELAY = 900;
 export const RECOVERY_IDLE = 1000;
@@ -25,6 +26,10 @@ export class Document {
   savedAt = $state(null);
   /** The file this untitled copy was recovered from. */
   recoveredFrom = $state(null);
+  /** The address of a document read from the web; it is only read until it is saved as a file. */
+  link = $state(null);
+  /** Of that document: 'unread', 'loading', 'ready' or `{ error }`. Null for any other. */
+  page = $state.raw(null);
   key = null;
   lineEnding = 'lf';
   /** The part of a long log `text` is (`{ start, end }` in bytes); null when it is the whole file. */
@@ -49,11 +54,13 @@ export class Document {
   #hasRecord = false;
   /** Another window has the document now; whatever is still queued here is void. */
   #movedAway = false;
+  /** Counts the times the page was asked for: only the last answer is taken. */
+  #request = 0;
   /** The newest change on disk not looked at yet; undefined when there is none. */
   #pendingChange;
 
   constructor({ platform, windowLabel, notify, onReplace, onSaved = () => {}, docId = crypto.randomUUID(), tabId = crypto.randomUUID(),
-    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', tail = null, version = 0, dirty = false, recoveredFrom = null, moved = null }) {
+    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', tail = null, version = 0, dirty = false, recoveredFrom = null, link = null, moved = null }) {
     this.#platform = platform;
     this.#windowLabel = windowLabel;
     this.#notify = notify;
@@ -71,6 +78,8 @@ export class Document {
     this.tail = tail;
     this.version = version;
     this.recoveredFrom = recoveredFrom;
+    this.link = link;
+    this.page = link && 'unread';
     // A restored draft is unsaved, and its recovery record is still on disk.
     this.savedVersion = dirty ? -1 : version;
     if (dirty) { this.recoveryVersion = version; this.#hasRecord = true; }
@@ -80,6 +89,9 @@ export class Document {
 
   /** Logs are only read. */
   get readOnly() { return this.kind === 'log'; }
+
+  /** The text is never typed in here: a log, or a document from the web. */
+  get fixed() { return this.readOnly || !!this.link; }
 
   get dirty() { return this.version !== this.savedVersion; }
 
@@ -226,6 +238,8 @@ export class Document {
       this.key = key;
       this.baseline = baseline;
       this.origin = 'file';
+      this.link = null;
+      this.page = null;
       this.recoveredFrom = null;
       this.savedVersion = version;
       this.conflict = null;
@@ -252,6 +266,27 @@ export class Document {
     this.baseline = baseline;
     this.conflict = null;
     this.#onReplace(this);
+  }
+
+  /**
+   * Reads the page from the web, or reads it again. Not on the chain: the network can take its
+   * time, and closing the tab or the window does not wait for it.
+   */
+  async load() {
+    const request = ++this.#request;
+    this.page = 'loading';
+    try {
+      const { text, source } = await this.#invoke('fetch_page', { url: this.link });
+      if (request !== this.#request) return;
+      this.link = source;
+      this.text = text;
+      this.kind = webKind(source, text);
+      this.savedVersion = ++this.version;
+      this.page = 'ready';
+      this.#onReplace(this);
+    } catch (error) {
+      if (request === this.#request) this.page = { error };
+    }
   }
 
   /** Throws away unsaved edits and reads the file again; saves still waiting are dropped. Workbench.reload holds the document. */
@@ -324,6 +359,7 @@ export class Document {
     clearTimeout(this.#autosaveTimer);
     this.#clearRecoveryTimers();
     this.saveGeneration++;
+    this.#request++;
     return this.queue(async () => {
       // The step that can fail on its own goes first, so a failure leaves the tab fully open.
       if (this.recoveryVersion !== null) await this.#invoke('delete_recovery', { docId: this.docId, version: this.version });
@@ -340,9 +376,12 @@ export class Document {
    */
   moveTo(send) {
     return this.queue(async () => {
-      const { docId, tabId, text, version, savedVersion, origin, kind, path, key, lineEnding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion } = this;
-      await send({ docId, tabId, text, moved: { version, savedVersion, origin, kind, path, key, lineEnding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion } });
+      const { docId, tabId, text, version, savedVersion, origin, kind, path, key, lineEnding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion, link } = this;
+      // A page still on its way is read there.
+      const page = link && (this.page === 'ready' ? 'ready' : 'unread');
+      await send({ docId, tabId, text, moved: { version, savedVersion, origin, kind, path, key, lineEnding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion, link, page } });
       this.#movedAway = true;
+      this.#request++;
       this.#stopSaves();
       this.#clearRecoveryTimers();
     });

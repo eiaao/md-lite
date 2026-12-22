@@ -35,6 +35,13 @@
       <button onclick={() => run(() => wb.invoke('reveal_in_folder', { path }))}>{t('Mostrar en la carpeta')}</button>
       <button onclick={() => run(() => navigator.clipboard.writeText(path))}>{t('Copiar ruta')}</button>
     </div>
+  {:else if tab?.doc.link}
+    {const { link } = $derived(tab.doc)}
+    <p class="path">{link}</p>
+    <div class="place-actions">
+      <button onclick={() => run(() => wb.invoke('open_external', { url: link }))}>{t('Abrir en el navegador')}</button>
+      <button onclick={() => run(() => navigator.clipboard.writeText(link))}>{t('Copiar enlace')}</button>
+    </div>
   {:else if tab}
     <p>{t('Este documento aún no está guardado.')}</p>
     <div class="place-actions"><button onclick={() => { const saved = tab; run(() => wb.saveAs(saved)); }}>{t('Guardar…')}</button></div>

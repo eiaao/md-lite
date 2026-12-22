@@ -25,6 +25,7 @@
     <PopMenu id="open-more" icon="down" size={11} label={t('Más formas de abrir')}>
       <button role="menuitem" onclick={actions.openDialog}><span>{t('Archivo de este equipo…')}</span><kbd>Ctrl+O</kbd></button>
       <button role="menuitem" onclick={actions.openFolder}><span>{t('Carpeta de trabajo…')}</span><kbd>Ctrl+Shift+O</kbd></button>
+      <button role="menuitem" onclick={actions.openLink}><span>{t('Abrir enlace…')}</span><kbd>Ctrl+L</kbd></button>
       <hr>
       <button role="menuitem" onclick={() => actions.openPicker('files')}><span>{t('Abrir rápido…')}</span><kbd>Ctrl+Alt+P</kbd></button>
       <button role="menuitem" onclick={() => actions.openPicker('text')}><span>{t('Buscar en la carpeta…')}</span><kbd>Ctrl+Alt+Shift+F</kbd></button>

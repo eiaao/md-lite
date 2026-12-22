@@ -1,9 +1,11 @@
 <script>
-  import { getContext } from 'svelte';
+  import { getContext, onMount } from 'svelte';
   import { t } from '../i18n.svelte.js';
   import { accents } from '../lib/prefs.svelte.js';
-  let { dialog = $bindable(), openShortcuts, checkUpdates } = $props();
+  let { dialog = $bindable(), openShortcuts, openChangelog, checkUpdates } = $props();
   const wb = getContext('wb');
+  let terminals = $state.raw([]);
+  onMount(() => wb.act((async () => { terminals = await wb.invoke('list_terminals'); })()));
   const values = $derived(wb.prefs.values);
   const set = (patch) => wb.act(wb.prefs.update(patch));
   const groups = [
@@ -33,12 +35,20 @@
         {/each}
       </div>
     </div>
+    {#if terminals.length > 1}
+      <label class="field inline"><span>{t('Terminal')}</span>
+        <select id="terminal-setting" value={terminals.find(({ id }) => id === values.terminal)?.id ?? terminals[0].id} onchange={(event) => set({ terminal: event.target.value })}>
+          {#each terminals as { id, name } (id)}<option value={id}>{name}</option>{/each}
+        </select>
+      </label>
+    {/if}
     <hr>
     <label class="toggle"><input type="checkbox" id="remote-setting" checked={values.remote} onchange={(event) => set({ remote: event.target.checked })}><span>{t('Cargar siempre imágenes remotas')}</span></label>
     <label class="toggle"><input type="checkbox" id="update-setting" checked={values.updates} onchange={(event) => set({ updates: event.target.checked })}><span>{t('Buscar actualizaciones automáticamente')}</span></label>
     <div class="dialog-foot">
       <button type="button" class="link-button" id="settings-shortcuts" onclick={openShortcuts}>{t('Atajos de teclado')}</button>
-      <button type="button" class="link-button" id="check-updates" onclick={() => checkUpdates(true)}>{t('Buscar actualizaciones')}</button>
+      <button type="button" class="link-button" id="check-updates" onclick={checkUpdates}>{t('Buscar actualizaciones')}</button>
+      <button type="button" class="link-button" id="open-changelog" onclick={openChangelog}>{t('Novedades')}</button>
       <span class="spacer"></span>
       <button value="close" class="default">{t('Cerrar')}</button>
     </div>

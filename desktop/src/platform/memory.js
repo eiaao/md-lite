@@ -64,6 +64,12 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     /** What Git answers: `git_status` as is, `git_lines` as a function of its arguments. */
     gitStatus: null,
     gitLines: () => ({ tracked: false, changes: null }),
+    /** What `fetch_page` finds, by address. */
+    pages: new Map(),
+    fullscreen: false,
+    /** What the updater finds: `{ version, installable }`. */
+    update: { version: null, installable: false },
+    justUpdated: false,
   };
 
   function put(path, text, { lineEnding = 'lf', data = null } = {}) {
@@ -339,6 +345,25 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       if (!commands.is_dir({ path })) throw fail('not-a-folder', { message: path });
       return tree(normalize(path), filter);
     },
+    async fetch_page({ url }) {
+      if (!state.pages.has(url)) throw fail('http-status', { message: '404' });
+      return { text: state.pages.get(url), source: url };
+    },
+    update_installable() { return state.update.installable; },
+    ready_update() { return null; },
+    download_update() {
+      emit('update-progress', { fraction: 0.5 });
+      emit('update-ready', { version: state.update.version });
+      return state.update.version;
+    },
+    just_updated() { return state.justUpdated; },
+    list_terminals() { return [{ id: 'wt', name: 'Windows Terminal' }, { id: 'cmd', name: 'CMD' }]; },
+    open_terminal() {},
+    run_script() {},
+    stop_run({ id }) { emit('run-ended', { id, status: 1 }); },
+    set_fullscreen({ fullscreen }) { state.fullscreen = fullscreen; },
+    /** Keeps what would be printed, for the tests to look at. */
+    print_pdf({ path }) { put(path, '', { data: document.getElementById('print').outerHTML }); },
     git_status() { return state.gitStatus; },
     git_lines(args) { return state.gitLines(args); },
     is_dir({ path }) {
@@ -390,6 +415,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
   return {
     core,
     windowLabel,
+    windows: true,
     invoke,
     async listen(event, handler) {
       if (!listeners.has(event)) listeners.set(event, new Set());

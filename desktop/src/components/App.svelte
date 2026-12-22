@@ -17,13 +17,19 @@
   import SettingsDialog from './SettingsDialog.svelte';
   import ShortcutsDialog from './ShortcutsDialog.svelte';
   import PasteDialog from './PasteDialog.svelte';
+  import LinkDialog from './LinkDialog.svelte';
+  import RunDialog from './RunDialog.svelte';
+  import Presentation from './Presentation.svelte';
+  import UpdateDialog from './UpdateDialog.svelte';
   import Toast from './Toast.svelte';
 
-  const repository = 'eiaao/md-lite';
   const wb = getContext('wb');
   const view = $derived(wb.view);
   let settingsDialog = $state(), shortcutsDialog = $state(), pasteDialog = $state(), paste = $state();
   let pasteText = $state('');
+  /** Counts the times "Open Link" was asked for; 0 while it is closed. */
+  let linking = $state(0);
+  let asked = 0;
   let columns = $state();
   let windowWidth = $state(0);
   /** The sidebar's width while its edge is dragged. */
@@ -74,6 +80,11 @@
     wb.picker = name;
   }
 
+  function openLink() {
+    closeDialogs();
+    linking = ++asked;
+  }
+
   async function openDialog() {
     await wb.openPaths(await wb.platform.openDialog());
   }
@@ -105,35 +116,6 @@
     wb.act(wb.prefs.update({ fontSize: delta === 0 ? 17 : Math.min(28, Math.max(12, size + delta)) }));
   }
 
-  function newer(a, b) {
-    const parse = (v) => v.split('-')[0].split('.').map((n) => Number(n) || 0);
-    const x = parse(a), y = parse(b);
-    for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0);
-    return false;
-  }
-
-  async function checkForUpdates(userInitiated) {
-    let release;
-    try {
-      const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
-      if (!response.ok) throw new Error(String(response.status));
-      release = await response.json();
-    } catch (error) {
-      if (userInitiated) await wb.platform.message(t('No se pudo buscar actualizaciones'), 'MD Lite');
-      return;
-    }
-    await wb.prefs.update({ lastUpdateCheck: Date.now() });
-    const latest = String(release.tag_name).replace(/^v/i, '');
-    const current = await wb.invoke('app_version');
-    if (newer(latest, current)) {
-      if (await wb.platform.confirm(t('MD Lite %s está disponible. Tienes la versión %s. ¿Abrir la página de descarga?', latest, current), t('Descargar'), t('Más tarde'))) {
-        await wb.invoke('open_external', { url: release.html_url });
-      }
-    } else if (userInitiated) {
-      await wb.platform.message(t('Tienes la versión más reciente (%s).', current), t('MD Lite está al día'));
-    }
-  }
-
   /** Moves the shown tab beside the other pane's, or opens the second pane with it. */
   const toSide = (side) => wb.moveTab(wb.tab, { side });
 
@@ -143,6 +125,7 @@
     newNote: () => wb.act(newNote()),
     openPaste,
     openPicker,
+    openLink,
     openSettings: () => showDialog(settingsDialog),
     toggleSidebar,
     zoom,
@@ -179,6 +162,9 @@
       if (key === 'n') return run(() => wb.act(wb.moveToWindow(wb.tab)));
       if (key === 'w') return run(() => wb.closePane(wb.pane));
       if (key === 'p') return run(() => openPicker('files'));
+      if (key === 'o') return run(() => wb.act(wb.openTerminal(wb.folderOf(wb.doc))));
+      if (key === 'r') return run(() => wb.act(wb.runScript(wb.tab)));
+      if (key === 'enter') return run(() => wb.present(wb.tab));
       if (event.shiftKey && key === 'f') return run(() => openPicker('text'));
       const altFormats = { 1: 'heading1', 2: 'heading2', 3: 'heading3', 0: 'paragraph', t: 'table' };
       const code = event.code.replace(/^(Digit|Key)/, '').toLowerCase();
@@ -202,6 +188,8 @@
     switch (key) {
       case 'o': return run(actions.openDialog);
       case 'n': return run(actions.newNote);
+      case 'l': return run(openLink);
+      case 'p': return run(() => { if (wb.doc.origin !== 'blank') wb.act(wb.print({ tab: wb.tab })); });
       case 's': return run(() => wb.act(wb.save()));
       case 'r': return run(() => wb.act(wb.reload()));
       case 'q': return run(() => wb.act(wb.invoke('request_quit')));
@@ -293,8 +281,9 @@
     }));
     wb.act((async () => {
       await wb.init();
-      const values = wb.prefs.values;
-      if (values.updates && Date.now() - values.lastUpdateCheck > 86_400_000) await checkForUpdates(false);
+      if (await wb.invoke('just_updated')) wb.showChangelog();
+      await wb.updates.init();
+      await wb.updates.checkDaily();
     })());
     return () => window.removeEventListener('keydown', guard, true);
   });
@@ -319,8 +308,13 @@
 {#if wb.picker === 'files'}<QuickOpen />{:else if wb.picker === 'text'}<FolderSearch />{:else if wb.picker === 'tabs'}<AllTabs />{/if}
 {#if wb.historyOf}<HistoryDialog />{/if}
 
-<SettingsDialog bind:dialog={settingsDialog} openShortcuts={() => showDialog(shortcutsDialog)} checkUpdates={(user) => wb.act(checkForUpdates(user))} />
+<SettingsDialog bind:dialog={settingsDialog} openShortcuts={() => showDialog(shortcutsDialog)} openChangelog={() => { closeDialogs(); wb.showChangelog(); }} checkUpdates={() => { closeDialogs(); wb.act(wb.updates.checkNow()); }} />
 <ShortcutsDialog bind:dialog={shortcutsDialog} />
-<PasteDialog bind:this={paste} bind:dialog={pasteDialog} bind:text={pasteText} onread={(text) => wb.showPasted(text)} />
+<PasteDialog bind:this={paste} bind:dialog={pasteDialog} bind:text={pasteText} onread={(text) => wb.readPasted(text)} />
+<!-- One closed just before tells so late: it must not take the next one with it. -->
+{#each linking ? [linking] : [] as id (id)}<LinkDialog onclose={() => { if (linking === id) linking = 0; }} />{/each}
+{#if wb.confirmation}<RunDialog />{/if}
+{#if wb.presenting}<Presentation />{/if}
+{#if wb.updates.open}<UpdateDialog />{/if}
 <Toast />
 <div id="freeze" hidden={wb.ready && !wb.frozen && !wb.switching}></div>

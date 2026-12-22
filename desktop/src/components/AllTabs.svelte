@@ -14,7 +14,7 @@
 
   onMount(() => wb.act((async () => {
     others = (await wb.invoke('other_windows', { windowLabel: wb.windowLabel })).flatMap(({ windowLabel, snapshot }) => snapshot.panes.flatMap((pane) => pane.tabs.map((ref) => ({
-      id: ref.tabId, windowLabel, doc: { path: ref.path, origin: ref.origin, kind: (ref.path && kindOfName(ref.path)) ?? (ref.path ? 'text' : 'markdown') }, group: t('Otras ventanas'),
+      id: ref.tabId, windowLabel, doc: { path: ref.path, link: ref.link, origin: ref.origin, kind: (ref.path && kindOfName(ref.path)) ?? (ref.path ? 'text' : 'markdown') }, group: t('Otras ventanas'),
     }))));
   })()));
 
@@ -22,7 +22,7 @@
     id: tab.tabId, tab, doc: tab.doc, group: wb.panes.length === 1 ? t('Esta ventana') : i ? t('Panel derecho') : t('Panel izquierdo'),
   }))));
   const all = $derived([...own, ...others]);
-  const where = ({ doc }) => (doc.path ? parentOf(doc.path) : doc.origin === 'blank' ? t('Pestaña vacía') : t('Nota sin guardar'));
+  const where = ({ doc }) => (doc.path ? parentOf(doc.path) : doc.link ? doc.link : doc.origin === 'blank' ? t('Pestaña vacía') : t('Nota sin guardar'));
   const items = $derived(rank(query, all, ({ doc }) => titleOf(doc), where));
   const grouped = $derived(!query.trim() && new Set(all.map(({ group }) => group)).size > 1);
   // The list begins at the tab in front.

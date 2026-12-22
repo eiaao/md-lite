@@ -6,12 +6,17 @@ import { Document } from './document.svelte.js';
 import { Prefs, Recent } from './prefs.svelte.js';
 import { t, currentLanguage } from '../i18n.svelte.js';
 import { welcome } from '../welcome.js';
-import { allowedMode, extensionOf, fileName, isImage } from './fileTypes.js';
+import { allowedMode, extensionOf, fileName, isImage, kindOf } from './fileTypes.js';
+import { print, toHTML, writePDF } from './paper.js';
 import { dropTargetAt } from './drop.js';
 import { Folder, folderName } from './folder.svelte.js';
 import { LineChanges } from './lineChanges.svelte.js';
 import { linkedPath } from './paths.js';
 import { findNote, noteNames, noteOf, noteTitle } from './wiki.js';
+import { linkIn, rawURL, webName, webTitle } from './web.js';
+import { Updates } from './updates.svelte.js';
+import { Run, runnableShell, scriptShell } from './run.svelte.js';
+import changelog from '../../../CHANGELOG.md?raw';
 
 export class Tab {
   mode = $state('read');
@@ -33,6 +38,8 @@ export class Tab {
   readingPlace = null;
   /** Where to go when the tab is on screen: `{ line, exact }`; `exact` is a line to look at, not where reading stopped. */
   goTo = null;
+  /** The last script or code block run from here (run.svelte.js), while its output is shown. */
+  run = $state.raw(null);
 
   constructor(doc, { mode = 'read', remote = false, scroll = 0 } = {}) {
     this.doc = doc;
@@ -46,9 +53,9 @@ export class Tab {
 
   /** Keeps to the modes the document's kind has. */
   fitMode() {
-    this.mode = allowedMode(this.doc.kind, this.mode);
+    this.mode = allowedMode(this.doc.kind, this.mode, !!this.doc.link);
     if (this.mode === 'edit' || this.mode === 'source') this.lastEditMode = this.mode;
-    else if (this.doc.kind !== 'markdown') this.lastEditMode = 'source';
+    else if (this.doc.kind !== 'markdown' || this.doc.link) this.lastEditMode = 'source';
   }
 }
 
@@ -66,9 +73,11 @@ const stem = (path) => fileName(path).replace(/(?<=.)\.[^.]+$/, '');
 
 export function titleOf(doc) {
   if (doc.path) return stem(doc.path);
+  if (doc.link) return webTitle(doc.link);
   if (doc.recoveredFrom) return `${stem(doc.recoveredFrom)} (${t('Copia recuperada')})`;
   if (doc.origin === 'note') return t('Nueva nota');
   if (doc.origin === 'pasted') return t('Texto pegado');
+  if (doc.origin === 'changelog') return t('Novedades');
   if (doc.origin === 'blank') return t('Nueva pestaña');
   return t('Bienvenido');
 }
@@ -90,7 +99,7 @@ const VIEW_FIELDS = ['mode', 'lastEditMode', 'remote', 'readerScroll', 'followsE
 
 /** The file name offered by Save As and used for recovered drafts. */
 export function suggestedName(doc) {
-  if (doc.path) return titleOf(doc);
+  if (doc.path || doc.link) return titleOf(doc);
   const heading = /^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m.exec(doc.text)?.[1].replace(/[\\/:*?"<>|]/g, '').slice(0, 60).trim();
   return heading || t('Sin título');
 }
@@ -98,7 +107,7 @@ export function suggestedName(doc) {
 /** The extension Save As offers: Markdown for notes, and a file keeps its own (maybe none). */
 function saveExtension(doc) {
   if (doc.kind === 'markdown') return 'md';
-  return extensionOf(doc.path ?? doc.recoveredFrom ?? '.txt');
+  return extensionOf(doc.path ?? doc.recoveredFrom ?? (doc.link ? webName(doc.link) : '.txt'));
 }
 
 function openError(path, error) {
@@ -131,6 +140,10 @@ export class Workbench {
   picker = $state(null);
   /** The tab whose earlier versions are shown, or null. */
   historyOf = $state.raw(null);
+  /** A script waiting for a yes or a no: `{ title, folder, text, answer }` (RunDialog.svelte). */
+  confirmation = $state.raw(null);
+  /** The tab shown as slides over the whole screen, or null. */
+  presenting = $state.raw(null);
   seq = 0;
   /** Untitled documents answered "Don't save" during a quit that may still be called off. */
   pendingDiscards = new Set();
@@ -152,6 +165,7 @@ export class Workbench {
     this.windowLabel = platform.windowLabel;
     this.prefs = new Prefs(platform);
     this.recent = new Recent();
+    this.updates = new Updates(this);
     this.panes = [this.#makePane()];
     this.#started = new Promise((resolve) => { this.#start = resolve; });
   }
@@ -195,6 +209,8 @@ export class Workbench {
     tab.lines = new LineChanges(doc, this);
     return tab;
   }
+
+  changelogTab(fields) { return this.makeTab({ origin: 'changelog', text: changelog.replaceAll('\r\n', '\n'), ...fields }); }
 
   welcomeTab() { return this.makeTab({ origin: 'welcome', text: welcome[currentLanguage()] }); }
 
@@ -325,7 +341,7 @@ export class Workbench {
           const view = Object.fromEntries(VIEW_FIELDS.map((field) => [field, tab[field]]));
           return this.invoke('move_tab', {
             toLabel, snapshot: this.#emptyWindow(),
-            payload: { ...content, fromLabel: this.windowLabel, view: { ...view, savedEditor }, collapsed: [...tab.collapsed], at },
+            payload: { ...content, fromLabel: this.windowLabel, view: { ...view, savedEditor }, collapsed: [...tab.collapsed], run: tab.run?.pack(), at },
           });
         });
         moved = true;
@@ -339,10 +355,11 @@ export class Workbench {
   }
 
   /** Takes over a tab sent by `moveToWindow` in another window. It stays held until it is on screen. */
-  async #receive({ docId, tabId, text, moved, fromLabel, view, collapsed }) {
+  async #receive({ docId, tabId, text, moved, fromLabel, view, collapsed, run }) {
     const tab = this.makeTab({ docId, tabId, text, moved });
     Object.assign(tab, view);
     for (const index of collapsed) tab.collapsed.add(index);
+    if (run) tab.run = new Run(run);
     tab.doc.hold();
     const { path, key } = tab.doc;
     if (!path) return tab;
@@ -470,7 +487,7 @@ export class Workbench {
     if (await this.invoke('is_dir', { path })) { await this.#openFolder(path); return; }
     if (dropped && !side && before === undefined && isImage(path)) {
       const { selected } = this.panes.includes(pane) ? pane : this.pane;
-      if (selected.doc.kind === 'markdown' && !isPlaceholder(selected)) { await this.#insertImage(selected, path); return; }
+      if (selected.doc.kind === 'markdown' && !selected.doc.link && !isPlaceholder(selected)) { await this.#insertImage(selected, path); return; }
     }
     const existing = this.tabs.find((tab) => tab.doc.path === path);
     if (existing) {
@@ -489,6 +506,35 @@ export class Workbench {
     else if (stopped) tab.goTo = { line: stopped, exact: false };
     this.place(tab, { newTab, pane, side, before });
     await this.#install(path, loaded);
+  }
+
+  /**
+   * Reads a Markdown or text document from the web in a tab. One already showing it comes to the
+   * front, in any window. The page is asked for once the tab is on screen (Pane.svelte).
+   */
+  openLink(href, { pane = this.pane } = {}) {
+    const link = rawURL(href);
+    return this.#enqueueOpen(async () => {
+      await this.#operationsDone();
+      const existing = this.tabs.find((tab) => tab.doc.link === link);
+      if (existing) { this.#show(existing); return; }
+      for (const { windowLabel, snapshot } of await this.invoke('other_windows', { windowLabel: this.windowLabel })) {
+        const ref = snapshot.panes.flatMap((item) => item.tabs).find((item) => item.link === link);
+        if (ref) { await this.invoke('focus_window', { windowLabel, tabId: ref.tabId }); return; }
+      }
+      this.place(this.makeTab({ origin: 'web', link }), { pane });
+    });
+  }
+
+  /** What was pasted: a document, or the one its only link leads to. */
+  readPasted(text) {
+    const link = linkIn(text);
+    if (link) this.act(this.openLink(link)); else this.showPasted(text);
+  }
+
+  showChangelog() {
+    const open = this.tabs.find((tab) => tab.doc.origin === 'changelog');
+    if (open) this.select(open); else this.place(this.changelogTab());
   }
 
   async save(tab = this.tab) {
@@ -513,6 +559,8 @@ export class Workbench {
   saveAs(tab = this.tab) { return this.#operate(() => this.#saveAs(tab)); }
 
   async #saveAs(tab) {
+    // There is no text yet.
+    if (tab.doc.link && tab.doc.page !== 'ready') return false;
     const extension = saveExtension(tab.doc);
     const path = await this.platform.saveDialog(suggestedName(tab.doc) + (extension && `.${extension}`), extension);
     if (!path) return false;
@@ -532,7 +580,9 @@ export class Workbench {
   async #reload(tab, { ask = true } = {}) {
     const { doc } = tab;
     // Frozen: another close or reload has it, or the window is closing.
-    if (!doc.path || doc.frozen) return;
+    if (doc.frozen) return;
+    if (doc.link) { await doc.load(); return; }
+    if (!doc.path) return;
     // Held from the question on: an autosave must not write the edits it offers to throw away.
     doc.hold();
     try {
@@ -607,6 +657,7 @@ export class Workbench {
       else if (outcome !== 'saved') return false;
       await tab.doc.close();
       closed = true;
+      await this.endRun(tab);
     } finally {
       if (!closed) tab.doc.release();
     }
@@ -700,6 +751,105 @@ export class Workbench {
     return `![](${await this.invoke('save_image', { docPath: doc.path, extension, data: url.slice(url.indexOf(',') + 1) })})`;
   }
 
+  // ------------------------------------------------------------ running (never what comes from the web)
+
+  /** Where the commands of a document run: its folder, the working folder, or the user's own (null). */
+  folderOf(doc) { return doc.path ? linkedPath(doc.path, '.') : this.workspace; }
+
+  openTerminal(folder) { return this.invoke('open_terminal', { folder, terminal: this.prefs.values.terminal }); }
+
+  /** Whether the shell code in a document gets a button to run it. */
+  canRun(doc) { return !doc.link && (doc.kind === 'markdown' || !!this.scriptShellOf(doc)); }
+
+  /** The shell for a document that is a script file, or null. */
+  scriptShellOf(doc) { return doc.path && !doc.link ? scriptShell(doc.path) : null; }
+
+  /** Runs the script a tab shows, saved first, with the interpreter its first line asks for. */
+  async runScript(tab) {
+    const { doc } = tab;
+    const shell = this.scriptShellOf(doc);
+    if (!shell || (doc.dirty && !(await this.save(tab)))) return;
+    await this.#run(tab, { shell, text: doc.text, path: doc.path, title: fileName(doc.path) });
+  }
+
+  /** Runs a block of shell code from a document. */
+  async runCode(tab, code, language) {
+    const { doc } = tab;
+    const shell = runnableShell(language);
+    if (!shell || !this.canRun(doc)) return;
+    if (this.scriptShellOf(doc)) { await this.runScript(tab); return; }
+    await this.#run(tab, { shell, text: code, path: null, title: `${language} · ${titleOf(doc)}` });
+  }
+
+  /** Always asks, with the whole text on screen: a document can hold any command. */
+  async #run(tab, { shell, text, path, title }) {
+    const folder = this.folderOf(tab.doc);
+    const agreed = await new Promise((answer) => { this.confirmation = { title, folder, text, answer }; });
+    this.confirmation = null;
+    if (!agreed) return;
+    await this.endRun(tab);
+    const run = new Run({ title });
+    tab.run = run;
+    try {
+      await this.invoke('run_script', { id: run.id, shell, text, path, folder });
+    } catch (error) {
+      tab.run = null;
+      throw error.code === 'no-bash' ? new Error(t('Para ejecutar código de shell hace falta Git para Windows.')) : error;
+    }
+  }
+
+  #runOf(id) { return this.tabs.find((tab) => tab.run?.id === id)?.run; }
+
+  stopRun(run) {
+    run.stopped = true;
+    return this.invoke('stop_run', { id: run.id });
+  }
+
+  /** The tab goes, or its output: whatever still runs is stopped. */
+  async endRun(tab) {
+    const { run } = tab;
+    tab.run = null;
+    if (run?.running) await this.stopRun(run);
+  }
+
+  /** The window goes, with everything run from it. */
+  async #endRuns() {
+    for (const result of await Promise.allSettled(this.tabs.map((tab) => this.endRun(tab)))) if (result.status === 'rejected') console.error(result.reason);
+  }
+
+  // ------------------------------------------------------------ exporting and printing
+
+  /** What there is to export of an open tab, or of a file from the sidebar: with its unsaved text when it is open. */
+  async #forPaper({ tab, path }) {
+    const open = tab ?? this.tabs.find((item) => item.doc.path === path);
+    if (open) {
+      const { text, kind, path: file, link } = open.doc;
+      return { text, kind, path: file, link, remote: open.remote, title: titleOf(open.doc) };
+    }
+    const { text } = await this.invoke('read_document', { path });
+    return { text, kind: kindOf(path, text), path, link: null, remote: this.prefs.values.remote, title: stem(path) };
+  }
+
+  /** `format` is 'html' or 'pdf'. */
+  async export(source, format) {
+    const doc = await this.#forPaper(source);
+    const folder = this.folderOf(doc);
+    const name = `${doc.title.replace(/[\\/:*?"<>|]/g, '')}.${format}`;
+    const path = await this.platform.saveDialog(folder ? linkedPath(`${folder}/.`, name) : name, format);
+    if (!path) return;
+    if (format === 'pdf') await writePDF(this, doc, path);
+    // The dialog has asked about a file that is there already.
+    else await this.invoke('write_document', { path, text: await toHTML(doc), lineEnding: 'lf', expected: null });
+    this.notify(t('Exportado: %s', fileName(path)));
+    this.act(this.refreshWorkspace());
+  }
+
+  async print(source) { await print(this, await this.#forPaper(source)); }
+
+  // ------------------------------------------------------------ slides
+
+  present(tab) { if (tab.doc.kind === 'markdown' && tab.doc.text.trim()) this.presenting = tab; }
+
   // ------------------------------------------------------------ version history
 
   showHistory(tab) { this.select(tab); this.historyOf = tab; }
@@ -751,7 +901,7 @@ export class Workbench {
   /** Keeps the folder's tabs for the next time it is opened. Untitled text is not part of them. */
   async #rememberFolder() {
     const { panes, focusedPane, workspace } = this.snapshot();
-    const kept = panes.map((pane) => ({ ...pane, tabs: pane.tabs.filter((tab) => tab.path) })).filter((pane) => pane.tabs.length);
+    const kept = panes.map((pane) => ({ ...pane, tabs: pane.tabs.filter((tab) => tab.path || tab.link) })).filter((pane) => pane.tabs.length);
     await this.invoke('remember_folder_tabs', { path: workspace, snapshot: { panes: kept, focusedPane: Math.min(focusedPane, Math.max(0, kept.length - 1)), workspace } });
   }
 
@@ -807,7 +957,7 @@ export class Workbench {
     for (const pane of panes) pane.selected ??= pane.tabs[0];
     this.panes = panes;
     this.focusedPane = Math.min(focusedPane, panes.length - 1);
-    for (const result of await Promise.allSettled(before.map((tab) => tab.doc.close()))) if (result.status === 'rejected') this.notify(result.reason);
+    for (const result of await Promise.allSettled(before.flatMap((tab) => [tab.doc.close(), this.endRun(tab)]))) if (result.status === 'rejected') this.notify(result.reason);
   }
 
   async refreshWorkspace() {
@@ -832,7 +982,7 @@ export class Workbench {
   snapshot() {
     return {
       panes: this.panes.map((pane) => ({
-        tabs: pane.tabs.map((tab) => ({ tabId: tab.tabId, path: tab.doc.path, link: null, origin: tab.doc.origin, mode: tab.mode, scroll: tab.readerScroll })),
+        tabs: pane.tabs.map((tab) => ({ tabId: tab.tabId, path: tab.doc.path, link: tab.doc.link, origin: tab.doc.origin, mode: tab.mode, scroll: tab.readerScroll })),
         selected: pane.selected?.tabId ?? null,
       })),
       focusedPane: this.focusedPane,
@@ -869,6 +1019,8 @@ export class Workbench {
       await this.#install(ref.path, loaded, { remember: false });
       return this.makeTab({ origin: 'file', text, path: ref.path, key: loaded.key, baseline, lineEnding, tail, tabId: ref.tabId, ...view });
     }
+    if (ref.link) return this.makeTab({ origin: 'web', link: ref.link, tabId: ref.tabId, ...view });
+    if (ref.origin === 'changelog') return this.changelogTab({ tabId: ref.tabId, ...view });
     if (ref.origin === 'welcome') return this.makeTab({ origin: 'welcome', text: welcome[currentLanguage()], tabId: ref.tabId, ...view });
     if (ref.origin === 'blank') return this.makeTab({ origin: 'blank', text: '', tabId: ref.tabId, ...view });
     if (ref.origin === 'note') return this.makeTab({ origin: 'note', text: `# ${t('Nueva nota')}\n\n`, tabId: ref.tabId, ...view });
@@ -934,6 +1086,8 @@ export class Workbench {
       if (tab?.doc.dirty && !tab.doc.path) await this.invoke('focus_window', { windowLabel: this.windowLabel, tabId: null });
       if (tab) await this.closeTab(tab);
     }));
+    await this.platform.listen('run-output', ({ payload }) => this.#runOf(payload.id)?.append(payload.text));
+    await this.platform.listen('run-ended', ({ payload }) => this.#runOf(payload.id)?.ended(payload.status));
     await this.platform.listen('adopt-tab', (event) => this.act(this.#adopt(event.payload)));
     const init = await this.invoke('get_window_init', { windowLabel: this.windowLabel });
     // The start's own paths come before anything handed over while the tabs are restored.
@@ -1066,6 +1220,7 @@ export class Workbench {
     const ok = failed.length === 0;
     // The window closes regardless: at worst the folder opens with older tabs next time.
     if (ok && this.folder) await this.#rememberFolder().catch((error) => console.error(error));
+    if (ok) await this.#endRuns();
     await this.#reply(id, { ok, snapshot: this.snapshot(), seq: ++this.seq });
     if (!ok) {
       this.unfreeze();
@@ -1106,6 +1261,7 @@ export class Workbench {
     this.pendingDiscards.clear();
     // The quit goes on regardless: a record left behind only brings the draft back next time.
     for (const result of await Promise.allSettled(discards)) if (result.status === 'rejected') console.error(result.reason);
+    await this.#endRuns();
     await this.#reply(id, { ok: true });
   }
 }

@@ -5,6 +5,8 @@ use crate::lifecycle::{Coordinator, Effect};
 use crate::recovery::RecoveryEntry;
 use crate::services::{self, DataLock, FileSink, Services};
 use crate::session::{assign_recovery, Debouncer, Snapshot, SESSION_DELAY};
+use crate::terminal::Runs;
+use crate::update::{self, Updates};
 use crate::watch::Watcher;
 use serde::Serialize;
 use serde_json::Value;
@@ -25,6 +27,8 @@ pub struct AppState {
     /// What each startup window receives from `get_window_init`, taken once.
     pub init: Mutex<InitShares>,
     pub moves: Moves,
+    pub runs: Runs,
+    pub updates: Updates,
     /// Every record `take_recovery` classified at startup.
     pub recovery: Vec<RecoveryEntry>,
     _lock: DataLock,
@@ -153,6 +157,8 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         watcher,
         init: Mutex::new(InitShares { snapshots, recovery: shares, adopt: HashMap::new() }),
         moves: Moves::default(),
+        runs: Runs::default(),
+        updates: Updates::default(),
         recovery: started.recovery,
         _lock: started.lock,
     });
@@ -174,7 +180,9 @@ pub fn create_window(app: &AppHandle, label: &str, beside: Option<&str>) -> taur
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(TITLE)
         .inner_size(1180.0, 820.0)
-        .min_inner_size(720.0, 480.0);
+        .min_inner_size(720.0, 480.0)
+        // The link on the clipboard is offered in "Open Link".
+        .enable_clipboard_access();
     // A maximized or minimized window has no place to count from.
     let beside = beside.and_then(|b| app.get_webview_window(b)).filter(|w| !w.is_maximized().unwrap_or(true) && !w.is_minimized().unwrap_or(true));
     builder = match beside {
@@ -203,6 +211,20 @@ pub fn focus(app: &AppHandle, label: &str) {
 
 pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
     let state = app.state::<AppState>();
+    // The session is written by now. Before the windows go: with the last of them the process ends.
+    if effects.contains(&Effect::Exit) {
+        let restart = effects.contains(&Effect::InstallUpdate);
+        if let Err(err) = update::install(app, restart) {
+            if restart {
+                // Everything is saved, and the windows stay until this was read.
+                let handle = app.clone();
+                app.dialog().message(err.to_string()).title(TITLE).kind(MessageDialogKind::Error).show(move |_| handle.exit(1));
+                return;
+            }
+            // Nobody asked for it now; it is found again next time.
+            eprintln!("MD Lite CN: update: {err}");
+        }
+    }
     for effect in effects {
         match effect {
             Effect::Send(label, event) => {
@@ -229,7 +251,7 @@ pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
                     }
                 }
             }
-            // The updater arrives in phase 3; until then an update quit is a normal quit.
+            // Done above.
             Effect::InstallUpdate => {}
             Effect::Exit => app.exit(0),
             Effect::OpenPaths(label, paths) => {

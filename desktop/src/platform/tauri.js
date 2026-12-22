@@ -9,6 +9,7 @@ export function createTauriPlatform() {
   const current = getCurrentWindow();
   return {
     windowLabel: current.label,
+    windows: navigator.userAgent.includes('Windows'),
     invoke,
     /** Events sent to this window and broadcasts to every window. */
     listen(event, handler) { return current.listen(event, handler); },

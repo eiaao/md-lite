@@ -12,6 +12,8 @@
   import DropPreview from './DropPreview.svelte';
   import EmptyTab from './EmptyTab.svelte';
   import Outline from './Outline.svelte';
+  import RunPanel from './RunPanel.svelte';
+  import WebPage from './WebPage.svelte';
   let { pane, actions } = $props();
   const wb = getContext('wb');
   // Keyed by pane in App.svelte: a Pane component never changes panes.
@@ -36,9 +38,11 @@
     const elsewhere = active.closest('[data-pane]');
     if (active === document.body || (elsewhere && elsewhere.dataset.pane !== pane.id)) untrack(() => view.focus());
   });
-  // The editor is read-only while the window or the shown document is frozen; undo and redo
+  // The editor is read-only while the window or the shown document is frozen, and on a document from the web; undo and redo
   // check this (they bypass the transaction filter in editor.js).
-  $effect(() => { const locked = wb.frozen || !!pane.selected?.doc.frozen; if (mounted) untrack(() => view.editor.setLocked(locked)); });
+  $effect(() => { const locked = wb.frozen || !!pane.selected?.doc.frozen || !!pane.selected?.doc.link; if (mounted) untrack(() => view.editor.setLocked(locked)); });
+  // A document from the web is read once it is on screen.
+  $effect(() => { const doc = pane.selected?.doc; if (mounted && doc?.page === 'unread') untrack(() => doc.load()); });
   // Preferences that change how the page is drawn.
   $effect(() => { void wb.prefs.values.fontSize; void view.dark; void currentLanguage(); if (mounted) untrack(() => view.render()); });
   $effect(() => { if (mounted && wb.prefs.values.remote) untrack(() => { if (view.shown && !view.shown.remote) view.showRemoteImages(); }); });
@@ -80,7 +84,7 @@
 <main class="p-main" bind:clientWidth={width} class:focused={wb.pane === pane} data-pane={pane.id} onpointerdowncapture={() => { pane.wasFocused = wb.pane === pane; wb.focusPane(pane); }} onfocusin={() => wb.focusPane(pane)}>
   <TabStrip {pane} />
   <Toolbar {actions} />
-  <FormatBar hidden={mode === 'read' || wb.focusMode || doc?.kind !== 'markdown'} />
+  <FormatBar hidden={mode === 'read' || wb.focusMode || doc?.kind !== 'markdown' || !!doc?.link} />
   <div class="p-banner" hidden={!(mode === 'read' && tab?.blocked > 0 && !tab?.remote)}>
     <span class="p-banner-text">{t('%d imágenes remotas bloqueadas para proteger tu privacidad.', tab?.blocked ?? 0)}</span>
     <button class="p-banner-button" onclick={() => view.showRemoteImages()}>{t('Mostrar')}</button>
@@ -103,9 +107,11 @@
     </div>
     <!-- Over the views, which keep their places. -->
     {#if blank}<EmptyTab {actions} />{/if}
+    {#if doc?.link && doc.page !== 'ready'}<WebPage {doc} />{/if}
     <!-- One per document: folds and the filter belong to the document they were made in. -->
     {#if outline}{#key tab}<Outline />{/key}{/if}
   </div>
+  {#if tab?.run}<RunPanel {tab} />{/if}
   <StatusBar />
   {#if wb.dropTarget?.pane === pane && wb.dropTarget.before === undefined}<DropPreview side={wb.dropTarget.side} />{/if}
 </main>

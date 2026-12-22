@@ -512,7 +512,11 @@ export function editorExtensions({ owner, mode = 'edit', locked = false, onChang
     lockSlot.of(lockExtension(locked)),
     EditorView.contentAttributes.of({ spellcheck: 'true', autocapitalize: 'off' }),
     // A frozen document's text is being saved, kept or thrown away: no change gets in meanwhile.
-    EditorState.transactionFilter.of((tr) => (tr.docChanged && tr.startState.facet(ownerFacet)?.frozen ? [] : tr)),
+    // One from the web is only read.
+    EditorState.transactionFilter.of((tr) => {
+      const owner = tr.startState.facet(ownerFacet);
+      return tr.docChanged && (owner?.frozen || owner?.link) ? [] : tr;
+    }),
     EditorView.updateListener.of((update) => { if (update.docChanged) onChange(update.state.facet(ownerFacet), update); }),
   ];
 }

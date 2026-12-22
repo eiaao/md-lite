@@ -24,6 +24,7 @@
       {@render action('note', t('Nueva nota'), 'Ctrl+N', actions.newNote)}
       {@render action('clipboard', t('Pegar'), 'Ctrl+Shift+V', actions.openPaste)}
     </div>
+    <button class="empty-link" onclick={actions.openLink}><Icon name="globe" size={14} />{t('Abrir enlace…')}<kbd>Ctrl+L</kbd></button>
     {#if !wb.workspace}<button class="empty-link" onclick={actions.openFolder}><Icon name="folder" size={14} />{t('Abrir carpeta de trabajo')}</button>{/if}
     {#if folders.length}
       <div class="empty-list">

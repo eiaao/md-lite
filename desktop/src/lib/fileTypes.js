@@ -131,10 +131,10 @@ export function iconOf(kind) {
   return { text: 'text', csv: 'table', tsv: 'table', log: 'list' }[kind] ?? 'file';
 }
 
-/** Code and data have no live Markdown editor; logs are only read. */
-export function allowedMode(kind, mode) {
+/** Code, data and documents from the web have no live Markdown editor; logs are only read. */
+export function allowedMode(kind, mode, web = false) {
   if (kind === 'log') return 'read';
-  return kind !== 'markdown' && mode === 'edit' ? 'source' : mode;
+  return (web || kind !== 'markdown') && mode === 'edit' ? 'source' : mode;
 }
 
 // ---------------------------------------------------------------- turning files into something to read
@@ -167,7 +167,7 @@ export function parseDelimited(text, separator) {
   return rows.filter((cells) => cells.length > 1 || cells[0]);
 }
 
-const escapeCell = (cell) => cell.replace(/\r?\n/g, ' ').replace(/[\\`*_{}[\]<>#|~&]/g, '\\$&').trim();
+const escapeCell = (cell) => cell.replace(/\r?\n/g, ' ').replace(/[\\`*_{}[\]<>#|~&$]/g, '\\$&').trim();
 
 /** Markdown for a CSV/TSV file: a GitHub table, capped so very large files stay quick. */
 export function markdownTable(text, separator, limit = 1000) {

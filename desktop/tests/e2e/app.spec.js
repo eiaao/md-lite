@@ -300,12 +300,10 @@ test.describe('G11 window', () => {
       url = route.request().url();
       route.fulfill({ json: { tag_name: 'v9.9.9', html_url: 'https://github.com/eiaao/md-lite/releases/tag/v9.9.9' } });
     });
-    const seen = answer(page, false);
     await page.keyboard.press(`${mod}+,`);
     await page.locator('#check-updates').click();
-    await expect.poll(() => seen.length).toBe(1);
+    await expect(page.locator('#update-dialog')).toContainText('9.9.9');
     expect(url).toBe('https://api.github.com/repos/eiaao/md-lite/releases/latest');
-    expect(seen[0]).toContain('9.9.9');
   });
 
   test('G11 toast, window title and F5', async ({ app, page }) => {
