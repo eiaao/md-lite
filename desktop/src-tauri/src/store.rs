@@ -52,6 +52,9 @@ pub struct Recent {
     /// Working folders, newest first.
     #[serde(default)]
     pub folders: Vec<String>,
+    /// Files the user marked, in the order they were added.
+    #[serde(default)]
+    pub favorites: Vec<String>,
 }
 
 /// The same folder may be spelled with another case where names ignore it.
@@ -125,6 +128,24 @@ impl SharedStore {
         })
     }
 
+    pub fn remove_recent(&self, path: &str) -> io::Result<Recent> {
+        self.update_recent(|recent| recent.files.retain(|p| p != path))
+    }
+
+    pub fn clear_recent(&self) -> io::Result<Recent> {
+        self.update_recent(|recent| recent.files.clear())
+    }
+
+    pub fn toggle_favorite(&self, path: &str) -> io::Result<Recent> {
+        self.update_recent(|recent| {
+            let before = recent.favorites.len();
+            recent.favorites.retain(|p| p != path);
+            if recent.favorites.len() == before {
+                recent.favorites.push(path.to_string());
+            }
+        })
+    }
+
     pub fn add_recent_folder(&self, path: &str) -> io::Result<Recent> {
         self.update_recent(|recent| {
             recent.folders.retain(|p| !same_folder(p, path));
@@ -166,10 +187,13 @@ impl SharedStore {
         self.folder_tabs.lock().expect("folder tabs").iter().find(|(p, _)| same_folder(p, path)).map(|(_, tabs)| tabs.clone())
     }
 
+    /// The top of a file needs no entry: that is where it opens anyway.
     pub fn remember_position(&self, path: &str, offset: f64) -> io::Result<()> {
         let mut positions = self.positions.lock().expect("positions");
         positions.0.retain(|(p, _)| p != path);
-        positions.0.push((path.to_string(), offset));
+        if offset > 0.0 {
+            positions.0.push((path.to_string(), offset));
+        }
         let excess = positions.0.len().saturating_sub(POSITION_LIMIT);
         positions.0.drain(..excess);
         save_json(&self.dir.join("positions.json"), &*positions)
@@ -265,5 +289,22 @@ mod tests {
         let store = SharedStore::open(dir.path()).unwrap();
         assert_eq!(store.prefs(), Prefs::default());
         assert!(dir.path().join("prefs.json.corrupt").exists());
+    }
+
+    #[test]
+    fn favorites_toggle_and_recent_files_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SharedStore::open(dir.path()).unwrap();
+        for path in ["a", "b", "c"] {
+            store.add_recent(path).unwrap();
+            store.toggle_favorite(path).unwrap();
+        }
+        assert_eq!(store.toggle_favorite("b").unwrap().favorites, ["a", "c"]);
+        assert_eq!(store.remove_recent("b").unwrap().files, ["c", "a"]);
+        assert!(store.clear_recent().unwrap().files.is_empty());
+        assert_eq!(SharedStore::open(dir.path()).unwrap().recent().favorites, ["a", "c"]);
+        store.remember_position("a", 7.0).unwrap();
+        store.remember_position("a", 0.0).unwrap();
+        assert_eq!(store.position("a"), None);
     }
 }

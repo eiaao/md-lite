@@ -8,7 +8,12 @@
   import { welcome } from '../welcome.js';
   import Sidebar from './Sidebar.svelte';
   import Pane from './Pane.svelte';
-  import TabMenu from './TabMenu.svelte';
+  import ContextMenu from './ContextMenu.svelte';
+  import FilePlace from './FilePlace.svelte';
+  import QuickOpen from './QuickOpen.svelte';
+  import FolderSearch from './FolderSearch.svelte';
+  import AllTabs from './AllTabs.svelte';
+  import HistoryDialog from './HistoryDialog.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import ShortcutsDialog from './ShortcutsDialog.svelte';
   import PasteDialog from './PasteDialog.svelte';
@@ -56,9 +61,17 @@
 
   // ------------------------------------------------------------ actions
 
+  function closeDialogs() { for (const open of document.querySelectorAll('dialog[open]')) open.close(); }
+
   function showDialog(dialog) {
-    for (const open of document.querySelectorAll('dialog[open]')) open.close();
+    closeDialogs();
     dialog.showModal();
+  }
+
+  function openPicker(name) {
+    if (wb.picker === name) return;
+    closeDialogs();
+    wb.picker = name;
   }
 
   async function openDialog() {
@@ -129,6 +142,7 @@
     openFolder: () => wb.act(openFolder()),
     newNote: () => wb.act(newNote()),
     openPaste,
+    openPicker,
     openSettings: () => showDialog(settingsDialog),
     toggleSidebar,
     zoom,
@@ -164,6 +178,8 @@
       if (key === 'arrowright') return run(() => toSide('right'));
       if (key === 'n') return run(() => wb.act(wb.moveToWindow(wb.tab)));
       if (key === 'w') return run(() => wb.closePane(wb.pane));
+      if (key === 'p') return run(() => openPicker('files'));
+      if (event.shiftKey && key === 'f') return run(() => openPicker('text'));
       const altFormats = { 1: 'heading1', 2: 'heading2', 3: 'heading3', 0: 'paragraph', t: 'table' };
       const code = event.code.replace(/^(Digit|Key)/, '').toLowerCase();
       if (mode === 'read' && altFormats[code]) return run(() => view.format(altFormats[code]));
@@ -171,6 +187,7 @@
     }
     if (event.shiftKey) {
       if (key === 'n') return run(() => wb.act(wb.newWindow()));
+      if (event.code === 'Backslash') return run(() => openPicker('tabs'));
       if (key === 's') return run(() => wb.act(wb.saveAs()));
       if (key === 'o') return run(actions.openFolder);
       if (key === 'v') return run(openPaste);
@@ -297,7 +314,10 @@
     {#if wb.panes.length === 2}<div id="pane-divider" role="separator" onpointerdown={dragDivider}></div>{/if}
   </div>
 </div>
-<TabMenu />
+<ContextMenu />
+<FilePlace />
+{#if wb.picker === 'files'}<QuickOpen />{:else if wb.picker === 'text'}<FolderSearch />{:else if wb.picker === 'tabs'}<AllTabs />{/if}
+{#if wb.historyOf}<HistoryDialog />{/if}
 
 <SettingsDialog bind:dialog={settingsDialog} openShortcuts={() => showDialog(shortcutsDialog)} checkUpdates={(user) => wb.act(checkForUpdates(user))} />
 <ShortcutsDialog bind:dialog={shortcutsDialog} />

@@ -5,6 +5,8 @@
   import PopMenu from './PopMenu.svelte';
   import WorkspaceTree from './WorkspaceTree.svelte';
   import Recent from './Recent.svelte';
+  import Favorites from './Favorites.svelte';
+  import Mentions from './Mentions.svelte';
   import { folderTitle } from '../lib/folder.svelte.js';
   let { actions } = $props();
   const wb = getContext('wb');
@@ -23,6 +25,9 @@
     <PopMenu id="open-more" icon="down" size={11} label={t('Más formas de abrir')}>
       <button role="menuitem" onclick={actions.openDialog}><span>{t('Archivo de este equipo…')}</span><kbd>Ctrl+O</kbd></button>
       <button role="menuitem" onclick={actions.openFolder}><span>{t('Carpeta de trabajo…')}</span><kbd>Ctrl+Shift+O</kbd></button>
+      <hr>
+      <button role="menuitem" onclick={() => actions.openPicker('files')}><span>{t('Abrir rápido…')}</span><kbd>Ctrl+Alt+P</kbd></button>
+      <button role="menuitem" onclick={() => actions.openPicker('text')}><span>{t('Buscar en la carpeta…')}</span><kbd>Ctrl+Alt+Shift+F</kbd></button>
       {#if folders.length}
         <hr>
         <div class="menu-label">{t('Carpetas recientes')}</div>
@@ -39,5 +44,7 @@
   </div>
   <!-- One per folder: the search and the open folders belong to it. -->
   {#key wb.folder}<WorkspaceTree openFolder={actions.openFolder} />{/key}
+  <Favorites />
+  <Mentions />
   <Recent />
 </aside>

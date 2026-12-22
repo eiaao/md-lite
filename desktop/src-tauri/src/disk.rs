@@ -92,6 +92,16 @@ fn read_limited(file: &mut File) -> io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= MAX_TEXT).then_some(bytes))
 }
 
+impl LineEnding {
+    /// `text`, which has `\n`, as it goes to disk.
+    pub fn encode(self, text: &str) -> Vec<u8> {
+        match self {
+            LineEnding::Lf => text.as_bytes().to_vec(),
+            LineEnding::Crlf => text.replace('\n', "\r\n").into_bytes(),
+        }
+    }
+}
+
 pub fn is_log(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("log"))
 }
@@ -191,10 +201,7 @@ pub fn write_document(path: &Path, text: &str, line_ending: LineEnding, expected
     if disk.is_some() {
         OpenOptions::new().write(true).open(path).map_err(|e| AppError::io_at(e, path.display()))?;
     }
-    let bytes = match line_ending {
-        LineEnding::Lf => text.as_bytes().to_vec(),
-        LineEnding::Crlf => text.replace('\n', "\r\n").into_bytes(),
-    };
+    let bytes = line_ending.encode(text);
     atomic_replace(path, &bytes, || Ok(())).map_err(|e| AppError::io_at(e, path.display()))?;
     let file = File::open(path).map_err(|e| AppError::io_at(e, path.display()))?;
     baseline_of(&file, &bytes).map_err(|e| AppError::io_at(e, path.display()))

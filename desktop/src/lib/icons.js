@@ -40,6 +40,9 @@ export const icons = {
   closePane: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="m6 6 4 4M10 6l-4 4"/>',
   left: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M3 4h4.5v8H3Z" fill="currentColor"/>',
   right: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M8.5 4H13v8H8.5Z" fill="currentColor"/>',
+  star: '<path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5Z"/>',
+  starFilled: '<path fill="currentColor" d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.1L8 11.3l-3.7 2 .8-4.1L2 6.3l4.2-.5Z"/>',
+  mention: '<path d="M6 4 2.5 7.5 6 11"/><path d="M2.5 7.5H10a3.5 3.5 0 0 1 3.5 3.5v1.5"/>',
   split: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M8 3v10"/>',
 };
 export const icon = (name, size = 16) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] ?? ''}</svg>`;

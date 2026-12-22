@@ -3,6 +3,7 @@
 
 use crate::disk::{self, Baseline, Expected, KeyLocks, LineEnding, ReadResult};
 use crate::error::{AppError, AppResult};
+use crate::history::History;
 use crate::lifecycle::SessionSink;
 use crate::pathkey;
 use crate::recovery::{RecoveryEntry, RecoveryStore};
@@ -13,6 +14,7 @@ use serde::Serialize;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// Held for the life of the process: `<appData>/lock`, exclusive.
 pub struct DataLock(#[allow(dead_code)] File);
@@ -63,11 +65,12 @@ pub struct Services {
     locks: KeyLocks,
     pub recovery: RecoveryStore,
     pub store: SharedStore,
+    pub history: History,
 }
 
 impl Services {
     pub fn open(dir: &Path) -> io::Result<Self> {
-        Ok(Services { registry: Registry::default(), locks: KeyLocks::default(), recovery: RecoveryStore::open(dir)?, store: SharedStore::open(dir)? })
+        Ok(Services { registry: Registry::default(), locks: KeyLocks::default(), recovery: RecoveryStore::open(dir)?, store: SharedStore::open(dir)?, history: History::open(dir) })
     }
 
     pub fn claim_open(&self, path: &str, window: &str, tab: &str, request: &str) -> AppResult<ClaimResult> {
@@ -81,11 +84,32 @@ impl Services {
         disk::read_document(&file.path)
     }
 
+    /// Writes the file, then keeps the text it replaced as an earlier version. A version that cannot
+    /// be kept does not undo a save that went well.
+    fn write_keeping(&self, file: &pathkey::Resolved, text: &str, line_ending: LineEnding, expected: &Expected) -> AppResult<Baseline> {
+        let now = SystemTime::now();
+        let report = |err: AppError| eprintln!("MD Lite CN: no version kept of {}: {err}", file.path.display());
+        let replaced = match self.history.due(&file.key, now) {
+            // A new file, or one that is not text, has nothing to keep.
+            Ok(true) => disk::read_document(&file.path).ok().map(|read| read.text).filter(|old| old != text),
+            Ok(false) => None,
+            Err(err) => {
+                report(err.into());
+                None
+            }
+        };
+        let baseline = disk::write_document(&file.path, text, line_ending, expected)?;
+        if let Some(old) = replaced {
+            self.history.keep(&file.key, &old, now).unwrap_or_else(report);
+        }
+        Ok(baseline)
+    }
+
     pub fn write_document(&self, path: &str, text: &str, line_ending: LineEnding, expected: &Expected) -> AppResult<Baseline> {
         let file = pathkey::resolve(path)?;
         let lock = self.locks.get(&file.key);
         let _guard = lock.lock().expect("path lock");
-        let baseline = disk::write_document(&file.path, text, line_ending, expected)?;
+        let baseline = self.write_keeping(&file, text, line_ending, expected)?;
         self.registry.refresh_id(&file.key, baseline.file_id.clone());
         Ok(baseline)
     }
@@ -106,7 +130,7 @@ impl Services {
         let written = {
             let lock = self.locks.get(&file.key);
             let _guard = lock.lock().expect("path lock");
-            disk::write_document(&file.path, text, line_ending, expected)
+            self.write_keeping(&file, text, line_ending, expected)
         };
         match (slot, written) {
             (SaveAsSlot::Reserved { key }, Ok(baseline)) => {
@@ -184,6 +208,23 @@ mod tests {
         drop(guard);
         waiting.join().unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "third");
+    }
+
+    // 3.4: a save keeps the text it replaces, once every few minutes; a refused one keeps nothing.
+    #[test]
+    fn saves_keep_earlier_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let services = Services::open(&dir.path().join("data")).unwrap();
+        let path = p(&dir.path().join("a.md"));
+        let versions = || services.history.versions(&pathkey::resolve(&path).unwrap().key).unwrap();
+        services.write_document(&path, "first", LineEnding::Lf, &Expected::Absent).unwrap();
+        services.write_document(&path, "x", LineEnding::Lf, &Expected::Absent).unwrap_err();
+        assert!(versions().is_empty());
+        services.write_document(&path, "second", LineEnding::Lf, &Expected::Any).unwrap();
+        services.write_document(&path, "third", LineEnding::Lf, &Expected::Any).unwrap();
+        let kept = versions();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(services.history.text(&pathkey::resolve(&path).unwrap().key, kept[0].time).unwrap(), "first");
     }
 
     // O3 end to end: save-as onto a path that is being opened is busy; a landed save-as frees the old key.

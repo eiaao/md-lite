@@ -45,6 +45,11 @@ export class Folder {
     this.git = status && new GitStatus(status);
   });
 
+  /** Every file that can be read here, in the tree's order. */
+  files = $derived(readerFiles(this.tree));
+
+  contains(path) { return path.startsWith(this.path) && /^[\\/]/.test(path.slice(this.path.length)); }
+
   /** The path inside the folder, with "/", as Git writes it. */
   relative(path) { return path.slice(this.path.length).replaceAll('\\', '/').replace(/^\//, ''); }
 }
@@ -73,6 +78,9 @@ export class GitStatus {
     return this.dirtyFolders.has(folder) || (state !== null && state !== 'ignored');
   }
 }
+
+/** The files of a tree that open in the reader. */
+export const readerFiles = (tree) => tree.flatMap((node) => (node.children ? readerFiles(node.children) : node.open === 'reader' ? [node.path] : []));
 
 export const gitLabels = {
   modified: ['M', 'Modificado'], added: ['A', 'Añadido'], untracked: ['U', 'Sin seguimiento'], conflicted: ['!', 'Conflicto'], ignored: ['', 'Ignorado'],

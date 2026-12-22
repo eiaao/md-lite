@@ -49,6 +49,8 @@ export function extensionOf(path) {
   return /.\.([^.]+)$/.exec(fileName(path))?.[1] ?? '';
 }
 
+export const isImage = (path) => /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path);
+
 /** The kind its name gives a file, or null when the name says nothing. */
 export function kindOfName(path) {
   const name = fileName(path).toLowerCase();

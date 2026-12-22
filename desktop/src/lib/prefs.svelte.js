@@ -6,7 +6,7 @@ export const widths = { narrow: '620px', normal: '780px', wide: '980px', full: '
 
 export const SIDEBAR_WIDTH = 262;
 
-export const defaults = { theme: 'system', width: 'normal', language: 'system', accent: 'blue', fontSize: 17, remote: false, updates: false, sidebar: true, sidebarWidth: SIDEBAR_WIDTH, recentOpen: false, outline: true,
+export const defaults = { theme: 'system', width: 'normal', language: 'system', accent: 'blue', fontSize: 17, remote: false, updates: false, sidebar: true, sidebarWidth: SIDEBAR_WIDTH, recentOpen: false, mentionsOpen: false, outline: true,
   allFiles: false, showHidden: false, lineChanges: true, split: 0.5, paneRatio: 0.5, lastUpdateCheck: 0 };
 
 const boolean = (v) => typeof v === 'boolean';
@@ -22,6 +22,7 @@ const valid = {
   sidebar: boolean,
   sidebarWidth: (v) => Number.isInteger(v) && v >= 172,
   recentOpen: boolean,
+  mentionsOpen: boolean,
   outline: boolean,
   allFiles: boolean,
   showHidden: boolean,
@@ -63,12 +64,15 @@ export class Recent {
   files = $state([]);
   /** Working folders, newest first. */
   folders = $state([]);
+  /** Files the user marked. */
+  favorites = $state([]);
   rev = 0;
 
-  apply({ rev, files, folders }) {
+  apply({ rev, files, folders, favorites }) {
     if (rev <= this.rev) return;
     this.rev = rev;
     this.files = files;
     this.folders = folders;
+    this.favorites = favorites;
   }
 }

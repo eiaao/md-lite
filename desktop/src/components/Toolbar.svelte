@@ -4,7 +4,7 @@
   import { offersOutline, titleOf } from '../lib/workbench.svelte.js';
   import Icon from './Icon.svelte';
   import { extensionOf, iconOf } from '../lib/fileTypes.js';
-  import { openTabMenu } from '../lib/tabMenu.svelte.js';
+  import { openMenu, openPlace } from '../lib/contextMenu.svelte.js';
   let { actions } = $props();
   const wb = getContext('wb');
   const view = getContext('view');
@@ -23,7 +23,7 @@
 
 <header class="p-toolbar">
   <button class="p-sidebar-button icon-button" hidden={!first} title="{t('Mostrar u ocultar la barra lateral')} · Ctrl+\" aria-label={t('Mostrar u ocultar la barra lateral')} onclick={actions.toggleSidebar}><Icon name="sidebar" /></button>
-  <div class="title" role="presentation" oncontextmenu={(event) => openTabMenu(event, tab)}>
+  <div class="title" role="presentation" oncontextmenu={(event) => openMenu(event, { tab })} onclick={(event) => { if (!blank) openPlace(event, tab); }}>
     <span class="muted"><Icon name={iconOf(doc?.kind ?? 'markdown')} /></span><span class="p-doc-title">{doc ? titleOf(doc) : ''}</span>
     <span class="p-dirty-dot" hidden={!doc?.dirty}></span><span class="ext" hidden={doc?.dirty || !extension}>.{extension}</span>
   </div>

@@ -4,7 +4,9 @@ mod disk;
 mod error;
 mod folder;
 mod git;
+mod history;
 mod lifecycle;
+mod notes;
 mod pathkey;
 mod recovery;
 mod registry;
@@ -70,6 +72,22 @@ pub fn run() {
             commands::clear_recent_folders,
             commands::remember_folder_tabs,
             commands::folder_tabs,
+            commands::other_windows,
+            commands::close_tab_in,
+            commands::remove_recent_file,
+            commands::clear_recent_files,
+            commands::toggle_favorite,
+            commands::search_files,
+            commands::find_mentions,
+            commands::first_file,
+            commands::create_note,
+            commands::duplicate_file,
+            commands::copy_file,
+            commands::save_image,
+            commands::add_image,
+            commands::file_versions,
+            commands::version_text,
+            commands::keep_version,
             commands::is_dir
         ])
         .build(tauri::generate_context!())

@@ -38,6 +38,7 @@ import powershell from 'highlight.js/lib/languages/powershell';
 import r from 'highlight.js/lib/languages/r';
 import scala from 'highlight.js/lib/languages/scala';
 import { HIGHLIGHT_LIMIT, languageOf, markdownTable, prettyJSON } from './lib/fileTypes.js';
+import { wikiPlugin } from './lib/wiki.js';
 import { t } from './i18n.svelte.js';
 
 const languages = { bash, c, cpp, csharp, css, diff, dockerfile, go, ini, java, javascript, json, kotlin, markdown, php, python, ruby, rust, sql, swift, typescript, xml, yaml,
@@ -62,6 +63,7 @@ export function slug(text) {
 
 const md = new MarkdownIt({ html: true, linkify: true, typographer: false });
 md.use(footnote);
+md.use(wikiPlugin);
 md.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
 // GFM extended autolinks: scheme links, e-mail, and bare domains only when they start with "www.".
 const linkifyMatch = md.linkify.match.bind(md.linkify);

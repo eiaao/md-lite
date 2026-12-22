@@ -6,6 +6,7 @@
   import PopMenu from './PopMenu.svelte';
   import VirtualList from './VirtualList.svelte';
   import { startDrag } from '../lib/drag.js';
+  import { openMenu } from '../lib/contextMenu.svelte.js';
   import { folderName, generatedFolders, gitLabels, searchFiles } from '../lib/folder.svelte.js';
   import { iconOf, kindOfName } from '../lib/fileTypes.js';
   let { openFolder } = $props();
@@ -50,7 +51,7 @@
   }
 
   function searchKey(event) {
-    if (event.key === 'Enter' && matches.length) open(matches[0].node, event);
+    if (event.key === 'Enter' && !event.isComposing && matches.length) open(matches[0].node, event);
     else if (event.key === 'Escape') query = '';
   }
 
@@ -70,6 +71,7 @@
   {const git = $derived(folder.git?.stateOf(folder.relative(node.path)))}
   <button class="tree-row file" class:active={wb.doc?.path === node.path} data-git={git} style:--inset="{depth * indent}px" title={hint(node, git)}
     onpointerdown={(event) => { if (node.open === 'reader') startDrag(event, wb, { path: node.path, title: node.name }); }}
+    oncontextmenu={(event) => openMenu(event, node.open === 'reader' ? { path: node.path } : { node })}
     onclick={(event) => open(node, event)}>
     {#if inside === undefined}<span class="chevron" hidden></span>{/if}
     <Icon name={kind ? iconOf(kind) : node.open === 'reader' ? 'text' : 'file'} size={13} />
@@ -78,6 +80,7 @@
     {:else}
       <span class="found"><span class="name">{node.name}</span>{#if inside}<span class="folder">{inside}</span>{/if}</span>
     {/if}
+    {#if wb.recent.favorites.includes(node.path)}<span class="star"><Icon name="starFilled" size={10} /></span>{/if}
     {#if git && gitLabels[git][0]}<span class="git-letter" aria-label={t(gitLabels[git][1])}>{gitLabels[git][0]}</span>{/if}
   </button>
 {/snippet}
@@ -87,7 +90,7 @@
     {const path = $derived(folder.relative(node.path))}
     {const git = $derived(folder.git?.stateOf(path))}
     {const changed = $derived(folder.git?.containsChanges(path))}
-    <button class="tree-row folder" data-git={git} style:--inset="{depth * indent}px" aria-expanded={open} title={git ? t(gitLabels[git][1]) : changed ? t('Contiene cambios') : null} onclick={() => chosen.set(node.path, !open)}>
+    <button class="tree-row folder" data-git={git} style:--inset="{depth * indent}px" aria-expanded={open} title={git ? t(gitLabels[git][1]) : changed ? t('Contiene cambios') : null} oncontextmenu={(event) => openMenu(event, { folder: node.path })} onclick={() => chosen.set(node.path, !open)}>
       <span class="chevron" class:closed={!open} hidden={!node.children.length}><Icon name="chevron" size={10} /></span><Icon name="folder" size={13} /><span class="name">{node.name}</span>
       {#if changed}<span class="git-dot" role="img" aria-label={t('Contiene cambios')}></span>{/if}
     </button>
@@ -107,7 +110,7 @@
       <input id="file-search" type="text" spellcheck="false" placeholder={t('Buscar archivos o rutas…')} aria-label={t('Buscar archivos o rutas…')} bind:value={query} onkeydown={searchKey}>
       {#if query}<button id="file-search-clear" class="icon-button tiny" title={t('Limpiar búsqueda')} aria-label={t('Limpiar búsqueda')} onclick={() => { query = ''; }}><Icon name="close" size={11} /></button>{/if}
     </div>
-    <div id="workspace-head" title={folder.path}>
+    <div id="workspace-head" role="presentation" title={folder.path} oncontextmenu={(event) => openMenu(event, { folder: folder.path, root: true })}>
       <span class="section-label with-icon"><Icon name="folder" /><span id="workspace-name">{folderName(folder.path)}</span></span>
       <PopMenu id="workspace-filter" icon="filter" label={t('Filtrar archivos')} active={filtered}>
         <button role="menuitemradio" aria-checked={!prefs.allFiles} onclick={() => filter({ allFiles: false })}><span>{t('Archivos compatibles')}</span></button>

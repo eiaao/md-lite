@@ -264,15 +264,15 @@ test.describe('1.1 1.4 windows', () => {
   test('the tab menu moves tabs; the pin keeps the window on top', async ({ app, page }) => {
     await openAll(app, page, { '/docs/a.md': 'alpha', '/docs/b.md': 'beta' });
     await page.locator('.tab', { hasText: 'a' }).click({ button: 'right' });
-    const item = (name) => page.locator('#tab-menu button', { hasText: name });
+    const item = (name) => page.locator('#context-menu button', { hasText: name });
     await expect(item('Move to New Window')).toBeEnabled();
     await item('Move to Right Pane').click();
-    await expect(page.locator('#tab-menu')).toBeHidden();
+    await expect(page.locator('#context-menu')).toBeHidden();
     await expect(title(page, 1)).toHaveText('a');
     await pane(page, 1).locator('.tab').click({ button: 'right' });
     await expect(item('Move to Right Pane')).toBeDisabled();
     await page.keyboard.press('Escape');
-    await expect(page.locator('#tab-menu')).toBeHidden();
+    await expect(page.locator('#context-menu')).toBeHidden();
 
     const pin = page.locator('.p-pin-button:visible');
     await expect(pin).toHaveCount(1);

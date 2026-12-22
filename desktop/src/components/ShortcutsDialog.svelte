@@ -4,8 +4,8 @@
   const sections = [
     ['Vista', [['Lectura', 'Ctrl 1'], ['Editor', 'Ctrl 2'], ['Código', 'Ctrl 3'], ['Dividida', 'Ctrl 4'], ['Alternar lectura y edición', 'Ctrl E'],
       ['Mostrar u ocultar la barra lateral', 'Ctrl \\'], ['Modo enfoque', 'Ctrl ⇧ F'], ['Aumentar / reducir texto', 'Ctrl + −'], ['Tamaño original', 'Ctrl 0']]],
-    ['Archivo', [['Nueva pestaña', 'Ctrl T'], ['Cerrar pestaña', 'Ctrl W'], ['Cambiar de pestaña', 'Ctrl ⇥'], ['Nueva nota', 'Ctrl N'], ['Nueva ventana', 'Ctrl ⇧ N'], ['Abrir', 'Ctrl O'],
-      ['Abrir carpeta de trabajo', 'Ctrl ⇧ O'], ['Guardar', 'Ctrl S'], ['Guardar como…', 'Ctrl ⇧ S'],
+    ['Archivo', [['Nueva pestaña', 'Ctrl T'], ['Cerrar pestaña', 'Ctrl W'], ['Cambiar de pestaña', 'Ctrl ⇥'], ['Todas las pestañas', 'Ctrl ⇧ \\'], ['Nueva nota', 'Ctrl N'], ['Nueva ventana', 'Ctrl ⇧ N'], ['Abrir', 'Ctrl O'],
+      ['Abrir carpeta de trabajo', 'Ctrl ⇧ O'], ['Abrir rápido…', 'Ctrl Alt P'], ['Buscar en la carpeta…', 'Ctrl Alt ⇧ F'], ['Guardar', 'Ctrl S'], ['Guardar como…', 'Ctrl ⇧ S'],
       ['Pegar Markdown', 'Ctrl ⇧ V'], ['Volver a cargar', 'Ctrl R'], ['Preferencias', 'Ctrl ,']]],
     ['Edición', [['Deshacer', 'Ctrl Z'], ['Rehacer', 'Ctrl Y'], ['Buscar', 'Ctrl F'], ['Buscar siguiente / anterior', 'F3 ⇧F3'],
       ['Continuar lista o cita', '↵'], ['Sangrar / quitar sangría', '⇥ ⇧⇥']]],

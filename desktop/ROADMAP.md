@@ -13,7 +13,8 @@
 | 0 | 每窗口文档模型、Rust 服务层、Svelte 重写、测试 | 已实现；Windows 上 T1–T8、重启、查找、裸域名渲染已通过，仓库所有者已用单 exe 验收。未测：安装程序、双击打开 |
 | 1 | 多窗口、双窗格、更多文件类型 | 已实现，仓库所有者已在 Windows 上验收（1.1–1.9） |
 | 2 | 本仓库对 macOS 版的改动（中文、右侧大纲、Git 等） | 已实现，仓库所有者已在 Windows 上验收（2.1–2.11） |
-| 3 | 上游其余功能（网页、终端、演示、数学公式、更新等） | 未开始 |
+| 3a | 笔记与文件：3.1–3.7、3.13 | 已实现，仓库所有者已在 Windows 上验收 |
+| 3b | 网页、终端、演示、数学公式、导出、更新：3.8–3.12、3.14、3.15 | 未开始 |
 
 第 0 期最后两批修复（4dcfce3、7f0ff84）没有再经代码审查。
 
@@ -39,7 +40,7 @@ npx playwright install chromium
 
 7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
 
-第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。
+第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。
 
 ## 工作规则
 
@@ -170,6 +171,26 @@ npx playwright install chromium
 | 3.14 | 应用内更新日志 | `Updater.swift`、`CHANGELOG.md` |
 | 3.15 | 自动更新 | `Updater.swift`、`UpdateChecker.swift` |
 
+### 3.1–3.7、3.13 行为清单（已完成）
+
+- **快速打开**（Ctrl+Alt+P）：按几个字母匹配最近文件、收藏和工作文件夹里的文件，名称优先于路径。上下键选择，回车打开，Ctrl+点击在新标签打开。
+- **在文件夹中搜索**（Ctrl+Alt+Shift+F）：至少两个字符，不分大小写和重音，跳到对应的行。最多 400 条；跳过超过 1 MB 的文件和非文本文件。范围是文件树当前列出的文件。
+- **Wiki 链接**：`[[笔记]]`、`[[笔记|文字]]`，先找当前文档旁边，再找整个文件夹；不存在时询问是否新建。编辑器里 Ctrl+点击打开。代码、`[[1]](网址)`、已定义的引用和脚注不算。
+- **反向链接**：左栏列出链接到当前文档的行，默认折叠。文档不在工作文件夹里时，也看它旁边的笔记。打开文件、刷新文件树和切回应用时更新。
+- **版本历史**（标签右键菜单）：保存时保留被替换的文字，每个文件至少间隔 3 分钟、最多 50 份，存在应用数据目录的 `history/`。恢复前先保留当前文字，也可以撤销。
+- **所有标签**（Ctrl+Shift+\，或标签栏末尾的按钮）：列出各窗格和其他窗口的标签，可筛选、切换、关闭。
+- **阅读位置**：每个文件记住停下的行，最多 500 个。日志仍从末尾打开。
+- **粘贴**：选中文字后粘贴网址变成链接；图片存到文档旁的 `assets/`。拖入文档的图片，在文档所在文件夹内的直接引用，其他的复制到 `assets/`。未保存的笔记会提示先保存。
+- **收藏**在左栏单独一栏，文件树里带星标。文件、文件夹、标签和最近文件都有右键菜单；最近文件可以逐个移除或清空。点标题或当前标签显示文件所在的各级文件夹。
+- 导出、打印、在终端打开不在这些菜单里，随 3b 加入。Finder 标签不做。
+
+实现要点：
+- 三个列表共用 `Picker.svelte`，由 `workbench.picker` 决定显示哪个。
+- 去某一行统一用 `Tab.goTo`：标签还没显示时先记下，由 `PaneView.show` 处理。
+- `notes.rs` 和 `wiki.js` 各有一份 `[[ ]]` 解析规则，要保持一致。
+
+### 3b 待办的要求
+
 - **来自网页的内容绝不能运行。**
 - 从浏览器拖入网址：先调研 WebView2 能否拿到 URL；拿不到就记为已知限制，保留“打开链接”和粘贴。
 - 自动更新：退出流程已支持原因 `update`，但还没有调用方。需要先决定 Windows 安装包的签名和校验方式；macOS 的公证检查不能照搬。
@@ -183,6 +204,8 @@ npx playwright install chromium
 | ⌃⌘T 在终端打开 | Ctrl+Alt+T 已是插入表格 |
 | ⇧⌘R 运行 | Ctrl+Shift+R 现在被拦截，防止页面刷新（T7） |
 | ⌃⌘ 与 ⌥⌘ 组合 | 两者都容易落到 Ctrl+Alt；Ctrl+Alt 在部分键盘布局上等于 AltGr，会影响输入字符 |
+
+第 3 期第一批已定：⌥⌘P、⌥⇧⌘F、⇧⌘\ 分别用 Ctrl+Alt+P、Ctrl+Alt+Shift+F、Ctrl+Shift+\。
 
 第 1 期已定：⌃⌘←/→、⌃⌘N、⌥⌘W 分别用 Ctrl+Alt+←/→、Ctrl+Alt+N、Ctrl+Alt+W。WebView2 把 AltGr 单独上报，不算 Ctrl+Alt，所以不影响输入字符（根据 Chromium 的行为推断，没有在这类键盘布局上实测）；在这些布局上快捷键可能不起作用，可以改用标签右键菜单。
 
@@ -269,6 +292,10 @@ npx playwright install chromium
 - `open_external`、`reveal_in_folder`、`open_with_system`、`set_title`、`focus_window`（同时通过 `show-tab` 选中标签）、`app_version`。
 - `open_window(snapshot)`、`set_floating`、`close_extra_window`（不是唯一窗口时关闭）。
 - `scan_folder(path, filter, names)`、`git_status(path)`、`git_lines(path, text, tail)`；`find_folder(path)` 返回实际路径和已打开它的窗口；`add_recent_folder`、`remove_recent_folder`、`clear_recent_folders`。
+- 笔记（`notes.rs`）：`search_files(files, query)`、`find_mentions(path, files, beside)` 返回 `{ path, line, text }`，`line` 从 0 开始；`first_file(paths)`、`create_note(path, text)`（不覆盖）、`duplicate_file`、`copy_file`、`save_image(docPath, extension, data)`（base64）、`add_image(docPath, image)`。
+- 版本历史（`history.rs`）：`file_versions(path)`、`version_text(path, time)`、`keep_version(path, text)`。`write_document` 和 `save_as` 自动保留被替换的文字；保留失败只写日志，不影响保存。
+- `other_windows(windowLabel)` 返回其他窗口的布局；`close_tab_in(windowLabel, tabId)` 向那个窗口发 `close-tab`。`focus_window` 可带 `line`。
+- `remove_recent_file`、`clear_recent_files`、`toggle_favorite`；收藏存在 `recent.json`。
 - `window_under_pointer`：指针下的另一个 MD Lite 窗口和其中的坐标，同时向它发 `tab-over` 以显示落点。Windows 用 `WindowFromPoint`，会考虑遮挡。
 
 ### §8 前端文档模型（`document.svelte.js`、`workbench.svelte.js`）
@@ -294,6 +321,7 @@ npx playwright install chromium
 
 - 标题文字恰好是 DOM 属性名时（例如 `Links`、`Images`、`Part`），净化会去掉它的 id，指向它的页内链接不跳转。第 0 期就有。
 - 阅读模式下，原始 HTML 块没有行号，里面的改动不显示 Git 标记。
+- 所有标签列表里，其他窗口的标签不显示未保存标记（布局快照里没有这个状态）。
 - 大写锁定打开时，在编辑器里按 Ctrl+Shift+F 会打开查找，而不是专注模式。第 0 期就有。
 
 少见，暂不处理：

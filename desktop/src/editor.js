@@ -1,6 +1,6 @@
 import { EditorState, EditorSelection, Compartment, Facet, Prec, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, ViewPlugin, Decoration, WidgetType } from '@codemirror/view';
-import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo, addCursorAbove, addCursorBelow } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo, addCursorAbove, addCursorBelow, cursorMatchingBracket } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { StreamLanguage, syntaxHighlighting, HighlightStyle, syntaxTree } from '@codemirror/language';
 import { c, cpp, csharp, dart, java, kotlin, objectiveC, scala } from '@codemirror/legacy-modes/mode/clike';
@@ -27,6 +27,7 @@ import { search, searchKeymap, openSearchPanel, closeSearchPanel, searchPanelOpe
 import { tags } from '@lezer/highlight';
 import { t } from './i18n.svelte.js';
 import { HIGHLIGHT_LIMIT, languageOf } from './lib/fileTypes.js';
+import { wikiLinks } from './lib/wiki.js';
 
 const markStyle = HighlightStyle.define([
   { tag: tags.heading1, fontWeight: '700' },
@@ -98,7 +99,14 @@ class RuleWidget extends WidgetType {
 const hidden = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const rule = Decoration.replace({ widget: new RuleWidget() });
+const wikiMark = Decoration.mark({ class: 'cm-wiki' });
 const lineClass = (name) => Decoration.line({ class: name });
+
+/** `[[Note]]` is a reference to the parser; only a link with an address is one of its own. */
+function inCodeOrLink(state, at) {
+  for (let node = syntaxTree(state).resolveInner(at, 1); node; node = node.parent) if (/Code/.test(node.name) || (node.name === 'Link' && node.getChild('URL'))) return true;
+  return false;
+}
 
 /** Typora-style live preview: Markdown markers disappear outside the lines being edited. */
 const livePreview = ViewPlugin.fromClass(class {
@@ -121,6 +129,11 @@ const livePreview = ViewPlugin.fromClass(class {
       return false;
     };
     const decorations = [];
+    for (const { from, to } of view.visibleRanges) {
+      for (const { start, end } of wikiLinks(state.sliceDoc(from, to))) {
+        if (!inCodeOrLink(state, from + start + 2)) decorations.push(wikiMark.range(from + start, from + end));
+      }
+    }
     const hide = (from, to) => { if (to > from) decorations.push(hidden.range(from, to)); };
     for (const { from, to } of view.visibleRanges) {
       syntaxTree(state).iterate({
@@ -237,6 +250,7 @@ const liveTheme = EditorView.theme({
   '.cm-quote': { borderLeft: '3px solid var(--rule)', paddingLeft: '16px !important', color: 'var(--muted)' },
   '.cm-table': { fontFamily: 'var(--mono-font)', fontSize: '0.84em' },
   '.cm-inline-code': { background: 'var(--inline-code)', borderRadius: '4px', padding: '1px 3px' },
+  '.cm-wiki': { color: 'var(--accent)' },
   '.cm-bullet': { color: 'var(--muted)', padding: '0 0.2em' },
   '.cm-task': { accentColor: 'var(--accent)', margin: '0 6px 0 0', transform: 'translateY(2px)', cursor: 'pointer' },
   '.cm-rule': { display: 'inline-block', width: '100%', borderTop: '1px solid var(--rule)', verticalAlign: 'middle' },
@@ -431,14 +445,55 @@ function kindExtension(kind, length) {
 }
 const lockExtension = (locked) => (locked ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : []);
 
-/** Ctrl+Alt+Up/Down move between headings in the whole app (App.svelte), so they add no cursors here. */
-const editingKeymap = defaultKeymap.filter(({ run }) => run !== addCursorAbove && run !== addCursorBelow);
+/** Keys of the whole app (App.svelte): Ctrl+Alt+Up/Down for headings, Ctrl+Shift+\ for all tabs. */
+const editingKeymap = defaultKeymap.filter(({ run }) => ![addCursorAbove, addCursorBelow, cursorMatchingBracket].includes(run));
+
+/** What a paste of only a web address gives, or null. */
+function webAddress(text) {
+  const address = text.trim();
+  return /^https?:\/\/[^\s/]\S*$/i.test(address) ? address : null;
+}
+
+/** In Markdown: Ctrl+click follows a `[[link]]`, an address pasted over text links it, and a pasted image is kept beside the file. */
+function notesHandlers({ onWiki, onImage }) {
+  const markdownOwner = (view) => { const owner = view.state.facet(ownerFacet); return owner?.kind === 'markdown' ? owner : null; };
+  return EditorView.domEventHandlers({
+    mousedown(event, view) {
+      const owner = markdownOwner(view);
+      if (!owner || event.button !== 0 || !(event.ctrlKey || event.metaKey)) return false;
+      const at = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (at === null) return false;
+      const line = view.state.doc.lineAt(at);
+      const link = wikiLinks(line.text).find(({ start, end }) => line.from + start <= at && at < line.from + end);
+      if (!link) return false;
+      event.preventDefault();
+      onWiki(owner, link.target);
+      return true;
+    },
+    paste(event, view) {
+      const owner = markdownOwner(view);
+      if (!owner || view.state.readOnly) return false;
+      const text = event.clipboardData.getData('text/plain');
+      const { main, ranges } = view.state.selection;
+      const address = webAddress(text);
+      if (address && ranges.length === 1 && !main.empty) {
+        view.dispatch(view.state.replaceSelection(`[${view.state.sliceDoc(main.from, main.to)}](${address})`));
+        return true;
+      }
+      const image = [...event.clipboardData.files].find((file) => file.type.startsWith('image/'));
+      if (text || !image) return false;
+      // The tab may have changed while the image was written.
+      onImage(owner, image, (markdown) => { if (view.state.facet(ownerFacet) === owner) view.dispatch(view.state.replaceSelection(markdown)); });
+      return true;
+    },
+  });
+}
 
 /**
  * Editor configuration shared by every state. `onChange(owner, update)` hears only transactions
  * that change the text; selection, scrolling and reconfiguration do not reach it.
  */
-export function editorExtensions({ owner, mode = 'edit', locked = false, onChange, length = 0 }) {
+export function editorExtensions({ owner, mode = 'edit', locked = false, onChange, onWiki, onImage, length = 0 }) {
   return [
     ownerFacet.of(owner),
     history(),
@@ -447,6 +502,7 @@ export function editorExtensions({ owner, mode = 'edit', locked = false, onChang
     EditorView.lineWrapping,
     EditorState.allowMultipleSelections.of(true),
     lineMarks,
+    notesHandlers({ onWiki, onImage }),
     kindSlot.of(kindExtension(owner?.kind ?? 'markdown', length)),
     search({ top: true }),
     highlightSelectionMatches(),
@@ -477,10 +533,10 @@ const TOP_MARGIN = 4;
 const END_PADDING = 80;
 
 /** The editor of one pane. States move between panes: `onChange` hears of a change by its document. */
-export function createEditor(parent, { onChange }) {
+export function createEditor(parent, events) {
   let mode = 'edit';
   let locked = false;
-  const options = (owner, stateMode) => ({ owner, mode: stateMode, locked, onChange });
+  const options = (owner, stateMode) => ({ ...events, owner, mode: stateMode, locked });
   const view = new EditorView({ parent, state: EditorState.create({ doc: '', extensions: editorExtensions(options(null, mode)) }) });
   const applyMode = () => {
     view.dispatch({ effects: modeSlot.reconfigure(modeExtension(mode)) });
@@ -523,6 +579,8 @@ export function createEditor(parent, { onChange }) {
     scrollToPosition(position) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(position, view.state.doc.length), { y: 'start' }) }); },
     format(action) { formatActions[action]?.(view); view.focus(); },
     undo() { undo(view); },
+    insert(text) { view.dispatch(view.state.replaceSelection(text)); view.focus(); },
+    replace(text) { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); },
     redo() { redo(view); },
     find() { openSearchPanel(view); },
     /** Closes the find panel; false when it was not open. */

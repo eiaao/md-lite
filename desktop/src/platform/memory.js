@@ -3,6 +3,7 @@
 // way the native side does, and lets a test hold any command to prove the order of operations.
 
 import { kindOfName } from '../lib/fileTypes.js';
+import { fold } from '../lib/folder.svelte.js';
 
 const MAX_SIZE = 5_000_000;
 
@@ -36,7 +37,7 @@ function deferred() {
 export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, prefs = {}, recent = [], recentFolders = [], session = null, recovery = [], peer = null, adopt = null } = {}) {
   // What the native side shares between windows; `peer` is the platform of another window.
   const core = peer?.core ?? { clock: 1, ids: 1, disk: new Map(), registry: new Map(), records: new Map(), windows: new Map(), moves: new Map(), openWindow: null,
-    recent: { rev: 1, files: [...recent], folders: [...recentFolders] }, folderTabs: new Map() };
+    recent: { rev: 1, files: [...recent], folders: [...recentFolders], favorites: [] }, folderTabs: new Map(), versions: new Map() };
   const { disk, registry, records } = core;
   for (const record of recovery) records.set(record.docId, record);
   const watchers = new Map();
@@ -114,6 +115,14 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     if (record.savingAs && disk.has(record.savingAs)) return 'restore-as-copy';
     if (file && hash(file.text) === record.baselineHash && !record.savingAs) return 'restore-to-path';
     return 'restore-as-copy';
+  }
+
+  const linesWith = (files, test) => files.flatMap((path) => (disk.get(path)?.text ?? '').split('\n').flatMap((text, line) => (test(text) ? [{ path, line, text: text.trim() }] : [])));
+
+  function freeName(name) {
+    let n = 1;
+    while (disk.has(name(n))) n++;
+    return name(n);
   }
 
   /** As folder.rs: only the parts the tests and the preview need of its rules. */
@@ -248,19 +257,61 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       for (const folder of core.folderTabs.keys()) if (!core.recent.folders.includes(folder)) core.folderTabs.delete(folder);
     },
     folder_tabs({ path }) { return (core.recent.folders.includes(path) && core.folderTabs.get(path)) || null; },
+    remove_recent_file({ path }) { return changeRecent({ files: core.recent.files.filter((item) => item !== path) }); },
+    clear_recent_files() { return changeRecent({ files: [] }); },
+    toggle_favorite({ path }) {
+      const { favorites } = core.recent;
+      return changeRecent({ favorites: favorites.includes(path) ? favorites.filter((item) => item !== path) : [...favorites, path] });
+    },
+    other_windows({ windowLabel: label }) {
+      return [...core.windows].filter(([other, window]) => other !== label && window.layout.snapshot).map(([other, window]) => ({ windowLabel: other, snapshot: window.layout.snapshot }));
+    },
+    close_tab_in({ windowLabel: label, tabId }) { core.windows.get(label).emit('close-tab', { tabId }); },
+    search_files({ files, query }) { return linesWith(files, (line) => fold(line).includes(fold(query.trim()))); },
+    find_mentions({ path, files, beside }) {
+      const name = path.split('/').pop().replace(/\.[^.]+$/, '').toLowerCase();
+      const others = beside ? [...files, ...[...disk.keys()].filter((item) => dirname(item) === dirname(path))] : files;
+      return linesWith(others.filter((item) => item !== path && kindOfName(item) === 'markdown'), (line) => new RegExp(`\\[\\[(.*/)?${name}(\\.md)?[\\]#|]|[(/]${name}\\.md[)#]`, 'i').test(line));
+    },
+    first_file({ paths }) { return paths.find((path) => disk.has(normalize(path))) ?? null; },
+    create_note({ path, text }) {
+      if (disk.has(path)) throw fail('already-exists');
+      put(path, text);
+    },
+    duplicate_file({ path, word, text }) {
+      const [, stem, extension] = /^(.*?)(\.[^./]+)?$/.exec(path);
+      const copy = freeName((n) => `${stem} ${word}${n > 1 ? ` ${n}` : ''}${extension ?? ''}`);
+      put(copy, text ?? disk.get(path).text);
+      return copy;
+    },
+    copy_file({ from, to }) { put(to, disk.get(from).text); fileChanged(to); },
+    save_image({ docPath, extension, data }) {
+      const path = freeName((n) => `${dirname(docPath)}/assets/pasted${n > 1 ? `-${n}` : ''}.${extension}`);
+      put(path, '', { data: `data:image/${extension};base64,${data}` });
+      return path.slice(dirname(docPath).length + 1);
+    },
+    add_image({ docPath, image }) {
+      const folder = `${dirname(docPath)}/`;
+      if (image.startsWith(folder)) return image.slice(folder.length);
+      put(`${folder}assets/${image.split('/').pop()}`, '', { data: disk.get(image)?.data });
+      return `assets/${image.split('/').pop()}`;
+    },
+    file_versions({ path }) { return (core.versions.get(path) ?? []).map(({ time }) => ({ time })); },
+    version_text({ path, time }) { return core.versions.get(path).find((version) => version.time === time).text; },
+    keep_version({ path, text }) { core.versions.set(path, [{ time: Date.now(), text }, ...(core.versions.get(path) ?? [])]); },
     find_folder({ path }) {
       const folder = normalize(path);
       if (!commands.is_dir({ path })) return { path: null, windowLabel: null };
       const shown = [...core.windows].find(([, window]) => window.layout.snapshot?.workspace === folder);
       return { path: folder, windowLabel: shown?.[0] ?? null };
     },
-    remember_position({ path, offset }) { positions.set(path, offset); },
+    remember_position({ path, offset }) { if (offset > 0) positions.set(path, offset); else positions.delete(path); },
     get_position({ path }) { return positions.get(path) ?? null; },
     open_external({ url }) { window.open(url, '_blank', 'noopener'); },
     reveal_in_folder() {},
     open_with_system() {},
     set_title({ title }) { document.title = title; },
-    focus_window({ windowLabel: label, tabId }) { state.focused = label; if (tabId) core.windows.get(label)?.emit('show-tab', { tabId }); },
+    focus_window({ windowLabel: label, tabId, line }) { state.focused = label; if (tabId) core.windows.get(label)?.emit('show-tab', { tabId, line: line ?? null }); },
     open_window({ snapshot }) { openWindow({ session: snapshot }); },
     close_extra_window() { if (core.windows.size > 1) requestClose(); },
     set_floating({ floating }) { state.floating = floating; },

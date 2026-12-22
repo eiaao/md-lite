@@ -6,10 +6,12 @@ import { Document } from './document.svelte.js';
 import { Prefs, Recent } from './prefs.svelte.js';
 import { t, currentLanguage } from '../i18n.svelte.js';
 import { welcome } from '../welcome.js';
-import { allowedMode, extensionOf, fileName } from './fileTypes.js';
+import { allowedMode, extensionOf, fileName, isImage } from './fileTypes.js';
 import { dropTargetAt } from './drop.js';
 import { Folder, folderName } from './folder.svelte.js';
 import { LineChanges } from './lineChanges.svelte.js';
+import { linkedPath } from './paths.js';
+import { findNote, noteNames, noteOf, noteTitle } from './wiki.js';
 
 export class Tab {
   mode = $state('read');
@@ -29,6 +31,8 @@ export class Tab {
   editorScroll = 0;
   /** What was being read when the tab left the screen, and the pane's width: the next may differ. */
   readingPlace = null;
+  /** Where to go when the tab is on screen: `{ line, exact }`; `exact` is a line to look at, not where reading stopped. */
+  goTo = null;
 
   constructor(doc, { mode = 'read', remote = false, scroll = 0 } = {}) {
     this.doc = doc;
@@ -54,6 +58,8 @@ export class Pane {
   id = crypto.randomUUID();
   /** The pane on screen (editor and reader); absent in model tests. */
   view = null;
+  /** Whether the pane already had the focus when the pointer last went down in it. */
+  wasFocused = false;
 }
 
 const stem = (path) => fileName(path).replace(/(?<=.)\.[^.]+$/, '');
@@ -121,6 +127,10 @@ export class Workbench {
   floating = $state(false);
   /** Where a tab or file being dragged would land (drop.js); null when nothing is over the window. */
   dropTarget = $state.raw(null);
+  /** The list on screen: 'files' (quick open), 'text' (search in the folder), 'tabs', or null. */
+  picker = $state(null);
+  /** The tab whose earlier versions are shown, or null. */
+  historyOf = $state.raw(null);
   seq = 0;
   /** Untitled documents answered "Don't save" during a quit that may still be called off. */
   pendingDiscards = new Set();
@@ -402,16 +412,16 @@ export class Workbench {
    * open (that tab is shown instead) or cannot be opened (the user is told). `restoring`: a file
    * open elsewhere stays there, and nothing comes to the front.
    */
-  async #load(path, tabId, { restoring = false } = {}) {
+  async #load(path, tabId, { restoring = false, line = null } = {}) {
     const requestId = crypto.randomUUID();
     const claim = await this.invoke('claim_open', { path, windowLabel: this.windowLabel, tabId, requestId });
     if (claim.status === 'owned' && restoring) return null;
     if (claim.status === 'owned') {
       if (claim.windowLabel === this.windowLabel) {
         const tab = this.tabs.find((item) => item.tabId === claim.tabId);
-        if (tab) this.select(tab);
+        if (tab) this.#show(tab, line);
       } else {
-        await this.invoke('focus_window', { windowLabel: claim.windowLabel, tabId: claim.tabId });
+        await this.invoke('focus_window', { windowLabel: claim.windowLabel, tabId: claim.tabId, line });
       }
       return null;
     }
@@ -434,6 +444,15 @@ export class Workbench {
     if (remember) await this.invoke('add_recent_file', { path });
   }
 
+  /** Brings a tab to the front, at `line` when there is one. */
+  #show(tab, line = null) {
+    this.select(tab);
+    if (line === null) return;
+    const place = { line, exact: true };
+    const { view } = this.paneOf(tab);
+    if (view?.shown === tab) view.goTo(place); else tab.goTo = place;
+  }
+
   /** Every open goes through one chain (see openPaths): close and quit wait for it. */
   openPath(path, options) {
     // The pane it was asked for in, wherever the focus is when the file has been read.
@@ -441,22 +460,34 @@ export class Workbench {
     return this.#enqueueOpen(() => this.#openOne(path, at));
   }
 
-  /** `dropped`: a file already open in this window moves to where it was dropped. */
-  async #openOne(path, { newTab = false, pane, side, before, dropped = false } = {}) {
+  /**
+   * `dropped`: a file already open in this window moves to where it was dropped, and an image goes
+   * into the document. `line`: the line to show, instead of where reading stopped.
+   */
+  async #openOne(path, { newTab = false, pane, side, before, dropped = false, line = null } = {}) {
     // A tab on its way out still owns its file; only what is left after that can be shown.
     await this.#operationsDone();
     if (await this.invoke('is_dir', { path })) { await this.#openFolder(path); return; }
+    if (dropped && !side && before === undefined && isImage(path)) {
+      const { selected } = this.panes.includes(pane) ? pane : this.pane;
+      if (selected.doc.kind === 'markdown' && !isPlaceholder(selected)) { await this.#insertImage(selected, path); return; }
+    }
     const existing = this.tabs.find((tab) => tab.doc.path === path);
     if (existing) {
       if (dropped) this.moveTab(existing, { pane, side, before });
-      else this.select(existing);
+      else this.#show(existing, line);
       return;
     }
     const tabId = crypto.randomUUID();
-    const loaded = await this.#load(path, tabId);
+    const loaded = await this.#load(path, tabId, { line });
     if (!loaded) return;
     const { text, lineEnding, baseline, tail } = loaded.result;
-    this.place(this.makeTab({ origin: 'file', text, path, key: loaded.key, baseline, lineEnding, tail, tabId }), { newTab, pane, side, before });
+    const tab = this.makeTab({ origin: 'file', text, path, key: loaded.key, baseline, lineEnding, tail, tabId });
+    // A log opens at its end.
+    const stopped = tab.doc.readOnly ? null : await this.invoke('get_position', { path });
+    if (line !== null) tab.goTo = { line, exact: true };
+    else if (stopped) tab.goTo = { line: stopped, exact: false };
+    this.place(tab, { newTab, pane, side, before });
     await this.#install(path, loaded);
   }
 
@@ -584,6 +615,11 @@ export class Workbench {
     return true;
   }
 
+  /** Closes the other tabs of its pane, asking as usual; an answer that keeps one ends it. */
+  async closeOthers(tab) {
+    for (const other of this.paneOf(tab).tabs.filter((item) => item !== tab)) if (!(await this.closeTab(other))) return;
+  }
+
   /** Closes a pane without closing its documents: its tabs join the other pane (macOS closePane). */
   closePane(pane) {
     const other = this.panes.find((item) => item !== pane);
@@ -599,6 +635,82 @@ export class Workbench {
     if (moving.includes(selected)) other.selected = selected;
     else if (!other.tabs.includes(other.selected)) [other.selected] = other.tabs;
     this.reportLayout();
+  }
+
+  // ------------------------------------------------------------ notes, copies and images
+
+  /** Opens the note a `[[link]]` in `tab` names: beside it first, then anywhere in the folder; or offers to create it. */
+  async openWikiLink(target, tab) {
+    const note = noteOf(target);
+    const from = tab.doc.path ?? (this.workspace && `${this.workspace}/.`);
+    if (!note) return;
+    if (!from) throw new Error(t('Guarda el documento o abre una carpeta para seguir sus enlaces.'));
+    const pane = this.paneOf(tab);
+    const names = noteNames(note);
+    const found = await this.invoke('first_file', { paths: names.map((name) => linkedPath(from, name)) }) ?? findNote(note, this.folder?.files ?? []);
+    if (found) { await this.openPath(found, { pane }); return; }
+    const path = linkedPath(from, names[0]);
+    const question = `${t('“%s” todavía no existe', noteTitle(note))}\n\n${t('¿Crear %s en %s?', names[0], folderName(linkedPath(from, '.')))}`;
+    if (!(await this.platform.confirm(question, t('Crear nota'), t('Cancelar')))) return;
+    await this.invoke('create_note', { path, text: `# ${noteTitle(note)}\n\n` });
+    this.act(this.refreshWorkspace());
+    await this.openPath(path, { pane });
+  }
+
+  /** Copies a file beside itself, with the unsaved text when it is open here, and opens the copy. */
+  async duplicate(path) {
+    const doc = this.tabs.find((tab) => tab.doc.path === path)?.doc;
+    const copy = await this.invoke('duplicate_file', { path, word: t('copia'), text: doc?.dirty ? doc.text : null, lineEnding: doc?.lineEnding ?? 'lf' });
+    await this.#openCopy(copy);
+  }
+
+  async saveCopy(path) {
+    const copy = await this.platform.saveDialog(path, extensionOf(path));
+    if (!copy) return;
+    await this.invoke('copy_file', { from: path, to: copy });
+    await this.#openCopy(copy);
+  }
+
+  async #openCopy(path) {
+    this.act(this.refreshWorkspace());
+    await this.openPath(path, { newTab: true });
+  }
+
+  toggleFavorite(path) { return this.invoke('toggle_favorite', { path }); }
+
+  #needsPath() { return new Error(t('Guarda el documento antes de añadir imágenes; se guardan junto a él.')); }
+
+  /** An image file dropped on a document: linked where it is, or copied into `assets/`. */
+  async #insertImage(tab, image) {
+    const { doc } = tab;
+    if (!doc.path) throw this.#needsPath();
+    const place = await this.invoke('add_image', { docPath: doc.path, image });
+    const { view } = this.paneOf(tab);
+    if (view.shown === tab) view.insert(`![${stem(image)}](${place.replace(/[ ()]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)})`);
+  }
+
+  /** An image pasted into the editor: kept in `assets/`. Resolves to the Markdown that shows it. */
+  async pasteImage(doc, file) {
+    if (!doc.path) throw this.#needsPath();
+    const url = await new Promise((resolve, reject) => {
+      const reader = Object.assign(new FileReader(), { onload: () => resolve(reader.result), onerror: () => reject(reader.error) });
+      reader.readAsDataURL(file);
+    });
+    const extension = file.type.slice('image/'.length).replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+    return `![](${await this.invoke('save_image', { docPath: doc.path, extension, data: url.slice(url.indexOf(',') + 1) })})`;
+  }
+
+  // ------------------------------------------------------------ version history
+
+  showHistory(tab) { this.select(tab); this.historyOf = tab; }
+
+  /** Puts an earlier version back and saves it. The text on screen is kept first, so this can be taken back too. */
+  async restoreVersion(tab, text) {
+    await this.invoke('keep_version', { path: tab.doc.path, text: tab.doc.text });
+    const { view } = this.paneOf(tab);
+    if (view.shown !== tab) return;
+    view.replaceText(text);
+    await this.save(tab);
   }
 
   // ------------------------------------------------------------ working folder
@@ -814,7 +926,13 @@ export class Workbench {
     }));
     await this.platform.listen('show-tab', this.#whenReady((event) => {
       const tab = this.tabs.find((item) => item.tabId === event.payload.tabId);
-      if (tab) this.select(tab);
+      if (tab) this.#show(tab, event.payload.line);
+    }));
+    // From the list of all tabs in another window. A question about a draft comes to the front.
+    await this.platform.listen('close-tab', this.#whenReady(async (event) => {
+      const tab = this.tabs.find((item) => item.tabId === event.payload.tabId);
+      if (tab?.doc.dirty && !tab.doc.path) await this.invoke('focus_window', { windowLabel: this.windowLabel, tabId: null });
+      if (tab) await this.closeTab(tab);
     }));
     await this.platform.listen('adopt-tab', (event) => this.act(this.#adopt(event.payload)));
     const init = await this.invoke('get_window_init', { windowLabel: this.windowLabel });

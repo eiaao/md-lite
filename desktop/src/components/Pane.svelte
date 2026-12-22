@@ -77,7 +77,7 @@
   }
 </script>
 
-<main class="p-main" bind:clientWidth={width} class:focused={wb.pane === pane} data-pane={pane.id} onpointerdowncapture={() => wb.focusPane(pane)} onfocusin={() => wb.focusPane(pane)}>
+<main class="p-main" bind:clientWidth={width} class:focused={wb.pane === pane} data-pane={pane.id} onpointerdowncapture={() => { pane.wasFocused = wb.pane === pane; wb.focusPane(pane); }} onfocusin={() => wb.focusPane(pane)}>
   <TabStrip {pane} />
   <Toolbar {actions} />
   <FormatBar hidden={mode === 'read' || wb.focusMode || doc?.kind !== 'markdown'} />

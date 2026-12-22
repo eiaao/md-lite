@@ -27,6 +27,7 @@
     const link = event.target.closest('a[href]');
     if (!link) return;
     event.preventDefault();
+    if (link.dataset.wiki) { await wb.openWikiLink(link.dataset.wiki, pane.selected); return; }
     const href = link.getAttribute('href');
     if (href.startsWith('#')) {
       const id = decodeURIComponent(href.slice(1));

@@ -6,7 +6,9 @@ use crate::disk::{Baseline, Expected, LineEnding, ReadResult};
 use crate::error::{AppError, AppResult};
 use crate::folder::{self, Filter, Names, Node};
 use crate::git;
+use crate::history::Version;
 use crate::lifecycle::{QuitReason, Reply};
+use crate::notes::{self, Hit};
 use crate::pathkey;
 use crate::recovery::{self, RecoveryEntry, RecoveryRecord};
 use crate::registry::ClaimResult;
@@ -257,15 +259,35 @@ fn send<T: Serialize + Clone>(app: &AppHandle, label: &str, event: &str, payload
     app.emit_to(label, event, payload).map_err(|e| AppError::new("io", format!("{event} to {label}: {e}")))
 }
 
-/// Brings a window to the front, showing the tab if one is named.
+/// Brings a window to the front, showing the tab if one is named, at `line` if there is one.
 #[tauri::command]
-pub fn focus_window(app: AppHandle, window_label: String, tab_id: Option<String>) -> AppResult<()> {
+pub fn focus_window(app: AppHandle, window_label: String, tab_id: Option<String>, line: Option<usize>) -> AppResult<()> {
     window(&app, &window_label)?;
     if let Some(tab_id) = tab_id {
-        send(&app, &window_label, "show-tab", serde_json::json!({ "tabId": tab_id }))?;
+        send(&app, &window_label, "show-tab", serde_json::json!({ "tabId": tab_id, "line": line }))?;
     }
     app::focus(&app, &window_label);
     Ok(())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OtherWindow {
+    window_label: String,
+    snapshot: Snapshot,
+}
+
+/// The tabs of the other windows, for the list of all tabs.
+#[tauri::command]
+pub fn other_windows(state: State<'_, AppState>, window_label: String) -> Vec<OtherWindow> {
+    state.coordinator().other_windows(&window_label).into_iter().map(|(window_label, snapshot)| OtherWindow { window_label, snapshot }).collect()
+}
+
+/// Asks another window to close one of its tabs, the way its own close button does.
+#[tauri::command]
+pub fn close_tab_in(app: AppHandle, window_label: String, tab_id: String) -> AppResult<()> {
+    window(&app, &window_label)?;
+    send(&app, &window_label, "close-tab", serde_json::json!({ "tabId": tab_id }))
 }
 
 /// A window that starts as `snapshot` says, next to `beside`, with a tab for it when one is moving there.
@@ -464,6 +486,87 @@ pub fn remember_folder_tabs(state: State<'_, AppState>, path: String, snapshot: 
 #[tauri::command]
 pub fn folder_tabs(state: State<'_, AppState>, path: String) -> Option<Snapshot> {
     state.services.store.folder_tabs(&path)
+}
+
+#[tauri::command]
+pub fn remove_recent_file(app: AppHandle, state: State<'_, AppState>, path: String) -> AppResult<Recent> {
+    recent_changed(&app, state.services.store.remove_recent(&path))
+}
+
+#[tauri::command]
+pub fn clear_recent_files(app: AppHandle, state: State<'_, AppState>) -> AppResult<Recent> {
+    recent_changed(&app, state.services.store.clear_recent())
+}
+
+#[tauri::command]
+pub fn toggle_favorite(app: AppHandle, state: State<'_, AppState>, path: String) -> AppResult<Recent> {
+    recent_changed(&app, state.services.store.toggle_favorite(&path))
+}
+
+// Notes (notes.rs)
+
+/// Lines of `files` that contain `query`.
+#[tauri::command]
+pub async fn search_files(state: State<'_, AppState>, files: Vec<String>, query: String) -> AppResult<Vec<Hit>> {
+    blocking(&state.services, move |_| Ok(notes::search(&files, &query))).await
+}
+
+#[tauri::command]
+pub async fn find_mentions(state: State<'_, AppState>, path: String, files: Vec<String>, beside: bool) -> AppResult<Vec<Hit>> {
+    blocking(&state.services, move |_| notes::mentions(&path, &files, beside)).await
+}
+
+/// The first of `paths` that is a file.
+#[tauri::command]
+pub fn first_file(paths: Vec<String>) -> Option<String> {
+    paths.into_iter().find(|path| Path::new(path).is_file())
+}
+
+#[tauri::command]
+pub fn create_note(path: String, text: String) -> AppResult<()> {
+    notes::create_note(&path, &text)
+}
+
+#[tauri::command]
+pub async fn duplicate_file(state: State<'_, AppState>, path: String, word: String, text: Option<String>, line_ending: LineEnding) -> AppResult<String> {
+    blocking(&state.services, move |_| notes::duplicate(&path, &word, text.as_deref(), line_ending)).await
+}
+
+#[tauri::command]
+pub async fn copy_file(state: State<'_, AppState>, from: String, to: String) -> AppResult<()> {
+    blocking(&state.services, move |_| notes::copy(&from, &to)).await
+}
+
+/// `data` is the image in base64.
+#[tauri::command]
+pub async fn save_image(state: State<'_, AppState>, doc_path: String, extension: String, data: String) -> AppResult<String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| AppError::invalid(e.to_string()))?;
+    let now = chrono::Local::now().naive_local();
+    blocking(&state.services, move |_| notes::save_image(&doc_path, &extension, &bytes, now)).await
+}
+
+#[tauri::command]
+pub async fn add_image(state: State<'_, AppState>, doc_path: String, image: String) -> AppResult<String> {
+    blocking(&state.services, move |_| notes::add_image(&doc_path, &image)).await
+}
+
+// Version history (history.rs)
+
+#[tauri::command]
+pub async fn file_versions(state: State<'_, AppState>, path: String) -> AppResult<Vec<Version>> {
+    blocking(&state.services, move |s| s.history.versions(&pathkey::resolve(&path)?.key).map_err(|e| AppError::io_at(e, "history"))).await
+}
+
+#[tauri::command]
+pub async fn version_text(state: State<'_, AppState>, path: String, time: u64) -> AppResult<String> {
+    blocking(&state.services, move |s| s.history.text(&pathkey::resolve(&path)?.key, time)).await
+}
+
+/// Keeps the text on screen before an earlier version takes its place.
+#[tauri::command]
+pub async fn keep_version(state: State<'_, AppState>, path: String, text: String) -> AppResult<()> {
+    blocking(&state.services, move |s| s.history.keep(&pathkey::resolve(&path)?.key, &text, std::time::SystemTime::now())).await
 }
 
 #[tauri::command]

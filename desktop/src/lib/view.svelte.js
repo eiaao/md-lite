@@ -30,6 +30,7 @@ export class PaneView {
   findRequests = $state(0);
   shown = null;
   #renderTimer;
+  #restTimer = null;
   #loading = false;
   #images = new Map();
   /** The version of the text the page shows. */
@@ -58,6 +59,8 @@ export class PaneView {
         // The state may have come from the other pane, with this callback in it.
         this.wb.panes.find((pane) => pane.view.shown?.doc === owner)?.view.textEdited();
       },
+      onWiki: (owner, target) => this.wb.act(this.wb.openWikiLink(target, this.wb.tabs.find((tab) => tab.doc === owner))),
+      onImage: (owner, file, insert) => this.wb.act(this.wb.pasteImage(owner, file).then(insert)),
     });
     let tracking = false;
     const onScroll = () => {
@@ -65,19 +68,18 @@ export class PaneView {
       tracking = true;
       requestAnimationFrame(() => { tracking = false; this.trackPosition(); });
     };
-    let reportTimer;
     reader.addEventListener('scroll', () => {
       onScroll();
+      this.#rested();
       if (this.shown && !this.#loading) {
         this.shown.readerScroll = reader.scrollTop;
         this.shown.followsEnd = reader.scrollTop + reader.clientHeight >= reader.scrollHeight - 40;
       }
-      clearTimeout(reportTimer);
-      reportTimer = setTimeout(() => this.wb.reportLayout(), 800);
     }, { passive: true });
     let syncing = false;
     this.editor.view.scrollDOM.addEventListener('scroll', () => {
       onScroll();
+      this.#rested();
       // Kept as it happens: by the time another tab is shown the editor may already be hidden.
       // Hiding the editor also scrolls it to the top; that is not the user's position.
       if (this.shown && !this.#loading && this.editor.view.scrollDOM.clientHeight) this.shown.editorScroll = this.editor.topPosition();
@@ -103,9 +105,25 @@ export class PaneView {
 
   textEdited() { if (!this.#loading) this.scheduleRender(); }
 
+  /** Once scrolling pauses, the place is kept for the next time the file is opened. */
+  #rested() {
+    clearTimeout(this.#restTimer);
+    this.#restTimer = setTimeout(() => { this.#rememberPlace(); this.wb.reportLayout(); }, 800);
+  }
+
+  #rememberPlace() {
+    clearTimeout(this.#restTimer);
+    this.#restTimer = null;
+    const tab = this.shown;
+    if (!tab?.doc.path || tab.doc.readOnly) return;
+    const line = tab.mode === 'read' ? this.readerTopLine() : this.editor.topLine();
+    this.wb.act(this.wb.invoke('remember_position', { path: tab.doc.path, offset: line }));
+  }
+
   /** Keeps the shown tab's editor state and place, for wherever it is shown next. */
   #stash() {
     const tab = this.shown;
+    if (this.#restTimer) this.#rememberPlace();
     tab.editorState = this.editor.state;
     if (tab.mode !== 'read') return;
     tab.readerScroll = this.reader.scrollTop;
@@ -166,6 +184,8 @@ export class PaneView {
       if (tab.mode === 'read' && tab.readerScroll && place && place.width !== this.reader.clientWidth) this.#returnTo(place);
       else this.reader.scrollTop = tab.readerScroll;
     }
+    if (tab.goTo) this.goTo(tab.goTo);
+    tab.goTo = null;
     this.#loading = false;
     this.trackPosition();
   }
@@ -343,6 +363,77 @@ export class PaneView {
     }
     if (target) this.reader.scrollTop += target.getBoundingClientRect().top - this.reader.getBoundingClientRect().top - 20;
     else this.reader.scrollTop = 0;
+  }
+
+  /** Shows a line (see `Tab.goTo`): one to look at is brought up exactly, also in files without line numbers on the page. */
+  goTo({ line, exact }) {
+    if (this.shown.mode !== 'read') { this.editor.scrollToLine(line, exact); return; }
+    if (exact) { this.#lookAt(line); return; }
+    this.scrollReaderToLine(line);
+    // Within what `readerTopLine` takes for the top, or each visit would begin a block earlier.
+    if (this.shown.doc.kind === 'markdown') this.reader.scrollTop += 8;
+  }
+
+  #lookAt(line) {
+    const tab = this.shown;
+    const scroll = () => { this.reader.scrollTop += this.#topOf(line) - this.reader.getBoundingClientRect().top - 20; };
+    scroll();
+    // Far parts of a long text have a guessed height until they are near the screen (styles.css,
+    // .chunk): what comes into view moves the line, for a few frames.
+    if (tab.doc.kind !== 'text' && tab.doc.kind !== 'log') return;
+    let frames = 6;
+    const follow = () => {
+      if (this.shown !== tab) return;
+      scroll();
+      if (--frames) requestAnimationFrame(follow);
+    };
+    requestAnimationFrame(follow);
+  }
+
+  /** Where a line of the source begins on the page. */
+  #topOf(line) {
+    const { kind } = this.shown.doc;
+    if (kind === 'markdown') {
+      const blocks = [...this.article.querySelectorAll('[data-line]')];
+      const block = blocks.findLast((node) => Number(node.dataset.line) <= line) ?? blocks[0] ?? this.article;
+      const { top, height } = block.getBoundingClientRect();
+      const start = Number(block.dataset.line ?? 0);
+      const share = (line - start) / (Number(block.dataset.end ?? start + 1) - start);
+      // A long block, such as code, is gone into.
+      return height > this.reader.clientHeight / 2 ? top + Math.min(share, 1) * height : top;
+    }
+    if (kind === 'csv' || kind === 'tsv') return ([...this.article.querySelectorAll('tr')].at(line) ?? this.article).getBoundingClientRect().top;
+    // Its first character, in the block of lines it belongs to: the ones around it may have a guessed height.
+    const walker = document.createTreeWalker(this.article.querySelector('.plain, .codeblock code'), NodeFilter.SHOW_TEXT);
+    let before = line;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let at = 0;
+      while (before && at < node.data.length) {
+        const end = node.data.indexOf('\n', at);
+        if (end < 0) break;
+        before--;
+        at = end + 1;
+      }
+      if (before || at >= node.data.length) continue;
+      const range = document.createRange();
+      range.setStart(node, at);
+      range.setEnd(node, at + 1);
+      return range.getBoundingClientRect().top;
+    }
+    return this.article.getBoundingClientRect().top;
+  }
+
+  /** Puts Markdown at the caret; from the reading view, at the line being read. */
+  insert(markdown) {
+    const tab = this.shown;
+    if (tab.mode === 'read') this.setMode('edit');
+    requestAnimationFrame(() => { if (this.shown === tab) this.editor.insert(markdown); });
+  }
+
+  /** The whole text gives way to another, as one step that can be undone. */
+  replaceText(text) {
+    this.editor.replace(text);
+    this.render();
   }
 
   setMode(next) {
