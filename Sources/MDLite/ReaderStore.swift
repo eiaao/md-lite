@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CryptoKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -166,7 +167,10 @@ final class ReaderStore: ObservableObject {
     private var renderWork: DispatchWorkItem?
     private var saveWork: DispatchWorkItem?
     private var renderPending = false
+    /// The file as this document last read or wrote it. While its bytes are the same it is not interpreted again:
+    /// the encoding is already known, and a second guess could differ.
     private var lastWritten: String?
+    private var lastBytes: SHA256Digest?
     private var remoteCache: [URL: NSImage] = [:]
     private var remoteLoading = Set<URL>()
     private var subscriptions = Set<AnyCancellable>()
@@ -368,6 +372,7 @@ final class ReaderStore: ObservableObject {
             fileURL = url
             remoteURL = nil
             lastWritten = file.text
+            lastBytes = SHA256.hash(data: file.data)
             if !prefs.alwaysLoadRemoteImages { remoteImagesAllowed = false }
             // The live Markdown editor means nothing for code; logs are only read.
             if kind.isReadOnly || (!kind.isMarkdown && mode == .edit) { mode = .read }
@@ -420,13 +425,14 @@ final class ReaderStore: ObservableObject {
             return FileContent(text: decoded?.text ?? String(decoding: data, as: UTF8.self), encoding: decoded?.encoding ?? .utf8,
                                data: data, logWindow: (readLength, tailStart))
         }
-        guard size <= 5_000_000 else { throw ReaderError.tooLarge }
+        guard size <= Self.sizeLimit else { throw ReaderError.tooLarge }
         let data = try Data(contentsOf: url)
         guard let decoded = FileTypes.decode(data) else { throw ReaderError.invalidText }
         return FileContent(text: decoded.text, encoding: decoded.encoding, data: data)
     }
 
     private static let logTail = 2_000_000
+    private static let sizeLimit = 5_000_000
 
     private func detach() {
         watcher?.cancel()
@@ -435,6 +441,7 @@ final class ReaderStore: ObservableObject {
         fileURL = nil
         remoteURL = nil
         lastWritten = nil
+        lastBytes = nil
         encoding = .utf8
     }
 
@@ -776,7 +783,8 @@ final class ReaderStore: ObservableObject {
 
     @discardableResult
     func saveAs() -> Bool {
-        if kind.viewer != nil, let fileURL {
+        // The whole file is copied: a viewer has no text, and of a long log only the end is here.
+        if kind.isReadOnly, let fileURL {
             guard let copy = DocumentActions.saveCopy(of: fileURL, prefs: prefs) else { return false }
             workbench?.refreshWorkspace()
             open(copy)
@@ -815,6 +823,7 @@ final class ReaderStore: ObservableObject {
         do {
             try data.write(to: url, options: .atomic)
             self.encoding = encoding
+            lastBytes = SHA256.hash(data: data)
             lastWritten = source
             isDirty = false
             lastSaved = Date()
@@ -827,22 +836,25 @@ final class ReaderStore: ObservableObject {
     }
 
     /// Asked when the text has characters its encoding does not, such as an emoji in a GBK file.
-    lazy var chooseEncoding: () -> TextEncoding = { [unowned self] in
+    /// Only encodings that hold the text, in a file that can be opened again, are offered.
+    lazy var chooseEncoding: ([TextEncoding]) -> TextEncoding = { [unowned self] options in
         let alert = NSAlert()
         alert.messageText = String(format: t("“%@” tiene caracteres que no existen en GBK"), title)
         alert.informativeText = t("UTF-8 sirve en casi todas partes. GB18030 sigue siendo legible para los programas chinos, salvo los más antiguos.")
-        alert.addButton(withTitle: t("Guardar en UTF-8"))
-        alert.addButton(withTitle: t("Guardar en GB18030"))
-        return alert.runModal() == .alertSecondButtonReturn ? .gb18030 : .utf8
+        for option in options { alert.addButton(withTitle: t(option == .utf8 ? "Guardar en UTF-8" : "Guardar en GB18030")) }
+        return options[alert.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue]
     }
 
     /// The text as it is stored on disk, and the encoding that took.
     func encodedSource() -> (data: Data, encoding: TextEncoding) {
         if let data = encoding.data(for: source) { return (data, encoding) }
-        let chosen = chooseEncoding()
+        var options: [TextEncoding: Data] = [:]
         // A few private-use characters are not in GB18030 either.
-        guard let data = chosen.data(for: source) else { return (Data(source.utf8), .utf8) }
-        return (data, chosen)
+        for option in [TextEncoding.utf8, .gb18030] { options[option] = option.data(for: source) }
+        let fitting = options.filter { $0.value.count <= Self.sizeLimit }
+        if !fitting.isEmpty { options = fitting }
+        let chosen = chooseEncoding([.utf8, .gb18030].filter { options[$0] != nil })
+        return (options[chosen]!, chosen)
     }
 
     func reload() {
@@ -872,16 +884,26 @@ final class ReaderStore: ObservableObject {
                 return
             }
             let file = try readFile(url)
-            let updated = file.text
             watch(url)
-            // A file with only ASCII left looks like UTF-8, but still is what this document would save.
-            let stored = encoding.data(for: updated) == file.data ? encoding : file.encoding
-            if !isDirty, encoding != stored { encoding = stored }
+            let bytes = SHA256.hash(data: file.data)
             // This app's own saves come back here too; only a change from outside counts.
-            if !force && (updated == lastWritten || updated == source || isDirty) { return }
+            let unchanged = bytes == lastBytes
+            if unchanged, !force { return }
+            let updated = unchanged ? lastWritten ?? file.text : file.text
+            let stored = unchanged ? encoding : file.encoding
+            if !force && (updated == lastWritten || updated == source || isDirty) {
+                // The same text stored another way: this document follows, with its edits.
+                if updated == lastWritten || updated == source {
+                    encoding = stored
+                    lastWritten = updated
+                    lastBytes = bytes
+                }
+                return
+            }
             logWindow = file.logWindow
             encoding = stored
             lastWritten = updated
+            lastBytes = bytes
             let top = currentHeading
             let following = kind == .log && followsEnd
             localKind = FileTypes.kind(of: url, source: updated)

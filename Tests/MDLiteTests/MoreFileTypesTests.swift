@@ -211,7 +211,7 @@ final class MoreFileTypesTests: XCTestCase {
             store.open(file)
             _ = try XCTUnwrap(store.fileURL, store.error ?? "")
             var asked = 0
-            store.chooseEncoding = { asked += 1; return choice }
+            store.chooseEncoding = { _ in asked += 1; return choice }
             store.editorDidChange("你好😀")
             XCTAssertTrue(store.save())
             store.editorDidChange("你好😀😀")
@@ -256,9 +256,43 @@ final class MoreFileTypesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), "abc 中文".data(using: Self.gbk))
     }
 
+    func testItsOwnSaveIsNotReadAgain() throws {
+        // What is left in GBK, D2 BB, is also valid UTF-8 for another letter.
+        let (store, _) = try gbkStore("a.txt", "一\n二\n三\n")
+        store.editorDidChange("一\n")
+        XCTAssertTrue(store.save())
+        store.reloadIfChanged()
+        XCTAssertEqual(store.source, "一\n")
+        store.reload()
+        XCTAssertEqual(store.source, "一\n")
+        XCTAssertEqual(store.encoding, .gbk)
+    }
+
+    func testAnEncodingChangedOutsideIsKeptWithEditsInProgress() throws {
+        let (store, file) = try gbkStore("a.txt", "你好")
+        store.editorDidChange("你好吗")
+        try "你好".write(to: file, atomically: true, encoding: .utf8)
+        store.reloadIfChanged()
+        XCTAssertEqual(store.source, "你好吗")
+        XCTAssertTrue(store.save())
+        XCTAssertEqual(try Data(contentsOf: file), Data("你好吗".utf8))
+    }
+
+    func testOnlyEncodingsThatHoldTheTextAreOffered() throws {
+        let long = String(repeating: "启动成功，等待连接\n", count: 200_000)
+        for (added, offered) in [("你好😀", [TextEncoding.utf8, .gb18030]), ("你好\u{e81e}", [.utf8]), (long + "😀", [.gb18030])] {
+            let (store, _) = try gbkStore("a.txt", "你好")
+            var seen: [TextEncoding] = []
+            store.chooseEncoding = { seen = $0; return $0[0] }
+            store.editorDidChange(added)
+            _ = store.encodedSource()
+            XCTAssertEqual(seen, offered)
+        }
+    }
+
     func testEncodingACopyLeavesTheDocumentAlone() throws {
         let (store, _) = try gbkStore("a.txt", "你好")
-        store.chooseEncoding = { .utf8 }
+        store.chooseEncoding = { _ in .utf8 }
         store.editorDidChange("你好😀")
         XCTAssertEqual(store.encodedSource().data, Data("你好😀".utf8))
         XCTAssertEqual(store.encoding, .gbk)
@@ -282,7 +316,7 @@ final class MoreFileTypesTests: XCTestCase {
         }
         try git("init", "-q")
         try git("add", "a.txt")
-        store.chooseEncoding = { .utf8 }
+        store.chooseEncoding = { _ in .utf8 }
         store.lineChangesDelay = 0.01
         store.editorDidChange("一\n二😀\n三\n")
         XCTAssertTrue(store.save())
