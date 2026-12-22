@@ -293,6 +293,49 @@ final class MoreFileTypesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), presentation)
     }
 
+    func testAnotherKindOfFileIsNotOverwrittenBeforeItIsNoticed() throws {
+        let file = try directory().appendingPathComponent("talk.key")
+        try Data("pointer\n".utf8).write(to: file)
+        let store = ReaderStore()
+        store.open(file)
+        let presentation = Data([0x50, 0x4b, 3, 4, 0, 0, 0, 0])
+        try presentation.write(to: file)
+        XCTAssertTrue(store.save())
+        XCTAssertEqual(try Data(contentsOf: file), presentation)
+        XCTAssertEqual(store.kind, .viewer(.office))
+    }
+
+    func testAPresentationThatComesBackIsLoadedAgain() throws {
+        let file = try directory().appendingPathComponent("talk.key")
+        try Data([0x50, 0x4b, 3, 4, 0, 0, 0, 0]).write(to: file)
+        let (store, _) = try shown(file)
+        let first = try XCTUnwrap(store.viewerController.content)
+        try Data("pointer\n".utf8).write(to: file)
+        store.reloadIfChanged()
+        XCTAssertEqual(store.source, "pointer\n")
+        try Data([0x50, 0x4b, 3, 4, 1, 1, 1, 1, 1]).write(to: file)
+        store.reloadIfChanged()
+        store.viewerController.sync()
+        XCTAssertFalse(store.viewerController.content === first)
+    }
+
+    func testAnotherFileWithTheSameBytesIsJudgedOnItsOwn() throws {
+        let (store, _) = try gbkStore("a.txt", "你好")
+        store.editorDidChange("蕲撅")
+        XCTAssertTrue(store.save())
+        let other = try directory().appendingPathComponent("b.txt")
+        try Data([0xde, 0xad, 0xbe, 0xef]).write(to: other)
+        store.open(other)
+        XCTAssertNotNil(store.error)
+        XCTAssertNotEqual(store.fileURL, other)
+    }
+
+    func testAKeyFileOfTextStartingWithPKIsText() throws {
+        let file = try directory().appendingPathComponent("a.key")
+        try Data("PKG=example\n".utf8).write(to: file)
+        XCTAssertNil(FileTypes.viewer(of: file))
+    }
+
     func testAnEncodingChangedOutsideIsKeptWithEditsInProgress() throws {
         let (store, file) = try gbkStore("a.txt", "你好")
         store.editorDidChange("你好吗")

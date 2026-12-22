@@ -423,20 +423,20 @@ final class ReaderStore: ObservableObject {
                 data = data[(newline + 1)...]
             }
             let bytes = SHA256.hash(data: data)
-            let decoded = known(bytes) ?? FileTypes.decode(data)
+            let decoded = known(bytes, in: url) ?? FileTypes.decode(data)
             return FileContent(text: decoded?.text ?? String(decoding: data, as: UTF8.self), encoding: decoded?.encoding ?? .utf8,
                                bytes: bytes, logWindow: (readLength, tailStart))
         }
         guard size <= Self.sizeLimit else { throw ReaderError.tooLarge }
         let data = try Data(contentsOf: url)
         let bytes = SHA256.hash(data: data)
-        guard let decoded = known(bytes) ?? FileTypes.decode(data) else { throw ReaderError.invalidText }
+        guard let decoded = known(bytes, in: url) ?? FileTypes.decode(data) else { throw ReaderError.invalidText }
         return FileContent(text: decoded.text, encoding: decoded.encoding, bytes: bytes)
     }
 
     /// The text and encoding of bytes this document last read or wrote.
-    private func known(_ bytes: SHA256Digest) -> (text: String, encoding: TextEncoding)? {
-        bytes == lastBytes ? lastWritten.map { ($0, encoding) } : nil
+    private func known(_ bytes: SHA256Digest, in url: URL) -> (text: String, encoding: TextEncoding)? {
+        url == fileURL && bytes == lastBytes ? lastWritten.map { ($0, encoding) } : nil
     }
 
     private static let logTail = 2_000_000
@@ -786,6 +786,8 @@ final class ReaderStore: ObservableObject {
         // A web page is kept by saving a copy of it.
         if remoteURL != nil { return saveAs() }
         guard let fileURL else { return saveAs() }
+        // Another kind of file took its place a moment ago: there is nothing to save over it.
+        if !isDirty, FileTypes.viewer(of: fileURL) != nil { loadFromDisk(fileURL); return true }
         return write(to: fileURL)
     }
 
@@ -886,7 +888,12 @@ final class ReaderStore: ObservableObject {
     private func loadFromDisk(_ url: URL, force: Bool = false) {
         do {
             // Another kind of file took its place, such as a presentation where a pointer to it was.
-            if !isDirty, FileTypes.viewer(of: url) != kind.viewer { open(url, remember: false); return }
+            if !isDirty, FileTypes.viewer(of: url) != kind.viewer {
+                open(url, remember: false)
+                viewerController.reload()
+                refreshGitLines(base: true)
+                return
+            }
             if kind.viewer != nil {
                 _ = try checkedForViewer(url)
                 watch(url)

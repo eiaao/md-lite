@@ -122,7 +122,7 @@ enum FileTypes {
         if isPackage(url) { return .office }
         guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
-        return (try? file.read(upToCount: 2)) == Data("PK".utf8) ? .office : nil
+        return (try? file.read(upToCount: 4)) == Data([0x50, 0x4b, 3, 4]) ? .office : nil
     }
 
     /// Some documents, such as older Pages files, are folders shown as one file.
