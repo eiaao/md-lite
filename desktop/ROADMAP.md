@@ -1,0 +1,265 @@
+# Windows 版对齐 macOS 版：路线图与交接
+
+目标：把 macOS 版（`Sources/MDLite`，Swift）的功能全部对齐到 `desktop/`（Tauri 2 + Svelte 5，Windows 为主，Linux 共用代码）。
+
+- 工作分支：`windows-sync`。基线 `main` 为 aa0f621。
+- **行为以 Swift 源码为准**，README 顶部的中文说明是最快的概览。每期开始前，先从对应 Swift 文件列出行为清单，作为该期验收清单。
+- 代码注释里的 `contract.md` 指本文“接口约定”一章，章节号（§1–§8）一致。
+
+## 进度
+
+| 期 | 内容 | 状态 |
+|---|---|---|
+| 0 | 每窗口文档模型、Rust 服务层、Svelte 重写、测试 | 已实现；Windows 上 T1–T7、重启、查找已通过。待复验：裸域名渲染、T8。未测：安装程序、文件关联 |
+| 1 | 多窗口、双窗格、更多文件类型 | 未开始 |
+| 2 | 本仓库对 macOS 版的改动（中文、右侧大纲、Git 等） | 未开始 |
+| 3 | 上游其余功能（网页、终端、演示、数学公式、更新等） | 未开始 |
+
+第 0 期最后两批修复（4dcfce3、7f0ff84）没有再经代码审查。
+
+## 开工准备
+
+需要 Node 22、Rust 1.89 或更新、Visual Studio C++ 生成工具。
+
+```powershell
+git clone -b windows-sync https://github.com/eiaao/md-lite.git
+cd md-lite\desktop
+npm ci
+npx playwright install chromium
+```
+
+| 命令（在 `desktop` 目录） | 作用 |
+|---|---|
+| `npx tauri dev` | 调试运行 |
+| `npm test` | 前端单元测试（vitest） |
+| `npm run test:e2e` | 界面测试（Playwright，内存平台，不启动 Tauri） |
+| `npm run check:contract` | 前端调用的命令是否都在 Rust 注册 |
+| `cargo test`（在 `src-tauri` 目录） | Rust 测试 |
+| `npx tauri build` | 安装包，输出在 `src-tauri\target\release\bundle\nsis\` |
+
+7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。
+
+调试版里打开第二个窗口：在开发者工具运行 `window.__TAURI_INTERNALS__.invoke('dev_open_second_window')`。
+
+## 工作规则
+
+- 每期完成后在 Windows 上验收，再开始下一期。合并到 `main` 需要仓库所有者明确同意。不新增 CI 工作流。
+- 先写会失败的测试，再修。不为了通过而删除或放宽测试。
+- 外部数据只在入口校验一次；不吞错误；不给不可能的状态加分支；不提前抽象。
+- 同一处设计连续两轮都在补漏洞时，停下来换统一模型。“冻结”模型就是这样来的。
+- 新界面文案要同时有简体中文、英语、西班牙语；行为变化要更新 README。
+- `.starlink/`、`.claude/` 不提交。
+
+## 已定的决策
+
+- **范围**：全部对齐。不做 macOS 专有的 Quick Look、Finder 标签、公证，以及设置里的 Mac 默认应用页。
+- **应用身份**：`MD Lite CN`，`io.github.eiaao.mdlite`，更新来源 `eiaao/md-lite`。
+- **关窗口不询问**（包括最后一个窗口）：有路径的直接保存，未命名的写到 Recovered 并加入最近文件。只有 Ctrl+Q 和安装更新会逐个询问，任何一处取消就整体回滚。
+- **外部修改冲突**用正文上方的横幅处理：保留我的、用磁盘的、另存为。
+- **关窗格**是把标签并入另一个窗格，不是关闭文档。
+- 还没有本仓库 Windows 版的存量用户，不需要兼容旧数据。
+
+## 第 1 期：底座
+
+| # | 功能 | 参考 |
+|---|---|---|
+| 1.1 | 新建窗口；标签移到新窗口，保留撤销历史和阅读位置 | `Workspace.swift`（`detach`）、`AppScenes.swift` |
+| 1.2 | 双窗格：标签在窗格间移动、关闭窗格 | `Workspace.swift`（`place`、`closePane`） |
+| 1.3 | 拖动标签或文件：左右半边开窗格，中间加为标签，显示落点预览 | `Workspace.swift`、`MDLiteApp.swift` |
+| 1.4 | 窗口置顶 | `Workspace.swift`（`floating`） |
+| 1.5 | 文件类型：代码、配置、CSV/TSV 表格、TXT、日志，各有图标 | `FileTypes.swift`、`TextDetection.swift` |
+| 1.6 | 日志只读，跟随新行；大日志只读末尾 2 MB | `ReaderStore.swift`（`logTail`、`logWindow`） |
+| 1.7 | 压缩成一行的 JSON 自动缩进显示，键顺序不变 | `FileTypes.swift`（`prettyJSON`） |
+| 1.8 | 打开和另存为对话框、文件关联按类型处理 | `FileTypes.swift`、`tauri.conf.json` |
+| 1.9 | 恢复多个窗口、窗格和各自的标签 | `Session.swift` |
+
+实现要点：
+- 跨窗口移动标签：编辑器状态用 `serializeState` / `restoreState`（`src/editor.js`），归属用 `transfer_owner`。**目标窗口确认安装后，源窗口才移除标签**；转移要进入该文档的操作链。
+- 标签拖动用指针事件，不用 HTML5 拖放，否则会和 Tauri 的原生文件拖放冲突。
+- `origin`（来源）和 `kind`（类型）是两个字段，不要合并。
+- 日志要处理截断和轮转：文件变短或被替换时重新读取；只有停在末尾时才跟随。
+- 文件关联不要抢占代码类文件的默认应用。
+- 双窗格同时显示两份文档，而 `PaneView` 现在按单窗格写（`src/lib/view.svelte.js`），查找高亮名 `find` 也是全局的，都需要按窗格分开。
+
+## 第 2 期：本仓库对 macOS 版的改动
+
+来自 `git log 3da0add..main`。
+
+| # | 功能 | 参考 |
+|---|---|---|
+| 2.1 | 简体中文，默认跟随系统 | `SimplifiedChinese.swift`、`ReadingPreferences.swift`；前端 `src/i18n.svelte.js` |
+| 2.2 | 侧栏：操作合为一行，可拖动宽度并记住，双击恢复默认 | `Sidebar.swift`、`MDLiteApp.swift` |
+| 2.3 | 按文件名或相对路径搜索文件树 | `Sidebar.swift`、`Workspace.swift`；`WorkspaceFileSearchTests.swift` |
+| 2.4 | 支持的文件 / 全部文件；显示隐藏文件；取消扫描上限，只渲染可见行；无扩展名文件按内容识别 | `Workspace.swift`、`TextDetection.swift`；`WorkspaceFilterTests.swift` |
+| 2.5 | 去掉工具栏的 GitHub 星标按钮 | 前端 `App.svelte` 的 `star`、`Toolbar.svelte` |
+| 2.6 | 文件树显示 Git 状态（M、A、U、!、忽略变灰、文件夹圆点） | `GitStatus.swift`；`GitStatusTests.swift` |
+| 2.7 | 最近的文件夹，每个文件夹记住并恢复自己的标签 | `RecentFolders.swift`、`Session.swift`、`Workspace.swift`（`switchFolder`） |
+| 2.8 | 退出和切换文件夹共用一套保存询问 | `Workspace.swift`（`confirmDiscard(in:)`） |
+| 2.9 | Git 行级变更标记，底部栏有开关 | `GitLineChanges.swift`、`TextKitSupport.swift`；`GitLineChangesTests.swift` |
+| 2.10 | 大纲常驻正文右侧，工具栏开关；源码模式不显示 | `MDLiteApp.swift`（`outlinePanelVisible`） |
+| 2.11 | 分屏时源码侧可滚过文末；点大纲后高亮准确 | `DocumentView.swift`、`TextKitSupport.swift` |
+
+中键关闭标签在第 0 期已完成。
+
+已定的细节：
+- **打开文件的三种动作**：能显示的在应用内打开；其他文档交给系统应用；可执行程序只在文件夹中定位，**绝不启动**。按内容推断出的脚本不提供“运行”。`open_with_system` 已在 Rust 注册，前端还没调用。
+- **文件树**：现在的 `list_markdown` 只列 Markdown，限制深度 10、共 4000 项（`commands.rs`），2.4 需要替换。扫描跳过指向目录的符号链接。
+- **Git 行标记**：对比暂存区；停止输入约 1 秒后更新；全应用最多同时 2 个 Git 进程；行尾空格、换行符和纯空行的变化不标；阅读模式按块标，编辑模式按行标；开关全局共用，默认开。
+- **Git 命令**要固定参数，不受用户配置影响，也不触发 fsmonitor、外部 diff 等其他程序。参数照搬 `GitStatus.swift`、`GitLineChanges.swift`。Windows 上还要避免弹出控制台窗口；没装 Git 时文件树保持原样。
+- **大纲**：全局开关，默认开；窗格宽度小于 600 或专注模式时暂时隐藏，不改变开关。
+
+## 第 3 期：上游其余功能
+
+此表按 `CHANGELOG.md`、`README.md` 和 Swift 源码整理，开工前请再核对一遍，防止遗漏。
+
+| # | 功能 | 参考 |
+|---|---|---|
+| 3.1 | 快速打开 | `QuickOpen.swift` |
+| 3.2 | 在文件夹中搜索（每个文件最多 1 MB） | `FolderSearch.swift` |
+| 3.3 | Wiki 链接 `[[笔记]]`，不存在时询问是否新建；侧栏反向链接 | `WikiLinks.swift` |
+| 3.4 | 版本历史：每个文件最多 50 份，恢复前先保留当前文字 | `History.swift` |
+| 3.5 | 所有标签列表（跨窗口，可筛选） | `AllTabs.swift` |
+| 3.6 | 每个文件记住阅读位置 | `Session.swift`（`ReadingPositions`）；Rust 已有 `remember_position`、`get_position` |
+| 3.7 | 选中文字粘贴网址变链接；粘贴或拖入图片存到 `assets/` | `ReaderStore.swift`（`insertImage`、`assetsFolder`） |
+| 3.8 | 打开网页链接：GitHub、gist、文本；只读，可另存；RSS/Atom 按普通文本 | `WebSources.swift` |
+| 3.9 | 在终端中打开；运行脚本和 Shell 代码块，每次先确认并显示命令 | `Terminal.swift` |
+| 3.10 | 演示模式 | `Presentation.swift`；`SlidesTests.swift` |
+| 3.11 | 离线数学公式（`$…$`、`$$…$$`、` ```math `），`$5` 仍是价格 | `MathRenderer.swift` |
+| 3.12 | 副本、导出 HTML / PDF、打印 | `DocumentActions.swift` |
+| 3.13 | 收藏；清空或移除最近文件；文件和标签的右键菜单；标题面包屑 | `Sidebar.swift`、`Tabs.swift` |
+| 3.14 | 应用内更新日志 | `Updater.swift`、`CHANGELOG.md` |
+| 3.15 | 自动更新 | `Updater.swift`、`UpdateChecker.swift` |
+
+- **来自网页的内容绝不能运行。**
+- 从浏览器拖入网址：先调研 WebView2 能否拿到 URL；拿不到就记为已知限制，保留“打开链接”和粘贴。
+- 自动更新：退出流程已支持原因 `update`，但还没有调用方。需要先决定 Windows 安装包的签名和校验方式；macOS 的公证检查不能照搬。
+
+## 快捷键：需要先定的冲突
+
+⌘ 换成 Ctrl 后，这些不能直接照搬：
+
+| macOS | 问题 |
+|---|---|
+| ⌃⌘T 在终端打开 | Ctrl+Alt+T 已是插入表格 |
+| ⇧⌘R 运行 | Ctrl+Shift+R 现在被拦截，防止页面刷新（T7） |
+| ⌃⌘ 与 ⌥⌘ 组合 | 两者都容易落到 Ctrl+Alt；Ctrl+Alt 在部分键盘布局上等于 AltGr，会影响输入字符 |
+
+## 接口约定
+
+### 分工
+
+- **文档归显示它的窗口**：文字、版本号、撤销历史、操作顺序都在该窗口的 JS 里。编辑不跨进程同步。
+- **Rust 负责**：文件归属、磁盘读写、恢复记录、会话、偏好、关闭与退出协调、单实例、窗口创建。
+
+早期方案曾把文档状态放到 Rust，审查后放弃了，不要改回去。
+
+命令失败时返回 `{ code, message }`。错误码：not-found、permission-denied、already-exists、io、invalid-argument、not-a-file、not-an-image、locked、not-a-folder、not-text、too-large、conflict、owned、busy、stale。
+
+`windowLabel` 是 `doc-<uuid>`，首个窗口也由 Rust 创建。`tabId`、`docId` 由前端生成，移动标签时不变。权限只开放给 `doc-*` 窗口，且只有 `core:default` 和 `dialog:default`；其余能力都走 Rust 命令。
+
+### §1 文件归属（`registry.rs`、`pathkey.rs`）
+
+- 一个文件在整个应用里只属于一个标签。
+- `claim_open(path, windowLabel, tabId, requestId)` 返回 `claimed`（带 `key`）、`owned`（带所在窗口和标签）或 `busy`，查询和登记是一次原子操作。
+- 成功后 `commit_open`，失败或过期 `cancel_open`；`requestId` 不符返回 `stale`。
+- `release` 关闭时释放，归属不符则忽略。`transfer_owner` 供跨窗口移动，归属不符返回 `stale`。
+- 路径键：已存在的文件用文件身份，不存在的用“规范化父目录 + 文件名”。`\\?\C:\` 与 `C:\`、`\\?\UNC\…` 与 `\\…` 视为同一路径。前端只透传 `key`。
+
+### §2 读写（`disk.rs`、`watch.rs`）
+
+- `read_document` 返回 `{ text, lineEnding, baseline, kind, size }`。换行统一为 `\n`；非文本返回 `not-text`；超过 5 MB 返回 `too-large`；不是普通文件返回 `not-a-file`。`kind` 目前只有 `markdown`、`text`，第 1 期扩充。
+- `write_document(path, text, lineEnding, expected)`：
+  - `expected` 是基准时，只按内容 hash 判断冲突，不看时间和大小。
+  - `"absent"` 表示目标必须不存在。
+  - `null` 只用于用户明确选择覆盖。
+- 写入：先确认可写，再写随机名临时文件，最后原子替换。保留换行符和 Unix 权限；符号链接写到它指向的文件，链接保留；只清理自己建的临时文件。同一文件的读写串行。
+- 基准里的 `mtimeNs`、`fileId` 是字符串，避免 JS 丢精度。
+- `watch` / `unwatch` 发送 `file-changed { path, baseline }`，跟随符号链接。
+
+### §3 恢复（`recovery.rs`）
+
+- `write_recovery(record)` 写 `recovery/<docId>.json`，原子替换。
+- `delete_recovery(docId, version)` 只删版本不高于 `version` 的记录。
+- `preserve_draft` 写到 Recovered，不覆盖已有文件，并加入最近文件。
+- 启动时分类：
+
+| 情况 | 结果 |
+|---|---|
+| 磁盘与记录相同 | 丢弃记录 |
+| 磁盘仍是当时的基准 | 恢复到原文件 |
+| 磁盘已变、文件缺失，或另存为中断 | 恢复为副本，不写回原文件 |
+| 没有路径 | 恢复为未命名文档 |
+
+### §4 会话与偏好（`session.rs`、`store.rs`）
+
+- `report_layout(windowLabel, seq, snapshot)` 提交整份快照，旧 `seq` 被拒绝；防抖 1.5 秒写 `session.json`。`seq` 只在一次运行内有序。
+- `snapshot = { panes: [{ tabs, selected }], focusedPane, workspace }`，已经支持多个窗格。
+- `get_window_init` 每个窗口启动时调用一次，返回快照、恢复项、待打开路径和偏好，之后才接受输入。
+- `update_prefs(patch)` 合并修改，值为 `null` 表示删除；广播 `prefs-changed { rev, values }`，前端丢弃旧 `rev`。最近文件同样处理，最多 12 条。
+- 恢复会话时打开文件不更新最近文件。
+
+### §5 关闭与退出（`lifecycle.rs`、`workbench.svelte.js`）
+
+- 同一时刻只有一个关闭或退出流程。
+- **关窗**：Rust 发 `close-window` → 前端冻结、等待空闲、保存或保留草稿 → 回复 `lifecycle_reply(id, { ok, snapshot, seq })`。失败则窗口保留。最后一个窗口写会话失败时发 `close-abort`。
+- **退出**：`request_quit` → 依次对各窗口 `quit-prepare` → 全部同意后先写会话，再 `quit-commit`。任一取消或失败，都发 `quit-abort` 回滚。“不保存”在提交前只做标记。
+- 退出期间收到的打开请求先存起来：取消则交给当前窗口，提交则下次启动时打开。
+- 窗口初始化前收到的关闭和退出请求，Rust 直接忽略。
+
+### §6 启动（`app.rs`）
+
+- 先由单实例插件判断，再取数据目录锁。约 2 秒取不到就报错退出，不启动任何写服务。
+- 后续启动的参数按各自的工作目录解析，通过 `open-paths { paths }` 发给当前窗口。
+- 恢复的标签全部就绪后，才处理打开请求、文件变化和关闭事件。
+
+### §7 其他命令
+
+- `resolve_asset(docPath, src)`：前端原样传入引用，由 Rust 去掉 `?`、`#` 并解码一次，只处理图片。
+- 正文里的本地 Markdown 链接由前端解析（`src/lib/paths.js`）。
+- `open_external`、`reveal_in_folder`、`open_with_system`、`set_title`、`focus_window`、`app_version`。
+
+### §8 前端文档模型（`document.svelte.js`、`workbench.svelte.js`）
+
+- 只有正文变化才增加 `version`。`dirty` 就是 `version !== savedVersion`，保存完成时记录的是**写入时**的版本。
+- 每份文档一条操作链 `queue(op)`，保存、另存为、重载、恢复记录、关闭都排队。
+- 停止输入 0.9 秒后自动保存。恢复记录在首次变脏时立即写，之后停顿 1 秒或每 5 秒写一次。
+- **冻结**：`frozen = windowFrozen || held`。
+  - `freeze` / `unfreeze` 属于窗口（关窗、退出），`hold` / `release` 属于单个操作（关标签、重载），互不解除。
+  - 冻结期间文字不能变，已排队的自动保存作废，由发起冻结的操作决定保存什么。解冻后恢复自动保存和恢复记录。
+  - **新增任何能改动文字的入口，都必须遵守冻结**，跨窗口移动标签也一样。
+- 所有打开方式走同一条打开链；批量打开时，单个失败只提示。
+- 标签操作（关闭、重载、另存为）从询问到结束整体登记；关窗要等它们、打开链和文档链都结束。
+- 延后到下一帧的操作，只作用于发起它的标签。
+- 编辑和源码模式下不渲染正文，只更新大纲（`outlineOf`）；切到阅读或分屏时再渲染。
+
+## 已知限制
+
+需要处理或再决定：
+- **大写锁定**：开着时 Ctrl+Shift+K 插入链接，Ctrl+Shift+Z 变成再撤销一次。Ctrl+Y 不走这条路径。建议第 1 期修，**待定**。
+- **本地文件访问范围**：选择或拖入文件夹后，前端可读取的范围会超出“仅图片”。这是根据代码推断的，没有实测。彻底的做法是由 Rust 读图片并返回数据。**待定**。
+- **大文件**：打开、切到阅读模式、分屏里停止输入时，仍会渲染全文并卡顿。
+- 编辑模式的大纲：脚注里的标题，以及与 `<h1>` 标签隔了空行的标题，可能与阅读模式不一致。
+
+少见，暂不处理：
+- 网络盘写入很慢时，恢复记录要排队，崩溃可能丢失超过 5 秒的编辑。
+- 多层悬空符号链接、经过符号链接的 `..` 路径，可能写到别的文件（Linux、macOS）。
+- 外部程序改名后又新建同名文件，或另存为到同一文件的硬链接，归属可能错位。
+- 数据目录锁冲突时，启动参数不会再次转交。
+- Linux：启动后最初几百毫秒内转交的文件可能丢失；WebKitGTK 是否支持查找高亮未验证。
+
+## 验收
+
+每期都要跑完上面全部自动测试，并在 Windows 的**正式版**上检查该期清单，以及这些基础场景：
+
+| # | 操作 | 预期 |
+|---|---|---|
+| T1 | 两个窗口分别打开、保存、显示本地图片 | 都正常 |
+| T2 | 点 × 关闭有未命名草稿的窗口 | 不询问；草稿在最近文件里，能打开 |
+| T3 | 编辑后用 `attrib +R` 把文件设为只读，再关窗 | 窗口不关，显示错误，文字还在 |
+| T4 | 两个窗口各有草稿，Ctrl+Q，第一个选“不保存”，第二个取消 | 窗口和草稿都在 |
+| T5 | 输入后 `taskkill /F /IM md-lite.exe`，再启动 | 草稿和修改都在 |
+| T6 | 应用运行时双击另一个 `.md` | 在原窗口打开，只有一个进程 |
+| T7 | F5、Ctrl+Shift+R | 页面不刷新 |
+| T8 | 约 4.8 MB 的文件，Ctrl+3 打字后停手 | 只有短暂停顿 |
+
+第 0 期剩余项：复验 T8；打开正文含 `README.md`、`example.com` 的文档，确认正文更新且两者不是链接；用安装程序安装后双击 `.md`（T6）；亲手按一次 T7 的按键。
