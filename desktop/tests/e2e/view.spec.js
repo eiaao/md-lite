@@ -62,6 +62,29 @@ test.describe('G2 rendering', () => {
     await expect(doc.locator('.diagram svg')).toHaveCount(1, { timeout: 15000 });
   });
 
+  test('G2 a page with bare file names and domains shows; only www. and scheme links are linked', async ({ app, page }) => {
+    await app.open('/docs/first.md', 'first page\n');
+    await app.open('/docs/bare.md', 'See README.md and example.com.\n\nAlso www.example.org and https://example.net/a here.\n');
+    await expect(page.locator('#doc')).toContainText('See README.md and example.com.');
+    await expect(page.locator('#doc a')).toHaveText(['www.example.org', 'https://example.net/a']);
+  });
+
+  test('T8 typing while the page is hidden updates the outline but draws no page until it shows', async ({ app, page }) => {
+    await app.open('/docs/hidden.md', '# One\n\ntext\n');
+    await page.keyboard.press(`${mod}+3`);
+    await page.evaluate(() => {
+      window.pageDraws = 0;
+      new MutationObserver(() => window.pageDraws++).observe(document.querySelector('#doc'), { childList: true });
+      const { view } = window.mdlite.view.editor;
+      view.dispatch({ changes: { from: view.state.doc.length, insert: '\n## Two `code`\n\nmore\n' } });
+    });
+    await expect(page.locator('#outline .label')).toHaveText(['One', 'Two code']);
+    expect(await page.evaluate(() => window.pageDraws)).toBe(0);
+    await page.keyboard.press(`${mod}+1`);
+    await expect(page.locator('#doc h2')).toHaveText('Two code');
+    await expect(page.locator('#doc')).toContainText('more');
+  });
+
   test('G2 task checkboxes toggle the source', async ({ app, page }) => {
     await app.open('/docs/tasks.md', '- [ ] one\n- [ ] two\n');
     await page.locator('#doc input.task').nth(1).click();
@@ -129,9 +152,10 @@ test.describe('G3 editor', () => {
     await page.locator('#formatbar [data-format="redo"]').click();
     expect(await app.editorText()).toMatch(/^---$/m);
 
+    // Letters as a keyboard sends them with Shift held: a lowercase k would be Ctrl+K on Windows.
     const shortcuts = [
-      [`${mod}+Shift+x`, /~~/], [`${mod}+Shift+k`, /`/], [`${mod}+k`, /\]\(https/], [`${mod}+Shift+7`, /^- /m], [`${mod}+Shift+9`, /^1\. /m],
-      [`${mod}+Shift+l`, /- \[ \]/], [`${mod}+'`, /^> /m], [`${mod}+Shift+m`, /```/], [`${mod}+Alt+1`, /^# /m], [`${mod}+Alt+2`, /^## /m],
+      [`${mod}+Shift+X`, /~~/], [`${mod}+Shift+K`, /`/], [`${mod}+k`, /\]\(https/], [`${mod}+Shift+7`, /^- /m], [`${mod}+Shift+9`, /^1\. /m],
+      [`${mod}+Shift+L`, /- \[ \]/], [`${mod}+'`, /^> /m], [`${mod}+Shift+M`, /```/], [`${mod}+Alt+1`, /^# /m], [`${mod}+Alt+2`, /^## /m],
       [`${mod}+Alt+3`, /^### /m], [`${mod}+Alt+t`, /\| --- \|/],
     ];
     for (const [keys, pattern] of shortcuts) {

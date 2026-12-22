@@ -51,10 +51,14 @@ md.use(footnote);
 md.linkify.set({ fuzzyLink: true, fuzzyEmail: true });
 // GFM extended autolinks: scheme links, e-mail, and bare domains only when they start with "www.".
 const linkifyMatch = md.linkify.match.bind(md.linkify);
-md.linkify.match = (text) => {
-  const found = (linkifyMatch(text) || []).filter((m) => m.schema !== '' || m.raw.toLowerCase().startsWith('www.') || m.url.startsWith('mailto:'));
-  return found.length ? found : null;
-};
+// Always an array: markdown-it reads its length.
+md.linkify.match = (text) => (linkifyMatch(text) || []).filter((m) => m.schema !== '' || m.raw.toLowerCase().startsWith('www.') || m.url.startsWith('mailto:'));
+
+// For the outline alone, the text outside headings is not parsed: that is most of the cost.
+md.core.ruler.after('block', 'outline_only', (state) => {
+  if (!state.env.outlineOnly) return;
+  state.tokens = state.tokens.filter((token, i, all) => token.type === 'html_block' || token.type === 'heading_open' || token.type === 'heading_close' || all[i - 1]?.type === 'heading_open');
+});
 
 // Source line numbers on every block, used for scroll sync and task toggles.
 md.core.ruler.push('source_lines', (state) => {
@@ -93,15 +97,23 @@ function frontMatter(source) {
 }
 
 /**
+ * The outline alone, for while the page is not on screen. It is the page's outline except for
+ * headings inside footnotes and HTML headings whose text is Markdown between blank lines.
+ */
+export function outlineOf(source, options) {
+  return renderMarkdown(source, { ...options, outlineOnly: true }).outline;
+}
+
+/**
  * Renders Markdown to a sanitized DOM fragment plus its outline.
  * Images and diagrams are resolved later by the caller (they are asynchronous).
  */
-export function renderMarkdown(source, { allowRemote = false } = {}) {
+export function renderMarkdown(source, { allowRemote = false, outlineOnly = false } = {}) {
   let text = source;
   let yaml = null;
   const front = frontMatter(source);
   if (front) { text = front.masked; yaml = front.yaml; }
-  let html = md.render(text);
+  let html = md.render(text, { outlineOnly });
   if (yaml !== null) {
     html = `<pre data-line="0"><code class="language-yaml" data-label="front matter">${md.utils.escapeHtml(yaml)}</code></pre>` + html;
   }

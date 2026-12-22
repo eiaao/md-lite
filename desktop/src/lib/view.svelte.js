@@ -2,7 +2,7 @@
 // Each tab keeps its own editor state, mode and scroll; showing a tab swaps them in.
 
 import { createEditor } from '../editor.js';
-import { renderMarkdown, renderDiagrams } from '../render.js';
+import { outlineOf, renderMarkdown, renderDiagrams } from '../render.js';
 import { t } from '../i18n.svelte.js';
 
 export const darkQuery = typeof window !== 'undefined' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -117,6 +117,11 @@ export class PaneView {
     const tab = this.shown;
     if (!tab) return;
     clearTimeout(this.#renderTimer);
+    // The page is hidden: only the outline follows the text. setMode draws the page when it shows.
+    if (tab.mode === 'edit' || tab.mode === 'source') {
+      tab.outline = outlineOf(tab.doc.text, { allowRemote: tab.remote });
+      return;
+    }
     const scroll = this.reader.scrollTop;
     const { fragment, outline, blocked } = renderMarkdown(tab.doc.text, { allowRemote: tab.remote });
     this.article.replaceChildren(fragment);
