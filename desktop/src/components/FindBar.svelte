@@ -5,7 +5,7 @@
   const view = getContext('view');
   let input = $state();
   $effect(() => { if (view.findOpen && input) { input.focus(); input.select(); } });
-  $effect(() => { if (!view.findOpen) globalThis.CSS?.highlights?.delete('find'); });
+  $effect(() => { if (!view.findOpen) view.clearFindHit(); });
   function find(backwards) { if (view.findInReader(view.findTerm, backwards)) input.focus(); }
   function close() { view.findOpen = false; }
 </script>

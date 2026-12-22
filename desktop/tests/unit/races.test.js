@@ -29,11 +29,12 @@ const sessionWith = (...paths) => ({
 describe('reading the file while the user types', () => {
   it('#1 r2: from "discard and reload" on, typing does not get in, even while the reload waits its turn', async () => {
     const { platform, workbench } = await setup();
-    const { doc } = await openFile(workbench, '/docs/a.md');
+    const tab = await openFile(workbench, '/docs/a.md');
+    const { doc } = tab;
     const editor = boundEditor(doc);
     platform.hold('write_recovery');
     type(editor, 'mine ');
-    const reloading = doc.reload();
+    const reloading = workbench.reload(tab, { ask: false });
     type(editor, 'typed while queued ');
     // Refused at once, not shown and then wiped by the reload.
     expect(editor.text).toBe('mine alpha\n');
@@ -338,5 +339,147 @@ describe('#22 local Markdown links', () => {
     expect(linkedPath('\\\\server\\share\\a\\readme.md', '..\\..\\x.md')).toBe('\\\\server\\share\\x.md');
     expect(linkedPath('C:\\docs\\readme.md', '//server/share/next.md')).toBe('\\\\server\\share\\next.md');
     expect(linkedPath('/docs/a/readme.md', '/docs/../next.md')).toBe('/next.md');
+  });
+});
+
+describe('code review round 3', () => {
+  it('#2 a second reload while the first holds the document returns at once and does not release it', async () => {
+    const { platform, workbench } = await setup();
+    const tab = await openFile(workbench, '/docs/a.md');
+    platform.hold('read_document');
+    const first = workbench.reload(tab, { ask: false });
+    await workbench.reload(tab, { ask: false });
+    expect(tab.doc.frozen).toBe(true);
+    platform.resume('read_document');
+    await first;
+    expect(tab.doc.frozen).toBe(false);
+  });
+
+  it('#8 a failing reload question still lets go of the document', async () => {
+    const { platform, workbench } = await setup();
+    const tab = await openFile(workbench, '/docs/a.md');
+    tab.doc.edited('edited');
+    platform.confirm = async () => { throw new Error('dialog failed'); };
+    await expect(workbench.reload(tab)).rejects.toThrow('dialog failed');
+    expect(tab.doc.frozen).toBe(false);
+  });
+
+  it('#3 Save As checks the target when it is chosen, not after the queue', async () => {
+    const { platform, workbench } = await setup();
+    const { doc } = workbench.newNote();
+    doc.edited('mine');
+    let release;
+    doc.queue(() => new Promise((resolve) => { release = resolve; }));
+    const saving = doc.saveAs('/docs/new.md');
+    await until(() => release && calls(platform, 'stat_document').length === 1, 'target checked');
+    platform.writeFile('/docs/new.md', 'theirs');
+    release();
+    await expect(saving).rejects.toMatchObject({ code: 'conflict' });
+    expect(platform.file('/docs/new.md').text).toBe('theirs');
+  });
+
+  it('#9 closing a tab keeps the tab the user went to meanwhile', async () => {
+    const { platform, workbench } = await setup();
+    const a = await openFile(workbench, '/docs/a.md');
+    await openFile(workbench, '/docs/b.md', { newTab: true });
+    const c = workbench.newTab();
+    workbench.select(a);
+    a.doc.edited('edited');
+    platform.hold('write_document');
+    const closing = workbench.closeTab(a);
+    await until(() => calls(platform, 'write_document').length === 1, 'save starts');
+    workbench.select(c);
+    platform.resume('write_document');
+    expect(await closing).toBe(true);
+    expect(workbench.tab).toBe(c);
+  });
+
+  it('#11 a pasted tab being closed is not replaced by the next paste', async () => {
+    const { workbench } = await setup();
+    const first = workbench.showPasted('one');
+    first.doc.hold();
+    const second = workbench.showPasted('two');
+    expect(workbench.tabs).toContain(first);
+    expect(workbench.tabs).toContain(second);
+  });
+
+  it('#12 a close whose recovery delete fails leaves the file owned and watched', async () => {
+    const { platform, workbench } = await setup();
+    const tab = await openFile(workbench, '/docs/a.md');
+    tab.doc.edited('edited');
+    await tab.doc.idle();
+    platform.failNext('delete_recovery', 'permission-denied');
+    await expect(tab.doc.save()).rejects.toMatchObject({ code: 'permission-denied' });
+    platform.failNext('delete_recovery', 'permission-denied');
+    await expect(workbench.closeTab(tab)).rejects.toMatchObject({ code: 'permission-denied' });
+    expect(workbench.tabs).toContain(tab);
+    expect(platform.owner('/docs/a.md')).toMatchObject({ state: 'owned', windowLabel: platform.windowLabel });
+    expect(calls(platform, 'unwatch')).toHaveLength(0);
+  });
+
+  it('#13 a draft kept in Recovered at window close is not recovered again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { platform, workbench } = await setup();
+    const { doc } = workbench.newNote();
+    doc.edited('a');
+    await doc.idle();
+    doc.edited('ab');
+    platform.hold('preserve_draft');
+    const closing = platform.requestClose();
+    await until(() => calls(platform, 'preserve_draft').length === 1, 'preserve starts');
+    vi.advanceTimersByTime(RECOVERY_MAX);
+    platform.resume('preserve_draft');
+    expect((await closing).ok).toBe(true);
+    await doc.idle();
+    expect(platform.recovery(doc.docId)).toBeNull();
+  });
+
+  it('#16 the start\'s own path opens before one handed over during restore', async () => {
+    const platform = createMemoryPlatform({ files: { '/docs/a.md': 'alpha', '/docs/b.md': 'beta', '/docs/c.md': 'gamma' }, session: sessionWith('/docs/c.md') });
+    platform.state.pendingOpens.push('/docs/a.md');
+    platform.hold('read_document');
+    const workbench = new Workbench(platform);
+    const starting = workbench.init();
+    await until(() => calls(platform, 'read_document').length === 1, 'restore reads');
+    platform.emit('open-paths', { paths: ['/docs/b.md'] });
+    platform.resume('read_document');
+    await starting;
+    await until(() => workbench.tabs.length === 3, 'all open');
+    expect(workbench.tabs.map((tab) => tab.doc.path)).toEqual(['/docs/c.md', '/docs/a.md', '/docs/b.md']);
+    expect(workbench.doc.path).toBe('/docs/b.md');
+  });
+
+  it('#17 a close waits for a file being opened from the window itself', async () => {
+    const { platform, workbench } = await setup();
+    platform.hold('read_document');
+    const opening = workbench.openPath('/docs/b.md');
+    await until(() => calls(platform, 'read_document').length === 1, 'open reads');
+    const closing = platform.requestClose();
+    await until(() => workbench.frozen, 'close under way');
+    platform.resume('read_document');
+    await opening;
+    expect((await closing).snapshot.panes[0].tabs.map((tab) => tab.path)).toContain('/docs/b.md');
+    expect(workbench.tabs.find((tab) => tab.doc.path === '/docs/b.md').doc.frozen).toBe(true);
+  });
+
+  it('#18 one path that cannot be claimed does not stop the rest of a drop', async () => {
+    const { platform, workbench } = await setup();
+    platform.failNext('claim_open', 'permission-denied', { message: 'denied' });
+    await workbench.openPaths(['/docs/a.md', '/docs/b.md']);
+    expect(workbench.tabs.map((tab) => tab.doc.path)).toContain('/docs/b.md');
+    expect(workbench.message.text).toContain('a.md');
+  });
+
+  it('#19 a change to a file whose tab is still being restored reaches the tab', async () => {
+    const platform = createMemoryPlatform({ files: { '/docs/a.md': 'alpha' }, session: sessionWith('/docs/a.md') });
+    platform.hold('commit_open');
+    const workbench = new Workbench(platform);
+    const starting = workbench.init();
+    await until(() => calls(platform, 'commit_open').length === 1, 'restore commits');
+    platform.writeFile('/docs/a.md', 'changed');
+    platform.emit('file-changed', { path: '/docs/a.md', baseline: await platform.invoke('stat_document', { path: '/docs/a.md' }) });
+    platform.resume('commit_open');
+    await starting;
+    await until(() => workbench.doc.text === 'changed', 'outside change applied');
   });
 });

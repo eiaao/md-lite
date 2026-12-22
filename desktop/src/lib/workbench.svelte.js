@@ -19,6 +19,8 @@ export class Tab {
   readerScroll = 0;
   /** The editor state while the tab is not on screen (it keeps the undo history). */
   editorState = null;
+  /** The document position at the top of the editor while the tab is not on screen. */
+  editorScroll = 0;
 
   constructor(doc, { mode = 'read', remote = false, scroll = 0 } = {}) {
     this.doc = doc;
@@ -119,6 +121,8 @@ export class Workbench {
       onReplace: (replaced) => this.view?.documentReplaced(this.tabs.find((tab) => tab.doc === replaced)),
       ...fields,
     });
+    // A file that finishes opening while the window closes is frozen with the rest.
+    if (this.frozen) doc.freeze();
     return new Tab(doc, { mode, remote: remote ?? this.prefs.values.remote, scroll });
   }
 
@@ -152,7 +156,7 @@ export class Workbench {
 
   showPasted(text) {
     const current = this.tab;
-    if (current.doc.origin === 'pasted' && !current.doc.dirty) {
+    if (current.doc.origin === 'pasted' && !current.doc.dirty && !current.doc.frozen) {
       const tab = this.makeTab({ origin: 'pasted', text });
       this.pane.tabs[this.pane.tabs.indexOf(current)] = tab;
       this.pane.selected = tab;
@@ -204,7 +208,12 @@ export class Workbench {
     if (remember) await this.invoke('add_recent_file', { path });
   }
 
-  async openPath(path, { newTab = false } = {}) {
+  /** Every open goes through one chain (see openPaths): close and quit wait for it. */
+  openPath(path, options) {
+    return this.#enqueueOpen(() => this.#openOne(path, options));
+  }
+
+  async #openOne(path, { newTab = false } = {}) {
     if (await this.invoke('is_dir', { path })) { await this.setWorkspace(path); return; }
     const existing = this.tabs.find((tab) => tab.doc.path === path);
     if (existing) { this.select(existing); return; }
@@ -231,16 +240,19 @@ export class Workbench {
     return true;
   }
 
-  async reload(tab = this.tab) {
+  /** Ctrl+R (asks when there are edits), or "use the one on disk" in a conflict (`ask: false`). */
+  async reload(tab = this.tab, { ask = true } = {}) {
     const { doc } = tab;
-    if (!doc.path) return;
-    // Frozen from the question on: an autosave must not write the edits it offers to throw away.
-    doc.freeze();
-    if (doc.dirty && !(await this.platform.confirm(t('¿Descartar tus cambios y volver a cargar el archivo?'), t('Volver a cargar'), t('Cancelar')))) {
-      doc.unfreeze();
-      return;
+    // Frozen: another close or reload has it, or the window is closing.
+    if (!doc.path || doc.frozen) return;
+    // Held from the question on: an autosave must not write the edits it offers to throw away.
+    doc.hold();
+    try {
+      if (ask && doc.dirty && !(await this.platform.confirm(t('¿Descartar tus cambios y volver a cargar el archivo?'), t('Volver a cargar'), t('Cancelar')))) return;
+      await doc.reload();
+    } finally {
+      doc.release();
     }
-    await doc.reload();
   }
 
   /** Saves a file, or asks about untitled text. Resolves to false when the user cancels. */
@@ -264,21 +276,22 @@ export class Workbench {
     if (tab.doc.frozen) return false;
     this.paneOf(tab).selected = tab;
     // From Ctrl+W on, the text is what gets saved or thrown away; nothing typed after it is lost.
-    tab.doc.freeze();
+    tab.doc.hold();
     let closed = false;
     try {
       if (!(await this.confirmDiscard(tab))) return false;
       await tab.doc.close();
       closed = true;
     } finally {
-      if (!closed) tab.doc.unfreeze();
+      if (!closed) tab.doc.release();
     }
     // Looked up again: the tab may have moved to the other pane meanwhile.
     const pane = this.paneOf(tab);
     const index = pane.tabs.indexOf(tab);
     pane.tabs.splice(index, 1);
     if (!pane.tabs.length) pane.tabs.push(this.welcomeTab());
-    pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
+    // The user may have gone to another tab while this one was saving; that choice stays.
+    if (pane.selected === tab) pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
     this.reportLayout();
     return true;
   }
@@ -399,11 +412,14 @@ export class Workbench {
     await this.platform.listen('lifecycle', this.#whenReady((event) => this.onLifecycle(event.payload)));
     await this.platform.listen('close-abort', this.#whenReady((event) => this.onLifecycle({ kind: 'close-abort', ...event.payload })));
     await this.platform.listen('open-paths', (event) => this.act(this.openPaths(event.payload.paths)));
-    await this.platform.listen('file-changed', (event) => {
+    // A change to a file whose tab is still being restored reaches it once the tab is in place.
+    await this.platform.listen('file-changed', this.#whenReady((event) => {
       const tab = this.tabs.find((item) => item.doc.path === event.payload.path);
-      if (tab) this.act(tab.doc.externalChange(event.payload.baseline));
-    });
+      return tab?.doc.externalChange(event.payload.baseline);
+    }));
     const init = await this.invoke('get_window_init', { windowLabel: this.windowLabel });
+    // The start's own paths come before anything handed over while the tabs are restored.
+    const startOpens = this.openPaths(init.pendingOpens);
     this.prefs.apply(init.prefs);
     this.recent.apply(await this.invoke('get_recent_files'));
 
@@ -436,14 +452,28 @@ export class Workbench {
     this.ready = true;
     this.reportLayout();
     this.#start();
-    await this.openPaths(init.pendingOpens);
+    await startOpens;
   }
 
-  /** Paths handed over at start, by a second instance, dropped, or kept while a quit was called off. */
+  /**
+   * Paths handed over at start, by a second instance, dropped, or kept while a quit was called
+   * off. One that cannot be opened is reported and the others still open.
+   */
   openPaths(paths) {
-    const run = this.#opens.then(() => this.#started).then(async () => {
-      for (const path of paths) await this.openPath(path);
+    return this.#enqueueOpen(async () => {
+      for (const path of paths) {
+        try {
+          await this.#openOne(path);
+        } catch (error) {
+          this.notify(openError(path, error));
+        }
+      }
     });
+  }
+
+  /** Opens run one after another, once the tabs are restored. */
+  #enqueueOpen(op) {
+    const run = this.#opens.then(() => this.#started).then(op);
     // The chain only orders opens; each caller still receives its own failure through `run`.
     this.#opens = run.catch(() => {});
     return run;
@@ -454,13 +484,11 @@ export class Workbench {
   freeze() {
     this.frozen = true;
     for (const tab of this.tabs) tab.doc.freeze();
-    this.view?.setLocked(true);
   }
 
   unfreeze() {
     this.frozen = false;
     for (const tab of this.tabs) tab.doc.unfreeze();
-    this.view?.setLocked(false);
   }
 
   async #idle() {

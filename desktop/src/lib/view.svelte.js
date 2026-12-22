@@ -43,7 +43,6 @@ export class PaneView {
         if (owner === this.shown?.doc && !this.#loading) this.scheduleRender();
       },
     });
-    this.editor.setLocked(this.wb.frozen);
     let tracking = false;
     const onScroll = () => {
       if (tracking) return;
@@ -60,13 +59,14 @@ export class PaneView {
     let syncing = false;
     this.editor.view.scrollDOM.addEventListener('scroll', () => {
       onScroll();
+      // Kept as it happens: by the time another tab is shown the editor may already be hidden.
+      // Hiding the editor also scrolls it to the top; that is not the user's position.
+      if (this.shown && !this.#loading && this.editor.view.scrollDOM.clientHeight) this.shown.editorScroll = this.editor.topPosition();
       if (this.shown?.mode !== 'split' || syncing) return;
       syncing = true;
       requestAnimationFrame(() => { syncing = false; this.scrollReaderToLine(this.editor.topLine()); });
     }, { passive: true });
   }
-
-  setLocked(value) { this.editor?.setLocked(value); }
 
   stateOf(tab) { return tab === this.shown ? this.editor.state : tab.editorState; }
 
@@ -84,6 +84,9 @@ export class PaneView {
     this.#loading = true;
     tab.editorState ??= this.editor.createState(tab.doc.text, tab.doc);
     this.editor.restore(tab.editorState, tab.mode === 'read' ? tab.lastEditMode : tab.mode);
+    // Only a real position is put back: a pending "top" would undo the first scroll the user makes
+    // once a hidden editor shows.
+    if (tab.editorScroll) this.editor.scrollToPosition(tab.editorScroll);
     this.render({ keepScroll: false });
     this.reader.scrollTop = tab.readerScroll;
     this.#loading = false;
@@ -129,12 +132,12 @@ export class PaneView {
     for (const image of images) {
       const source = image.dataset.local;
       try {
-        const decoded = decodeURIComponent(source.split(/[?#]/)[0]);
-        let url = this.#images.get(path + '\n' + decoded);
+        // The reference as written: Rust drops ?query and #fragment and decodes %-escapes, once.
+        let url = this.#images.get(path + '\n' + source);
         if (!url) {
-          const absolute = await this.wb.invoke('resolve_asset', { docPath: path, src: decoded });
+          const absolute = await this.wb.invoke('resolve_asset', { docPath: path, src: source });
           url = this.wb.platform.assetURL(absolute);
-          if (url) this.#images.set(path + '\n' + decoded, url);
+          if (url) this.#images.set(path + '\n' + source, url);
         }
         if (url) image.src = url;
       } catch {
@@ -181,6 +184,8 @@ export class PaneView {
     if (next !== 'read') this.editor.setMode(next);
     if (next === 'read' || next === 'split') this.render();
     requestAnimationFrame(() => {
+      // Another tab came on screen within the frame: this place belongs to the one that left.
+      if (this.shown !== tab) return;
       if (next === 'read') {
         this.scrollReaderToLine(anchor);
         this.reader.focus({ preventScroll: true });
@@ -201,8 +206,10 @@ export class PaneView {
   format(action) {
     if (action === 'undo') return this.editor.undo();
     if (action === 'redo') return this.editor.redo();
-    if (this.shown.mode === 'read') this.setMode('edit');
-    requestAnimationFrame(() => this.editor.format(action));
+    const tab = this.shown;
+    if (tab.mode === 'read') this.setMode('edit');
+    // Only on the tab it was asked for (the frozen check is the editor's own, see editor.js).
+    requestAnimationFrame(() => { if (this.shown === tab) this.editor.format(action); });
   }
 
   /** A new note opens in edit mode with the caret at the end. */
@@ -273,29 +280,30 @@ export class PaneView {
    * searched itself: window.find also matches the find box, which comes first in the document.
    */
   findInReader(term, backwards = false) {
-    if (!term) return false;
+    this.clearFindHit();
+    if (!term) { this.findStatus = ''; return false; }
     const nodes = [];
     let text = '';
     const walker = document.createTreeWalker(this.article, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) { nodes.push({ node, start: text.length }); text += node.data; }
-    const haystack = text.toLowerCase();
-    const needle = term.toLowerCase();
-    const starts = [];
-    for (let i = haystack.indexOf(needle); i !== -1; i = haystack.indexOf(needle, i + 1)) starts.push(i);
-    if (!starts.length) { this.findStatus = t('Sin resultados'); return false; }
+    // Matched on the text itself, so offsets and lengths are the page's even where case folding
+    // changes a character's length (İ).
+    const pattern = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
+    const matches = [...text.matchAll(pattern)].map((match) => ({ start: match.index, end: match.index + match[0].length }));
+    if (!matches.length) { this.findStatus = t('Sin resultados'); return false; }
     const last = this.#findHit?.text === text ? this.#findHit.start : null;
-    const start = backwards
-      ? (last === null ? starts.at(-1) : starts.findLast((i) => i < last) ?? starts.at(-1))
-      : (last === null ? starts[0] : starts.find((i) => i > last) ?? starts[0]);
-    this.#findHit = { text, start };
+    const match = backwards
+      ? (last === null ? matches.at(-1) : matches.findLast((m) => m.start < last) ?? matches.at(-1))
+      : (last === null ? matches[0] : matches.find((m) => m.start > last) ?? matches[0]);
+    this.#findHit = { text, start: match.start };
     // The text node a match starts in, and the one its last character is in.
     const point = (offset, within) => {
       const { node, start: from } = nodes.findLast((item) => (within ? item.start < offset : item.start <= offset));
       return [node, offset - from];
     };
     const range = document.createRange();
-    range.setStart(...point(start, false));
-    range.setEnd(...point(start + needle.length, true));
+    range.setStart(...point(match.start, false));
+    range.setEnd(...point(match.end, true));
     // A highlight survives the focus going back to the find box; a selection would not.
     if (globalThis.CSS?.highlights) CSS.highlights.set('find', new Highlight(range));
     else { const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range); }
@@ -304,6 +312,12 @@ export class PaneView {
     if (box.top < view.top || box.bottom > view.bottom) this.reader.scrollTop += box.top - view.top - view.height / 3;
     this.findStatus = '';
     return true;
+  }
+
+  /** Takes the last hit's mark away (no result, a new search, the find bar closed). */
+  clearFindHit() {
+    if (globalThis.CSS?.highlights) CSS.highlights.delete('find');
+    else if (this.article?.contains(window.getSelection()?.anchorNode)) window.getSelection().removeAllRanges();
   }
 
   findNext(backwards = false) {

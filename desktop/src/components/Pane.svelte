@@ -20,6 +20,9 @@
   });
   // Showing another tab swaps its editor state, mode and scroll in.
   $effect(() => { const selected = pane.selected; if (mounted && selected) untrack(() => view.show(selected)); });
+  // The editor is read-only while the window or the shown document is frozen; undo and redo
+  // check this (they bypass the transaction filter in editor.js).
+  $effect(() => { const locked = wb.frozen || !!pane.selected?.doc.frozen; if (mounted) untrack(() => view.editor.setLocked(locked)); });
   // Preferences that change how the page is drawn.
   $effect(() => { void wb.prefs.values.fontSize; void view.dark; void currentLanguage(); if (mounted) untrack(() => view.render()); });
   $effect(() => { if (mounted && wb.prefs.values.remote) untrack(() => { if (view.shown && !view.shown.remote) view.showRemoteImages(); }); });
@@ -56,7 +59,7 @@
       <span>{t('El archivo cambió en el disco mientras lo editabas.')}</span>
       <span class="spacer"></span>
       <button onclick={() => wb.act(doc.overwrite())}>{t('Conservar el mío')}</button>
-      <button onclick={() => wb.act(doc.reload())}>{t('Usar el del disco')}</button>
+      <button onclick={() => wb.act(wb.reload(tab, { ask: false }))}>{t('Usar el del disco')}</button>
       <button onclick={() => wb.act(wb.saveAs(tab))}>{t('Guardar como…')}</button>
     </div>
   {/if}

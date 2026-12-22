@@ -221,7 +221,8 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     focus_window() {},
     app_version() { return '0.4.2'; },
     resolve_asset({ docPath, src }) {
-      const path = normalize(/^\//.test(src) ? src : dirname(docPath) + '/' + src);
+      const clean = decodeURIComponent(src.split(/[?#]/)[0]);
+      const path = normalize(/^\//.test(clean) ? clean : dirname(docPath) + '/' + clean);
       // As in Rust: images only.
       if (!/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path)) throw fail('not-an-image', { message: path });
       return path;

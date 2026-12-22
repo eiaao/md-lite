@@ -350,3 +350,59 @@ test.describe('G11 window', () => {
     expect(await app.docText()).toContain('Draft!');
   });
 });
+
+test.describe('code review round 3', () => {
+  test('#1 undo and redo do not change a document being reloaded', async ({ app, page }) => {
+    await app.open('/docs/a.md', 'alpha');
+    await page.keyboard.press(`${mod}+3`);
+    await page.locator('.cm-content').click();
+    await page.keyboard.press(`${mod}+End`);
+    await page.keyboard.type(' typed');
+    await page.evaluate(() => {
+      window.mdlite.platform.hold('read_document');
+      window.mdlite.workbench.reload(window.mdlite.workbench.tab, { ask: false });
+    });
+    await page.keyboard.press(`${mod}+z`);
+    await page.locator('#formatbar [data-format="undo"]').click({ force: true });
+    expect(await app.editorText()).toBe('alpha typed');
+    await page.evaluate(() => window.mdlite.platform.resume('read_document'));
+    await expect.poll(() => app.editorText()).toBe('alpha');
+  });
+
+  test('#20 an image reference with %-escapes is decoded once', async ({ app, page }) => {
+    await page.evaluate(() => window.mdlite.platform.writeFile('/docs/photo#1.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }));
+    await app.open('/docs/pics.md', '![p](photo%231.png)\n');
+    await expect(page.locator('#doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/gif/);
+  });
+
+  test('#21 each tab keeps its editor scroll position', async ({ app, page }) => {
+    await app.open('/docs/long.md', Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n'));
+    await page.keyboard.press(`${mod}+3`);
+    // Leaving reading mode scrolls the editor to the reading place one frame later; then move on.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.evaluate(() => {
+      const { view } = window.mdlite.view.editor;
+      view.dispatch({ selection: { anchor: view.state.doc.line(300).from }, scrollIntoView: true });
+    });
+    await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.editorScroll)).toBeGreaterThan(1000);
+    await app.open('/docs/short.md', 'short', { newTab: true });
+    await page.keyboard.press(`${mod}+3`);
+    await page.keyboard.press(`${mod}+PageUp`);
+    await expect(page.locator('#doc-title')).toHaveText('long');
+    await expect.poll(() => page.evaluate(() => window.mdlite.view.editor.view.scrollDOM.scrollTop)).toBeGreaterThan(1900);
+  });
+
+  test('#22 #23 reading find marks the right letters, and an unfound word clears the old mark', async ({ app, page }) => {
+    await app.open('/docs/unicode.md', 'İABC and ABC\n');
+    await page.keyboard.press(`${mod}+f`);
+    await page.keyboard.type('abc');
+    await page.keyboard.press('Enter');
+    const marked = () => page.evaluate(() => [...(CSS.highlights.get('find') ?? [])][0]?.toString() ?? null);
+    await expect.poll(marked).toBe('ABC');
+    expect(await page.evaluate(() => [...CSS.highlights.get('find')][0].startOffset)).toBe(1);
+    await page.locator('#find-input').fill('nothing here');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#find-status')).toHaveText('No results');
+    expect(await page.evaluate(() => CSS.highlights.has('find'))).toBe(false);
+  });
+});

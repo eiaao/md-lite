@@ -411,6 +411,10 @@ export function createEditor(parent, { onChange }) {
       view.dispatch({ effects: lockSlot.reconfigure(lockExtension(locked)) });
     },
     focus() { view.focus(); },
+    /** The document position at the top of the editor's viewport (kept per tab). */
+    topPosition() { return view.lineBlockAtHeight(view.scrollDOM.scrollTop - view.documentPadding.top).from; },
+    /** Scrolls so `position` is at the top, once CodeMirror has laid the text out. */
+    scrollToPosition(position) { view.dispatch({ effects: EditorView.scrollIntoView(Math.min(position, view.state.doc.length), { y: 'start' }) }); },
     format(action) { formatActions[action]?.(view); view.focus(); },
     undo() { undo(view); },
     redo() { redo(view); },

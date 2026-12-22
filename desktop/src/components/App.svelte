@@ -133,7 +133,8 @@
     const mod = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
     if (event.key === 'F5' || (mod && event.shiftKey && key === 'r')) { event.preventDefault(); event.stopPropagation(); return; }
-    if (!wb.ready || wb.frozen) { event.preventDefault(); event.stopPropagation(); }
+    // A tab being closed or reloaded waits for that too: no Save As, paste or close on it meanwhile.
+    if (!wb.ready || wb.frozen || wb.doc?.frozen) { event.preventDefault(); event.stopPropagation(); }
   }
 
   function keydown(event) {

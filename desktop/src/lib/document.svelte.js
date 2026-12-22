@@ -14,7 +14,10 @@ export class Document {
   version = $state(0);
   savedVersion = $state(0);
   conflict = $state(null);
-  frozen = $state(false);
+  /** The window is closing or quitting. */
+  windowFrozen = $state(false);
+  /** One operation deciding this document's text holds it: closing its tab, reloading it. */
+  held = $state(false);
   saving = $state(false);
   savedAt = $state(null);
   /** The file this untitled copy was recovered from. */
@@ -59,6 +62,13 @@ export class Document {
   }
 
   get dirty() { return this.version !== this.savedVersion; }
+
+  /**
+   * The text is fixed while something decides its fate. The editor drops text changes to a frozen
+   * document and is read-only on it (editor.js, Pane.svelte), and saves already queued are void:
+   * whoever froze it saves what has to be saved.
+   */
+  get frozen() { return this.windowFrozen || this.held; }
 
   #invoke(cmd, args) { return this.#platform.invoke(cmd, args); }
 
@@ -167,8 +177,10 @@ export class Document {
     return this.queue(() => this.#write(null));
   }
 
-  saveAs(path) {
+  async saveAs(path) {
     clearTimeout(this.#autosaveTimer);
+    // What the user agreed to replace is what is there now, not what is there after the queue.
+    const expected = (await this.#invoke('stat_document', { path })) ?? 'absent';
     return this.queue(async () => {
       if (this.path && this.dirty) {
         // A crash during the write must not put this text back over the old file.
@@ -177,7 +189,6 @@ export class Document {
         this.recoveryVersion = record.version;
         this.#hasRecord = true;
       }
-      const expected = (await this.#invoke('stat_document', { path })) ?? 'absent';
       const { version, text } = this;
       const { key, baseline } = await this.#invoke('save_as', {
         fromKey: this.key, path, windowLabel: this.#windowLabel, tabId: this.tabId, text, lineEnding: this.lineEnding, expected,
@@ -211,13 +222,13 @@ export class Document {
     this.#onReplace(this);
   }
 
-  /** Throws away unsaved edits and reads the file again. The text is fixed until the file is back. */
+  /** Throws away unsaved edits and reads the file again; saves still waiting are dropped. Workbench.reload holds the document. */
   reload() {
-    this.freeze();
+    this.#stopSaves();
     return this.queue(async () => {
       this.#replace(await this.#invoke('read_document', { path: this.path }));
       await this.#forgetRecovery(this.version);
-    }).finally(() => this.unfreeze());
+    });
   }
 
   /** The file changed on disk. A clean document follows it; a dirty one finds out when it saves. */
@@ -254,12 +265,14 @@ export class Document {
     return this.queue(async () => {
       if (!this.dirty) return true;
       if (this.path) return (await this.#write(this.baseline)) === 'saved';
+      // From here the text lives in Recovered: no recovery write may bring the draft back as well.
+      this.#clearRecoveryTimers();
       const version = this.version;
       await this.#invoke('preserve_draft', { docId: this.docId, suggestedName, text: this.text });
+      this.savedVersion = version;
       if (this.recoveryVersion !== null) await this.#invoke('delete_recovery', { docId: this.docId, version });
       this.recoveryVersion = null;
       this.#hasRecord = false;
-      this.#clearRecoveryTimers();
       return true;
     });
   }
@@ -270,10 +283,11 @@ export class Document {
     this.#clearRecoveryTimers();
     this.saveGeneration++;
     return this.queue(async () => {
-      if (this.key) await this.#invoke('release', { key: this.key, windowLabel: this.#windowLabel, tabId: this.tabId });
-      if (this.path) await this.#invoke('unwatch', { path: this.path, windowLabel: this.#windowLabel });
+      // The step that can fail on its own goes first, so a failure leaves the tab fully open.
       if (this.recoveryVersion !== null) await this.#invoke('delete_recovery', { docId: this.docId, version: this.version });
       this.recoveryVersion = null;
+      if (this.path) await this.#invoke('unwatch', { path: this.path, windowLabel: this.#windowLabel });
+      if (this.key) await this.#invoke('release', { key: this.key, windowLabel: this.#windowLabel, tabId: this.tabId });
     });
   }
 
@@ -289,19 +303,16 @@ export class Document {
     if (this.path && this.dirty && !this.conflict && !this.frozen) this.#scheduleAutosave();
   }
 
-  /**
-   * The text is fixed while something decides its fate: closing the window or the tab, quitting,
-   * "discard and reload". The editor drops text changes to a frozen document (editor.js), and
-   * saves already queued are void: whoever froze it saves what has to be saved.
-   */
-  freeze() {
-    this.frozen = true;
+  #stopSaves() {
     this.saveGeneration++;
     clearTimeout(this.#autosaveTimer);
   }
 
-  unfreeze() {
-    this.frozen = false;
-    this.#resumeAutosave();
-  }
+  freeze() { this.windowFrozen = true; this.#stopSaves(); }
+
+  unfreeze() { this.windowFrozen = false; this.#resumeAutosave(); }
+
+  hold() { this.held = true; this.#stopSaves(); }
+
+  release() { this.held = false; this.#resumeAutosave(); }
 }
