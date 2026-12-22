@@ -9,7 +9,7 @@
   const groups = [
     ['theme', 'Apariencia', [['system', 'Sistema'], ['light', 'Claro'], ['dark', 'Oscuro']]],
     ['width', 'Ancho del texto', [['narrow', 'Estrecho'], ['normal', 'Normal'], ['wide', 'Ancho'], ['full', 'Completo']]],
-    ['language', 'Idioma', [['system', 'Sistema'], ['en', 'English', true], ['es', 'Español', true]]],
+    ['language', 'Idioma', [['system', 'Sistema'], ['zh-Hans', '简体中文', true], ['en', 'English', true], ['es', 'Español', true]]],
   ];
 </script>
 

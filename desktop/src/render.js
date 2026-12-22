@@ -77,10 +77,15 @@ md.core.ruler.after('block', 'outline_only', (state) => {
 // Source line numbers on every block, used for scroll sync and task toggles.
 md.core.ruler.push('source_lines', (state) => {
   const counts = new Map();
+  const lines = state.src.split('\n');
   for (let i = 0; i < state.tokens.length; i++) {
     const token = state.tokens[i];
     if (token.map && token.nesting >= 0 && token.level === 0 || token.map && ['list_item_open', 'heading_open', 'fence', 'code_block', 'blockquote_open', 'paragraph_open'].includes(token.type)) {
-      token.attrSet('data-line', String(token.map[0]));
+      let [start, end] = token.map;
+      // A list item's map takes in the blank lines after it.
+      while (end > start + 1 && !lines[end - 1]?.trim()) end--;
+      token.attrSet('data-line', String(start));
+      token.attrSet('data-end', String(end));
     }
     if (token.type === 'heading_open') {
       const title = state.tokens[i + 1]?.children?.filter((c) => c.type === 'text' || c.type === 'code_inline').map((c) => c.content).join('') ?? '';
@@ -107,7 +112,7 @@ function frontMatter(source) {
   const match = /^---\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)\r?\n/.exec(source);
   if (!match) return null;
   const lines = match[0].split('\n').length - 1;
-  return { yaml: match[1], masked: '\n'.repeat(lines) + source.slice(match[0].length) };
+  return { yaml: match[1], lines, masked: '\n'.repeat(lines) + source.slice(match[0].length) };
 }
 
 function codeBox(text, language, label) {
@@ -174,11 +179,12 @@ export function outlineOf(source, options) {
 export function renderMarkdown(source, { allowRemote = false, outlineOnly = false } = {}) {
   let text = source;
   let yaml = null;
+  let yamlLines = 0;
   const front = frontMatter(source);
-  if (front) { text = front.masked; yaml = front.yaml; }
+  if (front) { text = front.masked; yaml = front.yaml; yamlLines = front.lines; }
   let html = md.render(text, { outlineOnly });
   if (yaml !== null) {
-    html = `<pre data-line="0"><code class="language-yaml" data-label="front matter">${md.utils.escapeHtml(yaml)}</code></pre>` + html;
+    html = `<pre data-line="0" data-end="${yamlLines}"><code class="language-yaml" data-label="front matter">${md.utils.escapeHtml(yaml)}</code></pre>` + html;
   }
   const fragment = DOMPurify.sanitize(html, {
     ADD_ATTR: ['data-line', 'align', 'data-label'],
@@ -231,18 +237,19 @@ export function renderMarkdown(source, { allowRemote = false, outlineOnly = fals
   for (const code of fragment.querySelectorAll('pre > code')) {
     const pre = code.parentElement;
     const language = (/language-([\w#+-]+)/.exec(code.className)?.[1] ?? '').toLowerCase();
-    const line = code.dataset.line ?? pre.dataset.line;
+    // A fence has its attributes on the code, an indented block on the pre.
+    const { line, end } = code.dataset.line ? code.dataset : pre.dataset;
     if (language === 'mermaid') {
       const diagram = document.createElement('div');
       diagram.className = 'diagram pending';
       diagram.dataset.source = code.textContent;
-      if (line) diagram.dataset.line = line;
+      if (line) Object.assign(diagram.dataset, { line, end });
       diagram.innerHTML = `<pre><code>${md.utils.escapeHtml(code.textContent)}</code></pre><span class="diagram-note">mermaid · ${t('dibujando…')}</span>`;
       pre.replaceWith(diagram);
       continue;
     }
     const box = codeBox(code.textContent, language, code.dataset.label || language);
-    if (line) box.dataset.line = line;
+    if (line) Object.assign(box.dataset, { line, end });
     pre.replaceWith(box);
   }
 

@@ -2,34 +2,42 @@
   import { getContext } from 'svelte';
   import { t } from '../i18n.svelte.js';
   import Icon from './Icon.svelte';
+  import PopMenu from './PopMenu.svelte';
   import WorkspaceTree from './WorkspaceTree.svelte';
-  import Outline from './Outline.svelte';
   import Recent from './Recent.svelte';
+  import { folderTitle } from '../lib/folder.svelte.js';
   let { actions } = $props();
   const wb = getContext('wb');
-  let scroller = $state();
+  const folders = $derived(wb.recent.folders);
 </script>
 
+{#snippet action(id, icon, label, keys, run)}
+  <button {id} class="icon-button" title="{label} · {keys}" aria-label={label} onclick={run}><Icon name={icon} /></button>
+{/snippet}
+
 <aside id="sidebar">
-  <div class="brand">
-    <div class="brand-mark"><Icon name="book" /></div>
-    <div>
-      <div class="brand-name">MD Lite</div>
-      <div class="brand-tag">{t('Un pequeño espacio para leer, escribir, programar')}</div>
-    </div>
+  <div class="sidebar-head">
+    <span class="brand-mark"><Icon name="book" size={13} /></span><span class="brand-name">MD Lite</span>
+    <span class="spacer"></span>
+    {@render action('open-button', 'folder', t('Abrir documento'), 'Ctrl+O', actions.openDialog)}
+    <PopMenu id="open-more" icon="down" size={11} label={t('Más formas de abrir')}>
+      <button role="menuitem" onclick={actions.openDialog}><span>{t('Archivo de este equipo…')}</span><kbd>Ctrl+O</kbd></button>
+      <button role="menuitem" onclick={actions.openFolder}><span>{t('Carpeta de trabajo…')}</span><kbd>Ctrl+Shift+O</kbd></button>
+      {#if folders.length}
+        <hr>
+        <div class="menu-label">{t('Carpetas recientes')}</div>
+        {#each folders as path (path)}
+          <button role="menuitem" class="recent-folder" title="{path}\n{t('Ctrl+clic: en una ventana nueva')}" onclick={(event) => actions.openRecentFolder(event, path)}><span>{folderTitle(path, folders)}</span></button>
+        {/each}
+        <hr>
+        <button role="menuitem" onclick={() => wb.act(wb.invoke('clear_recent_folders'))}><span>{t('Vaciar la lista de carpetas recientes')}</span></button>
+      {/if}
+    </PopMenu>
+    {@render action('new-button', 'note', t('Nueva nota'), 'Ctrl+N', actions.newNote)}
+    {@render action('paste-button', 'clipboard', t('Pegar'), 'Ctrl+Shift+V', actions.openPaste)}
+    {@render action('sidebar-settings', 'gear', t('Ajustes'), 'Ctrl+,', actions.openSettings)}
   </div>
-  <button class="primary-action" id="open-button" onclick={actions.openDialog}><Icon name="plus" /><span>{t('Abrir documento')}</span><kbd>Ctrl+O</kbd></button>
-  <div class="actions">
-    <button id="new-button" title="{t('Nueva nota')} · Ctrl+N" onclick={actions.newNote}><Icon name="note" /><span>{t('Nueva nota')}</span></button>
-    <button id="paste-button" title="{t('Pegar Markdown')} · Ctrl+Shift+V" onclick={actions.openPaste}><Icon name="clipboard" /><span>{t('Pegar')}</span></button>
-  </div>
-  <nav class="sidebar-scroll" bind:this={scroller}>
-    <WorkspaceTree openFolder={actions.openFolder} />
-    <Outline {scroller} />
-    <Recent />
-  </nav>
-  <div class="sidebar-foot">
-    <span class="live-dot"></span><span>{t('Lectura local')}</span>
-    <button id="sidebar-settings" class="link-button" title="{t('Preferencias')} · Ctrl+," onclick={actions.openSettings}><Icon name="gear" /><span>{t('Ajustes')}</span></button>
-  </div>
+  <!-- One per folder: the search and the open folders belong to it. -->
+  {#key wb.folder}<WorkspaceTree openFolder={actions.openFolder} />{/key}
+  <Recent />
 </aside>

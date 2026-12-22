@@ -27,6 +27,8 @@ export class Document {
   recoveredFrom = $state(null);
   key = null;
   lineEnding = 'lf';
+  /** The part of a long log `text` is (`{ start, end }` in bytes); null when it is the whole file. */
+  tail = null;
   baseline = null;
   /** Version in the recovery record on disk; null when there is none. */
   recoveryVersion = null;
@@ -39,6 +41,7 @@ export class Document {
   #windowLabel;
   #notify;
   #onReplace;
+  #onSaved;
   #chain = Promise.resolve();
   #autosaveTimer = null;
   #recoveryIdle = null;
@@ -49,12 +52,13 @@ export class Document {
   /** The newest change on disk not looked at yet; undefined when there is none. */
   #pendingChange;
 
-  constructor({ platform, windowLabel, notify, onReplace, docId = crypto.randomUUID(), tabId = crypto.randomUUID(),
-    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', version = 0, dirty = false, recoveredFrom = null, moved = null }) {
+  constructor({ platform, windowLabel, notify, onReplace, onSaved = () => {}, docId = crypto.randomUUID(), tabId = crypto.randomUUID(),
+    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', tail = null, version = 0, dirty = false, recoveredFrom = null, moved = null }) {
     this.#platform = platform;
     this.#windowLabel = windowLabel;
     this.#notify = notify;
     this.#onReplace = onReplace;
+    this.#onSaved = onSaved;
     this.docId = docId;
     this.tabId = tabId;
     this.origin = origin;
@@ -64,6 +68,7 @@ export class Document {
     this.key = key;
     this.baseline = baseline;
     this.lineEnding = lineEnding;
+    this.tail = tail;
     this.version = version;
     this.recoveredFrom = recoveredFrom;
     // A restored draft is unsaved, and its recovery record is still on disk.
@@ -164,6 +169,7 @@ export class Document {
       this.conflict = null;
       this.missing = false;
       this.savedAt = Date.now();
+      this.#onSaved();
       // Typed while "keep mine" was writing: the conflict held those edits' autosave back.
       this.#resumeAutosave();
     } catch (error) {
@@ -225,6 +231,7 @@ export class Document {
       this.conflict = null;
       this.missing = false;
       this.savedAt = Date.now();
+      this.#onSaved();
       // Typed while the file was being created: those edits now have a file to go to.
       this.#resumeAutosave();
       if (previous && previous !== path) await this.#invoke('unwatch', { path: previous, windowLabel: this.#windowLabel });
@@ -235,7 +242,8 @@ export class Document {
     });
   }
 
-  #replace({ text, lineEnding, baseline }) {
+  #replace({ text, lineEnding, baseline, tail }) {
+    this.tail = tail;
     this.text = text;
     this.kind = kindOf(this.path, text);
     this.version++;
@@ -332,8 +340,8 @@ export class Document {
    */
   moveTo(send) {
     return this.queue(async () => {
-      const { docId, tabId, text, version, savedVersion, origin, kind, path, key, lineEnding, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion } = this;
-      await send({ docId, tabId, text, moved: { version, savedVersion, origin, kind, path, key, lineEnding, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion } });
+      const { docId, tabId, text, version, savedVersion, origin, kind, path, key, lineEnding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion } = this;
+      await send({ docId, tabId, text, moved: { version, savedVersion, origin, kind, path, key, lineEnding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion } });
       this.#movedAway = true;
       this.#stopSaves();
       this.#clearRecoveryTimers();

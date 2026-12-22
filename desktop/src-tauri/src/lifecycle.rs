@@ -5,6 +5,7 @@
 
 use crate::error::{AppError, AppResult};
 use crate::session::{SessionData, Snapshot};
+use crate::store::same_folder;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -149,6 +150,12 @@ impl<S: SessionSink> Coordinator<S> {
         }
         self.dirty = true;
         vec![Effect::ScheduleSessionWrite]
+    }
+
+    /// The window that shows this working folder.
+    pub fn folder_window(&self, path: &str) -> Option<String> {
+        let shows = |s: &Snapshot| s.rest.get("workspace").and_then(|w| w.as_str()).is_some_and(|w| same_folder(w, path));
+        self.session.windows.iter().find(|w| self.windows.contains(&w.label) && shows(&w.snapshot)).map(|w| w.label.clone())
     }
 
     /// The debounced write. Pending opens not yet handed to a window go with it.

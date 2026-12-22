@@ -311,12 +311,11 @@ describe('close window and quit', () => {
     expect(platform.session().snapshot.panes[0].selected).toBe(file.tabId);
   });
 
-  it('D10 cancel answers cancelled and puts the window back', async () => {
+  it('D10 cancel answers cancelled, and the tab that stopped it stays in front', async () => {
     const { platform, workbench } = await setup();
     const draft = workbench.newNote();
     draft.doc.edited('draft');
     workbench.newTab();
-    const selected = workbench.tab;
     platform.ask3 = vi.fn(async () => 'cancel');
     await platform.invoke('request_quit');
     await until(() => platform.state.replies.length === 1, 'reply');
@@ -324,7 +323,7 @@ describe('close window and quit', () => {
     expect(platform.state.replies[0]).toMatchObject({ ok: false });
     expect(platform.state.quit).toBe(false);
     expect(workbench.frozen).toBe(false);
-    expect(workbench.tab).toBe(selected);
+    expect(workbench.tab).toBe(draft);
     expect(draft.doc.dirty).toBe(true);
   });
 });

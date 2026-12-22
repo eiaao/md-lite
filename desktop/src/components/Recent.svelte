@@ -5,7 +5,8 @@
   import { iconOf, kindOfName } from '../lib/fileTypes.js';
   import { startDrag } from '../lib/drag.js';
   const wb = getContext('wb');
-  const list = $derived(wb.recent.files.slice(0, 5));
+  const list = $derived(wb.recent.files);
+  const open = $derived(wb.prefs.values.recentOpen);
   // A name shared by two recent files also shows its folder.
   const rows = $derived(list.map((path, i, all) => {
     const parts = path.split(/[\\/]/);
@@ -15,14 +16,20 @@
   }));
 </script>
 
-<div id="recent-block" hidden={!list.length}>
-  <div class="section-label with-icon"><Icon name="clock" /><span>{t('RECIENTES')}</span></div>
-  <div id="recent">
-    {#each rows as row (row.path)}
-      <button class="recent-row" title={row.path} onpointerdown={(event) => startDrag(event, wb, { path: row.path, title: row.name })} onclick={() => wb.act(wb.openPath(row.path))}>
-        <Icon name={iconOf(kindOfName(row.path) ?? 'text')} size={13} /><span class="name">{row.name}</span>
-        {#if row.folder !== null}<span class="folder">{row.folder}</span>{/if}
-      </button>
-    {/each}
+{#if list.length}
+  <div id="recent-block">
+    <button class="disclosure" aria-expanded={open} title={t(open ? 'Expandido' : 'Contraído')} onclick={() => wb.act(wb.prefs.update({ recentOpen: !open }))}>
+      <span class="chevron" class:closed={!open}><Icon name="chevron" size={10} /></span><Icon name="clock" size={13} /><span class="name">{t('RECIENTES')}</span><span class="count">{list.length}</span>
+    </button>
+    {#if open}
+      <div id="recent">
+        {#each rows as row (row.path)}
+          <button class="recent-row" title={row.path} onpointerdown={(event) => startDrag(event, wb, { path: row.path, title: row.name })} onclick={() => wb.act(wb.openPath(row.path))}>
+            <Icon name={iconOf(kindOfName(row.path) ?? 'text')} size={13} /><span class="name">{row.name}</span>
+            {#if row.folder !== null}<span class="folder">{row.folder}</span>{/if}
+          </button>
+        {/each}
+      </div>
+    {/if}
   </div>
-</div>
+{/if}

@@ -2,14 +2,17 @@
 //! Each change is an operation on the current value, so windows never overwrite each other.
 
 use crate::disk::atomic_replace;
+use crate::session::Snapshot;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const RECENT_LIMIT: usize = 12; // AppPreferences.addRecent
+const RECENT_FOLDERS: usize = 10;
 const POSITION_LIMIT: usize = 500;
 
 /// Reads a JSON file; a missing file is the default value. A file that does not parse is moved
@@ -46,6 +49,14 @@ pub struct Prefs {
 pub struct Recent {
     pub rev: u64,
     pub files: Vec<String>,
+    /// Working folders, newest first.
+    #[serde(default)]
+    pub folders: Vec<String>,
+}
+
+/// The same folder may be spelled with another case where names ignore it.
+pub fn same_folder(a: &str, b: &str) -> bool {
+    if cfg!(windows) { a.to_lowercase() == b.to_lowercase() } else { a == b }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -56,6 +67,8 @@ pub struct SharedStore {
     prefs: Mutex<Prefs>,
     recent: Mutex<Recent>,
     positions: Mutex<Positions>,
+    /// The tabs each recent folder had when a window last left it.
+    folder_tabs: Mutex<HashMap<String, Snapshot>>,
 }
 
 impl SharedStore {
@@ -65,6 +78,7 @@ impl SharedStore {
             prefs: Mutex::new(load_json(&dir.join("prefs.json"))?),
             recent: Mutex::new(load_json(&dir.join("recent.json"))?),
             positions: Mutex::new(load_json(&dir.join("positions.json"))?),
+            folder_tabs: Mutex::new(load_json(&dir.join("folders.json"))?),
         })
     }
 
@@ -93,16 +107,63 @@ impl SharedStore {
         self.recent.lock().expect("recent").clone()
     }
 
-    pub fn add_recent(&self, path: &str) -> io::Result<Recent> {
+    fn update_recent(&self, change: impl FnOnce(&mut Recent)) -> io::Result<Recent> {
         let mut recent = self.recent.lock().expect("recent");
         let mut next = recent.clone();
-        next.files.retain(|p| p != path);
-        next.files.insert(0, path.to_string());
-        next.files.truncate(RECENT_LIMIT);
+        change(&mut next);
         next.rev += 1;
         save_json(&self.dir.join("recent.json"), &next)?;
         *recent = next.clone();
         Ok(next)
+    }
+
+    pub fn add_recent(&self, path: &str) -> io::Result<Recent> {
+        self.update_recent(|recent| {
+            recent.files.retain(|p| p != path);
+            recent.files.insert(0, path.to_string());
+            recent.files.truncate(RECENT_LIMIT);
+        })
+    }
+
+    pub fn add_recent_folder(&self, path: &str) -> io::Result<Recent> {
+        self.update_recent(|recent| {
+            recent.folders.retain(|p| !same_folder(p, path));
+            recent.folders.insert(0, path.to_string());
+            recent.folders.truncate(RECENT_FOLDERS);
+        })
+    }
+
+    pub fn remove_recent_folder(&self, path: &str) -> io::Result<Recent> {
+        self.update_recent(|recent| recent.folders.retain(|p| !same_folder(p, path)))
+    }
+
+    pub fn clear_recent_folders(&self) -> io::Result<Recent> {
+        self.update_recent(|recent| recent.folders.clear())
+    }
+
+    fn is_recent_folder(&self, path: &str) -> bool {
+        self.recent.lock().expect("recent").folders.iter().any(|p| same_folder(p, path))
+    }
+
+    /// Keeps the tabs of a folder a window is leaving, and forgets folders that left the recent list.
+    pub fn remember_folder_tabs(&self, path: &str, tabs: Snapshot) -> io::Result<()> {
+        let mut stored = self.folder_tabs.lock().expect("folder tabs");
+        let mut next = stored.clone();
+        next.retain(|p, _| !same_folder(p, path) && self.is_recent_folder(p));
+        if self.is_recent_folder(path) {
+            next.insert(path.to_string(), tabs);
+        }
+        save_json(&self.dir.join("folders.json"), &next)?;
+        *stored = next;
+        Ok(())
+    }
+
+    /// Only a folder in the recent list answers: one removed from it opens clean next time.
+    pub fn folder_tabs(&self, path: &str) -> Option<Snapshot> {
+        if !self.is_recent_folder(path) {
+            return None;
+        }
+        self.folder_tabs.lock().expect("folder tabs").iter().find(|(p, _)| same_folder(p, path)).map(|(_, tabs)| tabs.clone())
     }
 
     pub fn remember_position(&self, path: &str, offset: f64) -> io::Result<()> {
@@ -165,6 +226,36 @@ mod tests {
         assert_eq!(recent.files.iter().filter(|f| *f == "/f5.md").count(), 1);
         store.remember_position("/f5.md", 120.0).unwrap();
         assert_eq!(SharedStore::open(dir.path()).unwrap().position("/f5.md"), Some(120.0));
+    }
+
+    #[test]
+    fn recent_folders_are_newest_first_and_answer_with_their_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        // Written before folders were kept.
+        std::fs::write(dir.path().join("recent.json"), r#"{ "rev": 3, "files": ["/a.md"] }"#).unwrap();
+        let store = SharedStore::open(dir.path()).unwrap();
+        for i in 0..12 {
+            store.add_recent_folder(&format!("/f{i}")).unwrap();
+        }
+        let recent = store.add_recent_folder("/f5").unwrap();
+        assert_eq!((recent.files.len(), recent.folders.len()), (1, 10));
+        assert_eq!(recent.folders[..3], ["/f5", "/f11", "/f10"]);
+
+        let tabs = crate::session::tests::snapshot(&[("t1", Some("/f5/a.md"))]);
+        for folder in ["/f5", "/f11", "/elsewhere"] {
+            store.remember_folder_tabs(folder, tabs.clone()).unwrap();
+        }
+        let store = SharedStore::open(dir.path()).unwrap();
+        assert_eq!(store.folder_tabs("/f5"), Some(tabs.clone()));
+        assert_eq!(store.folder_tabs("/elsewhere"), None);
+        store.remove_recent_folder("/f5").unwrap();
+        assert_eq!(store.folder_tabs("/f5"), None);
+        // Forgotten for good at the next change, also if the folder comes back to the list.
+        store.remember_folder_tabs("/f11", tabs.clone()).unwrap();
+        store.add_recent_folder("/f5").unwrap();
+        assert_eq!(store.folder_tabs("/f5"), None);
+        assert!(store.clear_recent_folders().unwrap().folders.is_empty());
+        assert_eq!(store.folder_tabs("/f11"), None);
     }
 
     #[test]

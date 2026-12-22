@@ -4,6 +4,7 @@
 import { createEditor, serializeState } from '../editor.js';
 import { outlineOf, renderFile, renderMarkdown, renderDiagrams } from '../render.js';
 import { allowedMode } from './fileTypes.js';
+import { blockMarks } from './lineChanges.svelte.js';
 import { t } from '../i18n.svelte.js';
 
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -31,6 +32,8 @@ export class PaneView {
   #renderTimer;
   #loading = false;
   #images = new Map();
+  /** The version of the text the page shows. */
+  #renderedVersion = -1;
 
   constructor(workbench) {
     this.wb = workbench;
@@ -41,9 +44,13 @@ export class PaneView {
   get tab() { return this.shown; }
 
   /** Called once the pane's elements exist. */
-  mount({ editorHost, reader, article }) {
+  mount({ editorHost, reader, article, marks }) {
     this.reader = reader;
     this.article = article;
+    this.marksLayer = marks;
+    // Images, diagrams, folds and the pane's width move the blocks the marks belong to.
+    this.resized = new ResizeObserver(() => this.#markPage());
+    this.resized.observe(article);
     this.editor = createEditor(editorHost, {
       onChange: (owner, update) => {
         if (!owner) return;
@@ -88,6 +95,7 @@ export class PaneView {
   unmount() {
     this.leave();
     this.clearFindHit();
+    this.resized.disconnect();
     this.editor.destroy();
   }
 
@@ -185,6 +193,7 @@ export class PaneView {
     this.editor.restore(tab.editorState, tab.mode === 'read' ? tab.lastEditMode : tab.mode);
     this.#loading = false;
     this.render();
+    this.wb.act(tab.lines.catchUp());
   }
 
   // ---------------------------------------------------------------- rendering
@@ -202,12 +211,80 @@ export class PaneView {
     const { fragment, outline, blocked } = tab.doc.kind === 'markdown'
       ? renderMarkdown(tab.doc.text, { allowRemote: tab.remote }) : renderFile(tab.doc.text, tab.doc.kind);
     this.article.replaceChildren(fragment);
+    this.#renderedVersion = tab.doc.version;
     tab.outline = outline;
     tab.blocked = blocked;
     if (this.#follows(tab)) this.reader.scrollTop = this.reader.scrollHeight;
     else if (keepScroll) this.reader.scrollTop = scroll;
     this.resolveImages();
     renderDiagrams(this.article, this.dark);
+    this.#markPage();
+  }
+
+  // ---------------------------------------------------------------- Git line marks
+
+  get #lineChanges() { return this.wb.prefs.values.lineChanges ? this.shown?.lines.result : null; }
+
+  /** New marks, or none. Each side takes them only while it shows the text they were made from; until then it keeps its own. */
+  markLines() {
+    const { doc } = this.shown;
+    const result = this.#lineChanges;
+    // A log is never in the editor.
+    if (!doc.readOnly && (!result || result.version === doc.version)) this.editor.setLineMarks(result?.changes ?? []);
+    if (!result || result.version === this.#renderedVersion) this.#markPage();
+  }
+
+  /** Draws the marks beside the page: Markdown by block, plain text and logs by line; code and tables are laid out anew for reading. */
+  #markPage() {
+    const changes = this.#lineChanges?.changes ?? [];
+    const kind = this.shown?.doc.kind;
+    const places = !changes.length || !this.article.clientHeight ? [] : kind === 'markdown' ? this.#blockPlaces(changes) : kind === 'text' || kind === 'log' ? this.#linePlaces(changes) : [];
+    const origin = this.marksLayer.getBoundingClientRect();
+    const { left } = this.article.getBoundingClientRect();
+    const x = left + parseFloat(getComputedStyle(this.article).paddingLeft) - 9 - origin.left;
+    this.marksLayer.replaceChildren(...places.map(({ kind, top, bottom }) => {
+      const mark = document.createElement('div');
+      mark.className = `git-mark git-mark-${kind}`;
+      Object.assign(mark.style, { left: `${x}px`, top: `${top - origin.top}px`, height: `${bottom - top}px` });
+      return mark;
+    }));
+  }
+
+  #blockPlaces(changes) {
+    // A block that holds others (a list item with a list in it) has the lines before the first of them.
+    const blocks = [...this.article.querySelectorAll('[data-end]')].map((node) => {
+      const inner = node.querySelector('[data-end]');
+      return { node, inner, start: Number(node.dataset.line), end: Math.min(Number(node.dataset.end), Number(inner?.dataset.line ?? Infinity)) };
+    }).filter((block) => block.end > block.start).sort((a, b) => a.start - b.start);
+    if (!blocks.length) return [];
+    return blockMarks(changes, blocks).map(({ kind, block }) => {
+      const { node, inner } = blocks[Math.min(block, blocks.length - 1)];
+      const { top, bottom } = node.getBoundingClientRect();
+      if (kind === 'deleted') { const edge = block < blocks.length ? top : bottom; return { kind, top: edge, bottom: edge }; }
+      return { kind, top, bottom: inner ? inner.getBoundingClientRect().top : bottom };
+    });
+  }
+
+  #linePlaces(changes) {
+    // Each block of lines holds one text node (render.js, plainText).
+    const starts = [];
+    for (const { firstChild: node } of this.article.querySelectorAll('.plain > div')) {
+      if (!node) continue;
+      starts.push({ node, offset: 0 });
+      for (let at = node.data.indexOf('\n') + 1; at > 0 && at < node.data.length; at = node.data.indexOf('\n', at) + 1) starts.push({ node, offset: at });
+    }
+    const box = (line) => {
+      const { node, offset } = starts[line];
+      const range = document.createRange();
+      const end = node.data.indexOf('\n', offset);
+      range.setStart(node, offset);
+      range.setEnd(node, end < 0 ? node.data.length : end + 1);
+      return range.getBoundingClientRect();
+    };
+    return changes.filter(() => starts.length).map(({ kind, start, end }) => {
+      if (kind === 'deleted') { const edge = start < starts.length ? box(start).top : box(starts.length - 1).bottom; return { kind, top: edge, bottom: edge }; }
+      return { kind, top: box(Math.min(start, starts.length - 1)).top, bottom: box(Math.min(end, starts.length) - 1).bottom };
+    });
   }
 
   scheduleRender() {
@@ -271,7 +348,8 @@ export class PaneView {
   setMode(next) {
     const tab = this.shown;
     next = allowedMode(tab.doc.kind, next);
-    if (next === tab.mode) return;
+    // A blank tab has nothing to show in another way.
+    if (next === tab.mode || tab.doc.origin === 'blank') return;
     const anchor = tab.mode === 'read' ? this.readerTopLine() : this.editor.topLine();
     const previous = tab.mode;
     tab.mode = next;
@@ -300,6 +378,7 @@ export class PaneView {
   }
 
   format(action) {
+    if (this.shown.doc.origin === 'blank') return;
     if (action === 'undo') return this.editor.undo();
     if (action === 'redo') return this.editor.redo();
     const tab = this.shown;
@@ -340,17 +419,16 @@ export class PaneView {
     if (!tab) return;
     let active = null;
     let progress = 0;
-    if (tab.mode === 'read' || tab.mode === 'split') {
-      const top = this.reader.getBoundingClientRect().top + 90;
+    if (tab.mode === 'read') {
+      // Just past where a jump to a heading puts it.
+      const top = this.reader.getBoundingClientRect().top + 30;
       this.article.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach((heading, index) => { if (heading.getBoundingClientRect().top <= top) active = index; });
       const max = this.reader.scrollHeight - this.reader.clientHeight;
       progress = max > 1 ? this.reader.scrollTop / max : 1;
     } else {
       const line = this.editor.topLine();
       tab.outline.forEach((item) => { if (item.line <= line) active = item.index; });
-      const scroller = this.editor.view.scrollDOM;
-      const max = scroller.scrollHeight - scroller.clientHeight;
-      progress = max > 1 ? scroller.scrollTop / max : 1;
+      progress = this.editor.progress();
     }
     if (active === null && tab.outline.length) active = tab.outline[0].index;
     this.progress = progress;
@@ -365,6 +443,7 @@ export class PaneView {
   // ---------------------------------------------------------------- find
 
   showFind() {
+    if (this.shown.doc.origin === 'blank') return;
     if (this.shown.mode !== 'read') { this.editor.find(); return; }
     this.findOpen = true;
     this.findRequests++;

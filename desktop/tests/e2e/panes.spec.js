@@ -89,6 +89,8 @@ test.describe('1.2 two panes', () => {
   });
 
   test('find marks, heading links and the outline belong to their pane', async ({ app, page }) => {
+    // Wide enough for the outline in both panes.
+    await page.setViewportSize({ width: 1600, height: 800 });
     const text = `[jump](#far-away)\n\nneedle\n\n${'filler\n\n'.repeat(80)}## Far away\n`;
     await openAll(app, page, { '/docs/a.md': text, '/docs/b.md': text });
     await page.keyboard.press(`${mod}+Alt+ArrowRight`);
@@ -108,7 +110,7 @@ test.describe('1.2 two panes', () => {
     await expect.poll(() => pane(page, 1).locator('.p-reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(500);
     expect(await pane(page, 0).locator('.p-reader').evaluate((node) => node.scrollTop)).toBe(0);
     await pane(page, 0).locator('.p-doc p').nth(2).click();
-    await page.locator('#outline .outline-row').click();
+    await pane(page, 0).locator('.p-outline .outline-row').click();
     await expect.poll(() => pane(page, 0).locator('.p-reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(500);
   });
 
@@ -154,7 +156,7 @@ test.describe('1.2 two panes', () => {
 test.describe('1.3 dragging', () => {
   test('a tab dropped on an edge opens beside, in the middle joins; the place is shown first', async ({ app, page }) => {
     await openAll(app, page, { '/docs/a.md': 'alpha', '/docs/b.md': 'beta' });
-    const views = page.locator('.p-views');
+    const views = page.locator('.p-body');
     await drag(page, page.locator('.tab', { hasText: 'a' }).first(), await at(views, 0.1), { drop: false });
     await expect(page.locator('.p-drop')).toHaveAttribute('data-side', 'left');
     await expect(page.locator('.p-drop')).toHaveText('Open on the left');
@@ -199,7 +201,7 @@ test.describe('1.3 dragging', () => {
     await app.write('/ws/one.md', 'one');
     await app.write('/ws/two.md', 'two');
     await app.open('/docs/a.md', 'alpha');
-    await page.evaluate(() => window.mdlite.workbench.setWorkspace('/ws'));
+    await page.evaluate(() => window.mdlite.workbench.openFolder('/ws'));
     await drag(page, page.locator('.tree-row', { hasText: 'one' }), await at(page.locator('.p-views'), 0.1));
     await expect(title(page, 0)).toHaveText('one');
     await expect(title(page, 1)).toHaveText('a');

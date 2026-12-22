@@ -4,6 +4,8 @@
 use crate::app::{self, Adoption, AppState};
 use crate::disk::{Baseline, Expected, LineEnding, ReadResult};
 use crate::error::{AppError, AppResult};
+use crate::folder::{self, Filter, Names, Node};
+use crate::git;
 use crate::lifecycle::{QuitReason, Reply};
 use crate::pathkey;
 use crate::recovery::{self, RecoveryEntry, RecoveryRecord};
@@ -13,7 +15,6 @@ use crate::session::Snapshot;
 use crate::store::{Prefs, Recent};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -178,9 +179,7 @@ pub fn update_prefs(app: AppHandle, state: State<'_, AppState>, patch: Map<Strin
 
 #[tauri::command]
 pub fn add_recent_file(app: AppHandle, state: State<'_, AppState>, path: String) -> AppResult<Recent> {
-    let recent = state.services.store.add_recent(&path).map_err(|e| AppError::io_at(e, "recent.json"))?;
-    broadcast(&app, "recent-changed", &recent);
-    Ok(recent)
+    recent_changed(&app, state.services.store.add_recent(&path))
 }
 
 #[tauri::command]
@@ -231,25 +230,13 @@ pub fn reveal_in_folder(path: String) -> AppResult<()> {
     tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| AppError::new("io", e.to_string()))
 }
 
-/// Documents, images and media that the system opens in a viewer. Anything else (programs,
-/// scripts, shortcuts, unknown files) is only shown in its folder.
-const SYSTEM_OPEN: [&str; 33] = [
-    "pdf", "txt", "md", "markdown", "csv", "tsv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "epub",
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif", "mp3", "wav", "flac", "m4a", "mp4", "mov",
-];
-
-pub fn opens_in_system(path: &Path) -> bool {
-    let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    SYSTEM_OPEN.contains(&extension.as_str())
-}
-
 #[tauri::command]
 pub fn open_with_system(path: String) -> AppResult<()> {
     let path = pathkey::normalize(&path)?;
     if !path.is_file() {
         return Err(AppError::new("not-found", path.display().to_string()));
     }
-    let opened = if opens_in_system(&path) {
+    let opened = if folder::opens_in_system(&path) {
         tauri_plugin_opener::open_path(&path, None::<&str>)
     } else {
         tauri_plugin_opener::reveal_item_in_dir(&path)
@@ -270,32 +257,33 @@ fn send<T: Serialize + Clone>(app: &AppHandle, label: &str, event: &str, payload
     app.emit_to(label, event, payload).map_err(|e| AppError::new("io", format!("{event} to {label}: {e}")))
 }
 
-/// Brings a window to the front showing the tab.
+/// Brings a window to the front, showing the tab if one is named.
 #[tauri::command]
-pub fn focus_window(app: AppHandle, window_label: String, tab_id: String) -> AppResult<()> {
+pub fn focus_window(app: AppHandle, window_label: String, tab_id: Option<String>) -> AppResult<()> {
     window(&app, &window_label)?;
-    send(&app, &window_label, "show-tab", serde_json::json!({ "tabId": tab_id }))?;
+    if let Some(tab_id) = tab_id {
+        send(&app, &window_label, "show-tab", serde_json::json!({ "tabId": tab_id }))?;
+    }
     app::focus(&app, &window_label);
     Ok(())
 }
 
-/// A window with a working folder, next to `beside`, and a tab for it when one is moving there.
-fn new_window(app: &AppHandle, state: &AppState, label: &str, beside: &str, workspace: Option<String>, adopt: Option<Adoption>) -> AppResult<()> {
+/// A window that starts as `snapshot` says, next to `beside`, with a tab for it when one is moving there.
+fn new_window(app: &AppHandle, state: &AppState, label: &str, beside: &str, snapshot: Snapshot, adopt: Option<Adoption>) -> AppResult<()> {
     if !state.coordinator().accepts_windows() {
         return Err(AppError::new("busy", "MD Lite CN is quitting"));
     }
-    let layout = serde_json::json!({ "panes": [], "focusedPane": 0, "workspace": workspace });
     {
         let mut init = state.init.lock().expect("init");
-        init.snapshots.insert(label.to_string(), serde_json::from_value(layout).expect("an empty layout"));
+        init.snapshots.insert(label.to_string(), snapshot);
         init.adopt.extend(adopt.map(|adopt| (label.to_string(), adopt)));
     }
     app::create_window(app, label, Some(beside)).map_err(|e| AppError::new("io", e.to_string()))
 }
 
 #[tauri::command]
-pub async fn open_window(app: AppHandle, state: State<'_, AppState>, from: tauri::WebviewWindow, workspace: Option<String>) -> AppResult<()> {
-    new_window(&app, &state, &app::new_label(), from.label(), workspace, None)
+pub async fn open_window(app: AppHandle, state: State<'_, AppState>, from: tauri::WebviewWindow, snapshot: Snapshot) -> AppResult<()> {
+    new_window(&app, &state, &app::new_label(), from.label(), snapshot, None)
 }
 
 #[tauri::command]
@@ -310,14 +298,14 @@ pub fn set_floating(app: AppHandle, window_label: String, floating: bool) -> App
     window(&app, &window_label)?.set_always_on_top(floating).map_err(|e| AppError::new("io", e.to_string()))
 }
 
-/// Hands a tab to another window, or to a new one, and waits until that window has it in place.
+/// Hands a tab to another window, or to a new one that starts as `snapshot`, and waits until that window has it in place.
 #[tauri::command]
 pub async fn move_tab(
     app: AppHandle,
     state: State<'_, AppState>,
     from: tauri::WebviewWindow,
     to_label: Option<String>,
-    workspace: Option<String>,
+    snapshot: Snapshot,
     payload: Value,
 ) -> AppResult<()> {
     let label = to_label.clone().unwrap_or_else(app::new_label);
@@ -325,7 +313,7 @@ pub async fn move_tab(
     let adoption = Adoption { id, payload };
     match to_label {
         Some(_) => send(&app, &label, "adopt-tab", adoption)?,
-        None => new_window(&app, &state, &label, from.label(), workspace, Some(adoption))?,
+        None => new_window(&app, &state, &label, from.label(), snapshot, Some(adoption))?,
     }
     match answer.recv().await {
         Some(Ok(())) => app::focus(&app, &label),
@@ -408,68 +396,74 @@ pub fn resolve_asset(app: AppHandle, doc_path: String, src: String) -> AppResult
     Ok(path.to_string_lossy().into_owned())
 }
 
-// Working folder tree (kept from 0.4.2; the Svelte sidebar still needs it in phase 0).
+// Working folder
+
+/// The folder's files as a tree (folder.rs). The front end names the files it knows and the generated folders.
+#[tauri::command]
+pub async fn scan_folder(state: State<'_, AppState>, path: String, filter: Filter, names: Names) -> AppResult<Vec<Node>> {
+    blocking(&state.services, move |_| folder::scan(Path::new(&path), filter, &names)).await
+}
+
+#[tauri::command]
+pub async fn git_status(state: State<'_, AppState>, path: String) -> AppResult<Option<git::Status>> {
+    blocking(&state.services, move |_| git::status(Path::new(&path))).await
+}
+
+/// `text` is what is on screen; without it only whether Git tracks the file is looked up.
+#[tauri::command]
+pub async fn git_lines(state: State<'_, AppState>, path: String, text: Option<String>, tail: Option<git::Tail>) -> AppResult<git::Lines> {
+    blocking(&state.services, move |_| git::lines(Path::new(&path), text.as_deref(), tail)).await
+}
 
 #[derive(Serialize)]
-pub struct Node {
-    name: String,
-    path: String,
-    dir: bool,
-    children: Vec<Node>,
+#[serde(rename_all = "camelCase")]
+pub struct FoundFolder {
+    /// As it is kept in the lists; `None` when the folder is gone.
+    path: Option<String>,
+    /// The window that already shows it.
+    window_label: Option<String>,
 }
 
-const SKIPPED: [&str; 16] = [
-    "node_modules", ".git", ".build", "build", "dist", "DerivedData", "Pods", ".next", "target", "vendor", ".venv", "venv", "__pycache__", ".swiftpm",
-    "Carthage", "bin",
-];
-const MARKDOWN: [&str; 4] = ["md", "markdown", "mdown", "mkd"];
-
-fn scan(folder: &Path, depth: usize, budget: &mut usize) -> Vec<Node> {
-    if depth >= 10 || *budget == 0 {
-        return Vec::new();
-    }
-    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
-    let (mut folders, mut files) = (Vec::new(), Vec::new());
-    for entry in entries.flatten() {
-        if *budget == 0 {
-            break;
-        }
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
-        let Ok(kind) = entry.file_type() else { continue };
-        let path = entry.path();
-        if kind.is_dir() {
-            if SKIPPED.contains(&name.as_str()) {
-                continue;
-            }
-            let children = scan(&path, depth + 1, budget);
-            if !children.is_empty() {
-                folders.push(Node { name, path: path.to_string_lossy().to_string(), dir: true, children });
-            }
-        } else if kind.is_file() {
-            let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-            if MARKDOWN.contains(&extension.as_str()) {
-                *budget -= 1;
-                files.push(Node { name, path: path.to_string_lossy().to_string(), dir: false, children: Vec::new() });
-            }
-        }
-    }
-    folders.sort_by_key(|node| node.name.to_lowercase());
-    files.sort_by_key(|node| node.name.to_lowercase());
-    folders.extend(files);
-    folders
-}
-
-/// Markdown files under a working folder, as a tree (hidden and generated folders skipped).
+/// Looks a folder up before it is opened.
 #[tauri::command]
-pub fn list_markdown(path: String) -> AppResult<Vec<Node>> {
-    if !Path::new(&path).is_dir() {
-        return Err(AppError::new("not-a-folder", path));
+pub fn find_folder(state: State<'_, AppState>, path: String) -> AppResult<FoundFolder> {
+    let path = pathkey::normalize(&path)?;
+    if !path.is_dir() {
+        return Ok(FoundFolder { path: None, window_label: None });
     }
-    let mut budget = 4000usize;
-    Ok(scan(Path::new(&path), 0, &mut budget))
+    let path = path.to_string_lossy().into_owned();
+    Ok(FoundFolder { window_label: state.coordinator().folder_window(&path), path: Some(path) })
+}
+
+fn recent_changed(app: &AppHandle, changed: std::io::Result<Recent>) -> AppResult<Recent> {
+    let recent = changed.map_err(|e| AppError::io_at(e, "recent.json"))?;
+    broadcast(app, "recent-changed", &recent);
+    Ok(recent)
+}
+
+#[tauri::command]
+pub fn add_recent_folder(app: AppHandle, state: State<'_, AppState>, path: String) -> AppResult<Recent> {
+    recent_changed(&app, state.services.store.add_recent_folder(&path))
+}
+
+#[tauri::command]
+pub fn remove_recent_folder(app: AppHandle, state: State<'_, AppState>, path: String) -> AppResult<Recent> {
+    recent_changed(&app, state.services.store.remove_recent_folder(&path))
+}
+
+#[tauri::command]
+pub fn clear_recent_folders(app: AppHandle, state: State<'_, AppState>) -> AppResult<Recent> {
+    recent_changed(&app, state.services.store.clear_recent_folders())
+}
+
+#[tauri::command]
+pub fn remember_folder_tabs(state: State<'_, AppState>, path: String, snapshot: Snapshot) -> AppResult<()> {
+    state.services.store.remember_folder_tabs(&path, snapshot).map_err(|e| AppError::io_at(e, "folders.json"))
+}
+
+#[tauri::command]
+pub fn folder_tabs(state: State<'_, AppState>, path: String) -> Option<Snapshot> {
+    state.services.store.folder_tabs(&path)
 }
 
 #[tauri::command]
@@ -477,11 +471,10 @@ pub fn is_dir(path: String) -> bool {
     Path::new(&path).is_dir()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn asset_paths() {
         assert_eq!(asset_path("/docs/a/readme.md", "img/x%20y.png?v=1#top").unwrap(), PathBuf::from("/docs/a/img/x y.png"));
@@ -489,13 +482,5 @@ mod tests {
         assert_eq!(asset_path("/docs/a/readme.md", "file:///tmp/p.jpg").unwrap(), PathBuf::from("/tmp/p.jpg"));
         assert_eq!(asset_path("/docs/a/readme.md", "https://x/p.png").unwrap_err().code, "invalid-argument");
         assert_eq!(asset_path("/docs/a/readme.md", "notes.md").unwrap_err().code, "not-an-image");
-    }
-
-    #[test]
-    fn executables_are_only_revealed() {
-        assert!(opens_in_system(Path::new("/a/report.PDF")));
-        for name in ["setup.exe", "run.bat", "x.ps1", "link.lnk", "tool.sh", "noext"] {
-            assert!(!opens_in_system(Path::new(name)), "{name}");
-        }
     }
 }

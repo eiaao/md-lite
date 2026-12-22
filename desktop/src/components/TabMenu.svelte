@@ -28,7 +28,7 @@
   <button role="menuitem" {disabled} onclick={() => run(action)}><span>{label}</span><kbd>{keys}</kbd></button>
 {/snippet}
 
-<div id="tab-menu" popover="auto" role="menu" bind:this={menu} ontoggle={(event) => { if (event.newState === 'closed') tabMenu.tab = null; }}>
+<div id="tab-menu" class="menu" popover="auto" role="menu" bind:this={menu} ontoggle={(event) => { if (event.newState === 'closed') tabMenu.tab = null; }}>
   {#if pane}
     {@render item(t('Mover al panel izquierdo'), 'Ctrl+Alt+←', alone || (two && pane === wb.panes[0]), (tab) => wb.moveTab(tab, { side: 'left' }))}
     {@render item(t('Mover al panel derecho'), 'Ctrl+Alt+→', alone || (two && pane === wb.panes[1]), (tab) => wb.moveTab(tab, { side: 'right' }))}

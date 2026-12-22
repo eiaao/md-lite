@@ -1,7 +1,7 @@
 <script>
   import { getContext, onMount, tick, untrack } from 'svelte';
   import { t, setLanguage, resolveLanguage, currentLanguage } from '../i18n.svelte.js';
-  import { accents, widths } from '../lib/prefs.svelte.js';
+  import { accents, widths, SIDEBAR_WIDTH } from '../lib/prefs.svelte.js';
   import { titleOf } from '../lib/workbench.svelte.js';
   import { isDark } from '../lib/view.svelte.js';
   import { dropTargetAt } from '../lib/drop.js';
@@ -20,6 +20,9 @@
   let settingsDialog = $state(), shortcutsDialog = $state(), pasteDialog = $state(), paste = $state();
   let pasteText = $state('');
   let columns = $state();
+  let windowWidth = $state(0);
+  /** The sidebar's width while its edge is dragged. */
+  let dragged = $state(null);
 
   // ------------------------------------------------------------ preferences on screen
 
@@ -64,7 +67,7 @@
 
   async function openFolder() {
     const path = await wb.platform.folderDialog();
-    if (path) await wb.setWorkspace(path);
+    if (path) await wb.openFolder(path);
   }
 
   async function newNote() {
@@ -129,7 +132,7 @@
     openSettings: () => showDialog(settingsDialog),
     toggleSidebar,
     zoom,
-    star: () => wb.act(wb.invoke('open_external', { url: `https://github.com/${repository}` })),
+    openRecentFolder: (event, path) => wb.act(wb.openFolder(path, { newWindow: event.ctrlKey || event.metaKey })),
   };
 
   // ------------------------------------------------------------ keyboard
@@ -140,7 +143,7 @@
     const key = event.key.toLowerCase();
     if (event.key === 'F5' || (mod && event.shiftKey && key === 'r')) { event.preventDefault(); event.stopPropagation(); return; }
     // A tab being closed or reloaded waits for that too: no Save As, paste or close on it meanwhile.
-    if (!wb.ready || wb.frozen || wb.doc?.frozen) { event.preventDefault(); event.stopPropagation(); }
+    if (!wb.ready || wb.frozen || wb.switching || wb.doc?.frozen) { event.preventDefault(); event.stopPropagation(); }
   }
 
   function keydown(event) {
@@ -214,6 +217,27 @@
     }
   }
 
+  // Room for the sidebar's own buttons, and at least half the window for reading. Fitting a smaller
+  // window does not change the saved width.
+  const fitSidebar = (width) => Math.max(172, Math.min(Math.round(width), Math.floor(windowWidth / 2)));
+  const sidebarWidth = $derived(fitSidebar(dragged ?? wb.prefs.values.sidebarWidth));
+
+  function dragSidebar(event) {
+    if (event.button !== 0) return;
+    const { target, pointerId, clientX } = event;
+    const start = sidebarWidth;
+    target.setPointerCapture(pointerId);
+    const move = (e) => { dragged = start + e.clientX - clientX; };
+    const end = () => {
+      target.removeEventListener('pointermove', move);
+      // A click, such as each of a double-click's, moves nothing.
+      if (dragged !== null) wb.act(wb.prefs.update({ sidebarWidth }));
+      dragged = null;
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('lostpointercapture', end, { once: true });
+  }
+
   function dragDivider(event) {
     const box = columns.getBoundingClientRect();
     const target = event.target;
@@ -233,14 +257,14 @@
     // The window itself never scrolls; only the panes do.
     const pin = () => { if (window.scrollY || window.scrollX) window.scrollTo(0, 0); };
     window.addEventListener('scroll', pin);
-    window.addEventListener('focus', () => { if (wb.workspace) wb.act(wb.refreshWorkspace()); });
+    window.addEventListener('focus', () => wb.returned());
     // While the window closes a drop is refused like any other input; it would miss the session.
     wb.platform.onDrop({
       over: ({ x, y }) => { wb.dropTarget = dropTargetAt(wb, x, y); },
       leave: () => { wb.dropTarget = null; },
       drop: (paths, point) => {
         wb.dropTarget = null;
-        if (!wb.frozen) wb.act(wb.openPaths(paths, dropTargetAt(wb, point.x, point.y) ?? undefined));
+        if (!wb.frozen && !wb.switching) wb.act(wb.openPaths(paths, dropTargetAt(wb, point.x, point.y) ?? undefined));
       },
     });
     // A tab dragged over from another window. Nothing says when it left, so the mark goes by itself.
@@ -259,10 +283,13 @@
   });
 </script>
 
+<svelte:window bind:innerWidth={windowWidth} />
 <svelte:document onkeydown={keydown} />
 
-<div id="app" class:no-sidebar={!wb.prefs.values.sidebar || wb.focusMode} class:focus={wb.focusMode}>
+<div id="app" class:no-sidebar={!wb.prefs.values.sidebar || wb.focusMode} class:focus={wb.focusMode} class:resizing={dragged !== null} style:--sidebar="{sidebarWidth}px">
   <Sidebar {actions} />
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div id="sidebar-divider" role="separator" title={t('Arrastra para ajustar el ancho de la barra lateral. Haz doble clic para restablecerlo.')} onpointerdown={dragSidebar} ondblclick={() => wb.act(wb.prefs.update({ sidebarWidth: SIDEBAR_WIDTH }))}></div>
   <div id="columns" class:two={wb.panes.length === 2} bind:this={columns} style:--pane-ratio={wb.prefs.values.paneRatio}>
     {#each wb.panes as pane (pane.id)}
       <Pane {pane} {actions} />
@@ -276,4 +303,4 @@
 <ShortcutsDialog bind:dialog={shortcutsDialog} />
 <PasteDialog bind:this={paste} bind:dialog={pasteDialog} bind:text={pasteText} onread={(text) => wb.showPasted(text)} />
 <Toast />
-<div id="freeze" hidden={wb.ready && !wb.frozen}></div>
+<div id="freeze" hidden={wb.ready && !wb.frozen && !wb.switching}></div>

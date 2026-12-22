@@ -71,14 +71,14 @@ test.describe('G2 rendering', () => {
 
   test('T8 typing while the page is hidden updates the outline but draws no page until it shows', async ({ app, page }) => {
     await app.open('/docs/hidden.md', '# One\n\ntext\n');
-    await page.keyboard.press(`${mod}+3`);
+    await page.keyboard.press(`${mod}+2`);
     await page.evaluate(() => {
       window.pageDraws = 0;
       new MutationObserver(() => window.pageDraws++).observe(document.querySelector('.p-doc'), { childList: true });
       const { view } = window.mdlite.view.editor;
       view.dispatch({ changes: { from: view.state.doc.length, insert: '\n## Two `code`\n\nmore\n' } });
     });
-    await expect(page.locator('#outline .label')).toHaveText(['One', 'Two code']);
+    await expect(page.locator('.p-outline .label')).toHaveText(['One', 'Two code']);
     expect(await page.evaluate(() => window.pageDraws)).toBe(0);
     await page.keyboard.press(`${mod}+1`);
     await expect(page.locator('.p-doc h2')).toHaveText('Two code');
@@ -183,7 +183,7 @@ test.describe('G4 tabs', () => {
     expect((await app.tabs()).length).toBe(1);
     await page.keyboard.press(`${mod}+t`);
     await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
-    await expect(page.locator('.p-doc-title')).toHaveText('Welcome');
+    await expect(page.locator('.p-doc-title')).toHaveText('New tab');
     await app.open('/docs/b.md', '# B\n');
     await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
     await page.keyboard.press(`${mod}+Tab`);

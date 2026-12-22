@@ -2,6 +2,8 @@
 // It keeps files, ownership, recovery records, preferences and the close/quit coordinator the
 // way the native side does, and lets a test hold any command to prove the order of operations.
 
+import { kindOfName } from '../lib/fileTypes.js';
+
 const MAX_SIZE = 5_000_000;
 
 function fail(code, extra = {}) {
@@ -31,9 +33,10 @@ function deferred() {
   return { promise, resolve };
 }
 
-export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, prefs = {}, recent = [], session = null, recovery = [], peer = null, adopt = null } = {}) {
+export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, prefs = {}, recent = [], recentFolders = [], session = null, recovery = [], peer = null, adopt = null } = {}) {
   // What the native side shares between windows; `peer` is the platform of another window.
-  const core = peer?.core ?? { clock: 1, ids: 1, disk: new Map(), registry: new Map(), records: new Map(), windows: new Map(), moves: new Map(), openWindow: null };
+  const core = peer?.core ?? { clock: 1, ids: 1, disk: new Map(), registry: new Map(), records: new Map(), windows: new Map(), moves: new Map(), openWindow: null,
+    recent: { rev: 1, files: [...recent], folders: [...recentFolders] }, folderTabs: new Map() };
   const { disk, registry, records } = core;
   for (const record of recovery) records.set(record.docId, record);
   const watchers = new Map();
@@ -44,8 +47,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
   let dropHandlers = null;
   const waiting = new Map();
   let prefState = { rev: 1, values: { ...prefs } };
-  let recentState = { rev: 1, files: [...recent] };
-  let layout = { seq: -1, snapshot: session };
+  const own = { layout: { seq: -1, snapshot: session } };
   let lifecycleId = 0;
   let quitting = false;
 
@@ -58,6 +60,9 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     floating: false,
     /** What `window_under_pointer` answers. */
     underPointer: null,
+    /** What Git answers: `git_status` as is, `git_lines` as a function of its arguments. */
+    gitStatus: null,
+    gitLines: () => ({ tracked: false, changes: null }),
   };
 
   function put(path, text, { lineEnding = 'lf', data = null } = {}) {
@@ -74,7 +79,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     for (const handler of listeners.get(event) ?? []) handler({ event, payload });
   }
 
-  core.windows.set(windowLabel, { emit, watchers });
+  core.windows.set(windowLabel, Object.assign(own, { emit, watchers }));
 
   /** Tells every window that shows the file. */
   function fileChanged(path) {
@@ -87,8 +92,6 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     core.openWindow(options);
   }
 
-  const layoutFor = (workspace) => ({ panes: [], focusedPane: 0, workspace });
-
   function check(path, expected) {
     const file = disk.get(path);
     if (expected === 'absent') { if (file) throw fail('conflict', { disk: baseline(file) }); return; }
@@ -96,11 +99,13 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     if (!matches(file, expected)) throw fail('conflict', { disk: file ? baseline(file) : null });
   }
 
-  function addRecent(path) {
-    recentState = { rev: recentState.rev + 1, files: [path, ...recentState.files.filter((item) => item !== path)].slice(0, 12) };
-    emit('recent-changed', recentState);
-    return recentState;
+  function changeRecent(change) {
+    core.recent = { ...core.recent, rev: core.recent.rev + 1, ...change };
+    for (const window of core.windows.values()) window.emit('recent-changed', core.recent);
+    return core.recent;
   }
+  const inFront = (path, list, limit) => [path, ...list.filter((item) => item !== path)].slice(0, limit);
+  const addRecent = (path) => changeRecent({ files: inFront(path, core.recent.files, 12) });
 
   function classify(record) {
     if (!record.path) return 'restore-untitled';
@@ -111,22 +116,27 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     return 'restore-as-copy';
   }
 
-  function tree(folder) {
+  /** As folder.rs: only the parts the tests and the preview need of its rules. */
+  function tree(folder, { allFiles, showHidden }) {
     const root = { children: new Map() };
-    for (const path of [...disk.keys()].sort()) {
-      if (!path.startsWith(folder + '/') || !/\.(md|markdown|mdown|mkd)$/i.test(path)) continue;
+    for (const path of disk.keys()) {
+      if (!path.startsWith(folder + '/')) continue;
+      const parts = path.slice(folder.length + 1).split('/');
+      if (!showHidden && parts.some((part) => part.startsWith('.'))) continue;
+      const file = disk.get(path);
+      const open = kindOfName(path) || (!file.data && !/\.(exe|pdf|png)$/i.test(path)) ? 'reader' : /\.exe$/i.test(path) ? 'reveal' : 'system';
+      if (!allFiles && (open !== 'reader' || parts.slice(0, -1).includes('build'))) continue;
       let node = root;
       let at = folder;
-      const parts = path.slice(folder.length + 1).split('/');
       parts.forEach((name, i) => {
         at += '/' + name;
-        if (!node.children.has(name)) node.children.set(name, { name, path: at, dir: i < parts.length - 1, children: new Map() });
+        if (!node.children.has(name)) node.children.set(name, i < parts.length - 1 ? { name, path: at, children: new Map() } : { name, path: at, open });
         node = node.children.get(name);
       });
     }
     const list = (node) => [...node.children.values()]
-      .sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
-      .map((item) => (item.dir ? { name: item.name, path: item.path, dir: true, children: list(item) } : { name: item.name, path: item.path, dir: false, children: [] }));
+      .sort((a, b) => (!a.children === !b.children ? a.name.localeCompare(b.name, 'en', { numeric: true }) : a.children ? -1 : 1))
+      .map((item) => (item.children ? { ...item, children: list(item) } : item));
     return list(root);
   }
 
@@ -174,7 +184,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       if (!file || file.data) throw fail(file ? 'not-text' : 'not-found');
       if (file.text.length > MAX_SIZE) throw fail('too-large');
       if (/[\u0000-\u0008\u000e-\u001a]/.test(file.text)) throw fail('not-text');
-      return { text: file.text, lineEnding: file.lineEnding, baseline: baseline(file), size: file.text.length, tail: false };
+      return { text: file.text, lineEnding: file.lineEnding, baseline: baseline(file), size: file.text.length, tail: null };
     },
     write_document({ path, text, lineEnding, expected }) {
       check(path, expected);
@@ -212,13 +222,13 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     },
     take_recovery() { return [...records.values()].map((record) => ({ record, disposition: classify(record) })); },
     report_layout({ seq, snapshot }) {
-      if (seq > layout.seq) layout = { seq, snapshot: structuredClone(snapshot) };
+      if (seq > own.layout.seq) own.layout = { seq, snapshot: structuredClone(snapshot) };
     },
     get_window_init() {
       const entries = commands.take_recovery();
       for (const entry of entries) if (entry.disposition === 'discard') records.delete(entry.record.docId);
       const pendingOpens = state.pendingOpens.splice(0);
-      return { snapshot: layout.snapshot, recovery: entries.filter((entry) => entry.disposition !== 'discard'), pendingOpens, prefs: prefState, adopt };
+      return { snapshot: own.layout.snapshot, recovery: entries.filter((entry) => entry.disposition !== 'discard'), pendingOpens, prefs: prefState, adopt };
     },
     get_prefs() { return prefState; },
     update_prefs({ patch }) {
@@ -229,24 +239,38 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       return prefState;
     },
     add_recent_file({ path }) { return addRecent(path); },
-    get_recent_files() { return recentState; },
+    get_recent_files() { return core.recent; },
+    add_recent_folder({ path }) { return changeRecent({ folders: inFront(path, core.recent.folders, 10) }); },
+    remove_recent_folder({ path }) { return changeRecent({ folders: core.recent.folders.filter((item) => item !== path) }); },
+    clear_recent_folders() { return changeRecent({ folders: [] }); },
+    remember_folder_tabs({ path, snapshot }) {
+      core.folderTabs.set(path, structuredClone(snapshot));
+      for (const folder of core.folderTabs.keys()) if (!core.recent.folders.includes(folder)) core.folderTabs.delete(folder);
+    },
+    folder_tabs({ path }) { return (core.recent.folders.includes(path) && core.folderTabs.get(path)) || null; },
+    find_folder({ path }) {
+      const folder = normalize(path);
+      if (!commands.is_dir({ path })) return { path: null, windowLabel: null };
+      const shown = [...core.windows].find(([, window]) => window.layout.snapshot?.workspace === folder);
+      return { path: folder, windowLabel: shown?.[0] ?? null };
+    },
     remember_position({ path, offset }) { positions.set(path, offset); },
     get_position({ path }) { return positions.get(path) ?? null; },
     open_external({ url }) { window.open(url, '_blank', 'noopener'); },
     reveal_in_folder() {},
     open_with_system() {},
     set_title({ title }) { document.title = title; },
-    focus_window({ windowLabel: label, tabId }) { core.windows.get(label)?.emit('show-tab', { tabId }); },
-    open_window({ workspace }) { openWindow({ session: layoutFor(workspace) }); },
+    focus_window({ windowLabel: label, tabId }) { state.focused = label; if (tabId) core.windows.get(label)?.emit('show-tab', { tabId }); },
+    open_window({ snapshot }) { openWindow({ session: snapshot }); },
     close_extra_window() { if (core.windows.size > 1) requestClose(); },
     set_floating({ floating }) { state.floating = floating; },
-    async move_tab({ toLabel, workspace, payload }) {
+    async move_tab({ toLabel, snapshot, payload }) {
       const id = String(core.ids++);
       const answer = deferred();
       core.moves.set(id, answer);
       const adoption = { id, payload: JSON.parse(JSON.stringify(payload)) };
       if (toLabel) core.windows.get(toLabel).emit('adopt-tab', adoption);
-      else openWindow({ session: layoutFor(workspace), adopt: adoption });
+      else openWindow({ session: snapshot, adopt: adoption });
       const error = await answer.promise;
       if (error) throw fail('io', { message: error });
     },
@@ -260,7 +284,12 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       if (!/\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i.test(path)) throw fail('not-an-image', { message: path });
       return path;
     },
-    list_markdown({ path }) { return tree(normalize(path)); },
+    scan_folder({ path, filter }) {
+      if (!commands.is_dir({ path })) throw fail('not-a-folder', { message: path });
+      return tree(normalize(path), filter);
+    },
+    git_status() { return state.gitStatus; },
+    git_lines(args) { return state.gitLines(args); },
     is_dir({ path }) {
       const folder = normalize(path);
       return [...disk.keys()].some((item) => item.startsWith(folder + '/'));
@@ -380,7 +409,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     owner(path) { return registry.get(normalize(path)) ?? null; },
     recovery(docId) { return records.get(docId) ?? null; },
     recoveryRecords() { return [...records.values()]; },
-    session() { return layout; },
+    session() { return own.layout; },
     emit,
     lifecycle,
     /** quit-abort and close-abort expect no reply. */

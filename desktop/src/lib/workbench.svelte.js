@@ -8,6 +8,8 @@ import { t, currentLanguage } from '../i18n.svelte.js';
 import { welcome } from '../welcome.js';
 import { allowedMode, extensionOf, fileName } from './fileTypes.js';
 import { dropTargetAt } from './drop.js';
+import { Folder, folderName } from './folder.svelte.js';
+import { LineChanges } from './lineChanges.svelte.js';
 
 export class Tab {
   mode = $state('read');
@@ -71,6 +73,9 @@ export function reusable(tab) {
   return !doc.dirty && !doc.frozen && (doc.origin === 'welcome' || doc.origin === 'blank' || doc.origin === 'note');
 }
 
+/** The outline is for rendered Markdown: Reading, Editor and the right half of Split. */
+export const offersOutline = (tab) => !!tab && tab.doc.origin !== 'blank' && tab.doc.kind === 'markdown' && tab.mode !== 'source';
+
 /** An empty tab that only kept a pane from being empty. */
 const isPlaceholder = (tab) => (tab.doc.origin === 'welcome' || tab.doc.origin === 'blank') && reusable(tab);
 
@@ -101,8 +106,12 @@ function openError(path, error) {
 export class Workbench {
   panes = $state([]);
   focusedPane = $state(0);
-  workspace = $state(null);
-  workspaceTree = $state.raw([]);
+  /** The working folder (folder.svelte.js), or null. */
+  folder = $state.raw(null);
+  /** The window is changing its folder: nothing takes input meanwhile. */
+  switching = $state(false);
+  /** Bumped when the window comes to the front: other programs may have changed files and Git. */
+  returns = $state(0);
   frozen = $state(false);
   ready = $state(false);
   message = $state(null);
@@ -115,7 +124,6 @@ export class Workbench {
   seq = 0;
   /** Untitled documents answered "Don't save" during a quit that may still be called off. */
   pendingDiscards = new Set();
-  #quitSelection = null;
   /** Settles when the tabs are restored; lifecycle events and opens wait for it, in arrival order. */
   #started;
   #start;
@@ -159,6 +167,7 @@ export class Workbench {
   get view() { return this.pane.view; }
   get tab() { return this.pane.selected; }
   get doc() { return this.pane.selected?.doc; }
+  get workspace() { return this.folder?.path ?? null; }
   get tabs() { return this.panes.flatMap((pane) => pane.tabs); }
 
   paneOf(tab) { return this.panes.find((pane) => pane.tabs.includes(tab)); }
@@ -167,14 +176,20 @@ export class Workbench {
     const doc = new Document({
       platform: this.platform, windowLabel: this.windowLabel, notify: this.notify,
       onReplace: (replaced) => this.textReplaced(this.tabs.find((tab) => tab.doc === replaced)),
+      onSaved: () => { if (this.folder) this.act(this.folder.refreshGit()); },
       ...fields,
     });
     // A file that finishes opening while the window closes is frozen with the rest.
     if (this.frozen) doc.freeze();
-    return new Tab(doc, { mode, remote: remote ?? this.prefs.values.remote, scroll });
+    const tab = new Tab(doc, { mode, remote: remote ?? this.prefs.values.remote, scroll });
+    tab.lines = new LineChanges(doc, this);
+    return tab;
   }
 
   welcomeTab() { return this.makeTab({ origin: 'welcome', text: welcome[currentLanguage()] }); }
+
+  /** A page to choose from: open, new, paste, recent folders and files (EmptyTab.svelte). */
+  blankTab() { return this.makeTab({ origin: 'blank', text: '' }); }
 
   textReplaced(tab) { this.paneOf(tab).view?.documentReplaced(tab); }
 
@@ -272,8 +287,10 @@ export class Workbench {
 
   // ------------------------------------------------------------ windows
 
-  /** A new window with this one's folder. */
-  newWindow() { return this.invoke('open_window', { workspace: this.workspace }); }
+  /** How a new window with this one's folder starts. */
+  #emptyWindow() { return { panes: [], focusedPane: 0, workspace: this.workspace }; }
+
+  newWindow() { return this.invoke('open_window', { snapshot: this.#emptyWindow() }); }
 
   async setFloating(floating) {
     await this.invoke('set_floating', { windowLabel: this.windowLabel, floating });
@@ -297,7 +314,7 @@ export class Workbench {
           const savedEditor = shownBy ? shownBy.pack(tab) : tab.savedEditor;
           const view = Object.fromEntries(VIEW_FIELDS.map((field) => [field, tab[field]]));
           return this.invoke('move_tab', {
-            toLabel, workspace: this.workspace,
+            toLabel, snapshot: this.#emptyWindow(),
             payload: { ...content, fromLabel: this.windowLabel, view: { ...view, savedEditor }, collapsed: [...tab.collapsed], at },
           });
         });
@@ -345,6 +362,8 @@ export class Workbench {
       try {
         // Its answer to a close or quit is already given, without this tab.
         if (this.frozen) throw new Error(t('La ventana se está cerrando.'));
+        // The tabs on screen are about to be replaced.
+        if (this.switching) throw new Error(t('La ventana está cambiando de carpeta.'));
         const tab = await this.#receive(payload);
         this.place(tab, { pane: payload.at ? dropTargetAt(this, payload.at.x, payload.at.y)?.pane : undefined });
         this.#settled(tab);
@@ -355,7 +374,7 @@ export class Workbench {
     });
   }
 
-  newTab() { return this.place(this.welcomeTab(), { newTab: true }); }
+  newTab() { return this.place(this.blankTab(), { newTab: true }); }
 
   newNote() { return this.place(this.makeTab({ origin: 'note', text: `# ${t('Nueva nota')}\n\n`, mode: 'edit' })); }
 
@@ -380,11 +399,13 @@ export class Workbench {
 
   /**
    * Claims and reads a file. Resolves to the fields of its document, or null when it is already
-   * open (that tab is shown instead) or cannot be opened (the user is told).
+   * open (that tab is shown instead) or cannot be opened (the user is told). `restoring`: a file
+   * open elsewhere stays there, and nothing comes to the front.
    */
-  async #load(path, tabId) {
+  async #load(path, tabId, { restoring = false } = {}) {
     const requestId = crypto.randomUUID();
     const claim = await this.invoke('claim_open', { path, windowLabel: this.windowLabel, tabId, requestId });
+    if (claim.status === 'owned' && restoring) return null;
     if (claim.status === 'owned') {
       if (claim.windowLabel === this.windowLabel) {
         const tab = this.tabs.find((item) => item.tabId === claim.tabId);
@@ -424,7 +445,7 @@ export class Workbench {
   async #openOne(path, { newTab = false, pane, side, before, dropped = false } = {}) {
     // A tab on its way out still owns its file; only what is left after that can be shown.
     await this.#operationsDone();
-    if (await this.invoke('is_dir', { path })) { await this.setWorkspace(path); return; }
+    if (await this.invoke('is_dir', { path })) { await this.#openFolder(path); return; }
     const existing = this.tabs.find((tab) => tab.doc.path === path);
     if (existing) {
       if (dropped) this.moveTab(existing, { pane, side, before });
@@ -434,8 +455,8 @@ export class Workbench {
     const tabId = crypto.randomUUID();
     const loaded = await this.#load(path, tabId);
     if (!loaded) return;
-    const { text, lineEnding, baseline } = loaded.result;
-    this.place(this.makeTab({ origin: 'file', text, path, key: loaded.key, baseline, lineEnding, tabId }), { newTab, pane, side, before });
+    const { text, lineEnding, baseline, tail } = loaded.result;
+    this.place(this.makeTab({ origin: 'file', text, path, key: loaded.key, baseline, lineEnding, tail, tabId }), { newTab, pane, side, before });
     await this.#install(path, loaded);
   }
 
@@ -469,6 +490,7 @@ export class Workbench {
     // Relative images now resolve against the new folder.
     const { view } = this.paneOf(tab);
     if (view?.shown === tab) view.kindChanged();
+    if (this.folder) this.act(this.refreshWorkspace());
     this.reportLayout();
     return true;
   }
@@ -490,19 +512,51 @@ export class Workbench {
     }
   }
 
-  /** Saves a file, or asks about untitled text. Resolves to false when the user cancels. */
-  async confirmDiscard(tab) {
+  /**
+   * Saves a file, or asks about untitled text. Resolves to 'saved', 'discard' (nothing is thrown
+   * away yet), 'cancelled' or 'failed'.
+   */
+  async #settle(tab) {
     const { doc } = tab;
-    if (!doc.dirty) return true;
+    if (!doc.dirty) return 'saved';
     if (!doc.path) {
       const answer = await this.platform.ask3(t('¿Guardar los cambios de “%s”?', titleOf(doc)), t('Si no los guardas, se perderán.'),
         { yes: t('Guardar…'), no: t('No guardar'), cancel: t('Cancelar') });
-      if (answer === 'no') { await doc.discard(); return true; }
-      if (answer !== 'yes' || !(await this.saveAs(tab))) return false;
+      if (answer === 'no') return 'discard';
+      if (answer !== 'yes' || !(await this.saveAs(tab))) return 'cancelled';
     }
     // The document is frozen, so this saves the last of the text (or finds an autosave already did).
     await doc.save();
-    return !doc.dirty;
+    return doc.dirty ? 'failed' : 'saved';
+  }
+
+  /**
+   * Settles every unsaved tab before a quit or a change of folder, showing each while it is asked
+   * about. Afterwards every pane shows what it showed before. `stopped` is the tab that called it
+   * off, if any; `discards` are the drafts answered "Don't save", which stay unsaved until the
+   * caller goes through with it.
+   */
+  async #settleAll() {
+    const selected = new Map(this.panes.map((pane) => [pane, pane.selected]));
+    const { focusedPane } = this;
+    const discards = [];
+    let stopped = null;
+    for (const tab of this.tabs) {
+      if (!tab.doc.dirty) continue;
+      this.select(tab);
+      let outcome;
+      try {
+        outcome = await this.#settle(tab);
+      } catch (error) {
+        this.notify(error);
+        outcome = 'failed';
+      }
+      if (outcome === 'discard') discards.push(tab.doc);
+      else if (outcome !== 'saved') { stopped = tab; break; }
+    }
+    for (const [pane, tab] of selected) pane.selected = tab;
+    this.focusedPane = focusedPane;
+    return { stopped, discards };
   }
 
   /** Closes a tab after saving or asking. The last one of a pane closes the pane. */
@@ -517,7 +571,9 @@ export class Workbench {
     tab.doc.hold();
     let closed = false;
     try {
-      if (!(await this.confirmDiscard(tab))) return false;
+      const outcome = await this.#settle(tab);
+      if (outcome === 'discard') await tab.doc.discard();
+      else if (outcome !== 'saved') return false;
       await tab.doc.close();
       closed = true;
     } finally {
@@ -547,23 +603,116 @@ export class Workbench {
 
   // ------------------------------------------------------------ working folder
 
-  async setWorkspace(path) {
-    this.workspace = path;
-    this.workspaceTree = [];
-    this.reportLayout();
-    await this.refreshWorkspace();
+  /** Opens a working folder in this window, or in a new one. A window already showing it comes to the front. */
+  openFolder(path, options) { return this.#enqueueOpen(() => this.#openFolder(path, options)); }
+
+  closeFolder() { return this.#enqueueOpen(() => this.#switchFolder(null)); }
+
+  async #openFolder(wanted, { newWindow = false } = {}) {
+    const { path, windowLabel } = await this.invoke('find_folder', { path: wanted });
+    if (!path) {
+      await this.invoke('remove_recent_folder', { path: wanted });
+      await this.platform.message(t('Se ha quitado de las carpetas recientes.'), t('La carpeta “%s” ya no existe.', folderName(wanted)));
+      return;
+    }
+    if (windowLabel === this.windowLabel) return;
+    if (windowLabel) { await this.invoke('focus_window', { windowLabel, tabId: null }); return; }
+    if (!newWindow) { await this.#switchFolder(path); return; }
+    const saved = await this.#folderTabs(path);
+    await this.invoke('add_recent_folder', { path });
+    await this.invoke('open_window', { snapshot: { panes: [], focusedPane: 0, ...saved, workspace: path } });
+  }
+
+  /** The tabs a folder had when a window last left it, as new tabs; null when there are none. */
+  async #folderTabs(path) {
+    const saved = await this.invoke('folder_tabs', { path });
+    if (!saved) return null;
+    return {
+      ...saved,
+      panes: saved.panes.map((pane) => {
+        const tabs = pane.tabs.map((tab) => ({ ...tab, tabId: crypto.randomUUID() }));
+        return { tabs, selected: tabs[pane.tabs.findIndex((tab) => tab.tabId === pane.selected)]?.tabId ?? null };
+      }),
+    };
+  }
+
+  /** Keeps the folder's tabs for the next time it is opened. Untitled text is not part of them. */
+  async #rememberFolder() {
+    const { panes, focusedPane, workspace } = this.snapshot();
+    const kept = panes.map((pane) => ({ ...pane, tabs: pane.tabs.filter((tab) => tab.path) })).filter((pane) => pane.tabs.length);
+    await this.invoke('remember_folder_tabs', { path: workspace, snapshot: { panes: kept, focusedPane: Math.min(focusedPane, Math.max(0, kept.length - 1)), workspace } });
+  }
+
+  /**
+   * Changes the folder the way an editor switches projects: the tabs are kept under the folder being
+   * left and closed, then those the new folder had come back. A window without a folder keeps its
+   * documents; they belong to the new folder from now on. Runs in the chain of opens, so closing the
+   * window and quitting wait for it.
+   */
+  async #switchFolder(path) {
+    await this.#operationsDone();
+    this.switching = true;
+    try {
+      const keepsDocuments = !this.folder && this.tabs.some((tab) => !reusable(tab));
+      if (this.folder && !(await this.#leaveFolder())) return;
+      const saved = path && !keepsDocuments ? await this.#folderTabs(path) : null;
+      if (path) await this.invoke('add_recent_folder', { path });
+      this.folder = path ? new Folder(path, this) : null;
+      if (path) this.act(this.refreshWorkspace());
+      const panes = saved ? await this.#restorePanes(saved) : [];
+      if (panes.length) this.#replacePanes(panes, saved.focusedPane);
+      this.reportLayout();
+    } finally {
+      this.switching = false;
+    }
+  }
+
+  /** Settles the tabs, remembers them under the folder and closes them. False when it was called off. */
+  async #leaveFolder() {
+    const docs = this.tabs.map((tab) => tab.doc);
+    for (const doc of docs) doc.hold();
+    let left = false;
+    try {
+      await Promise.all(docs.map((doc) => doc.idle()));
+      const { stopped } = await this.#settleAll();
+      if (stopped) { this.select(stopped); return false; }
+      // After the questions, so a note saved under a name just now is among them.
+      await this.#rememberFolder();
+      left = true;
+    } finally {
+      if (!left) for (const doc of docs) doc.release();
+    }
+    const pane = this.#makePane();
+    pane.tabs.push(this.blankTab());
+    // The new folder may hold some of the same files, so these are given up first.
+    await this.#replacePanes([pane], 0);
+    return true;
+  }
+
+  /** Shows other panes; resolves once the files of the tabs before them are given up. */
+  async #replacePanes(panes, focusedPane) {
+    const before = this.tabs;
+    for (const pane of panes) pane.selected ??= pane.tabs[0];
+    this.panes = panes;
+    this.focusedPane = Math.min(focusedPane, panes.length - 1);
+    for (const result of await Promise.allSettled(before.map((tab) => tab.doc.close()))) if (result.status === 'rejected') this.notify(result.reason);
   }
 
   async refreshWorkspace() {
-    if (!this.workspace) return;
+    const { folder } = this;
+    if (!folder) return;
     try {
-      this.workspaceTree = await this.invoke('list_markdown', { path: this.workspace });
+      await folder.refresh();
     } catch (error) {
-      this.workspace = null;
-      this.workspaceTree = [];
-      this.reportLayout();
+      if (this.folder === folder) { this.folder = null; this.reportLayout(); }
       throw error;
     }
+  }
+
+  /** The window came to the front. */
+  returned() {
+    this.returns++;
+    this.act(this.refreshWorkspace());
   }
 
   // ------------------------------------------------------------ session
@@ -592,21 +741,21 @@ export class Workbench {
       const draft = { docId: record.docId, tabId: record.tabId, text: record.text, kind: record.kind, version: record.version, dirty: true, ...view };
       if (disposition === 'restore-untitled') return this.makeTab({ origin: record.origin, ...draft });
       if (disposition === 'restore-to-path') {
-        const loaded = await this.#load(record.path, record.tabId);
+        const loaded = await this.#load(record.path, record.tabId, { restoring: true });
         if (loaded) {
-          const { lineEnding, baseline } = loaded.result;
+          const { lineEnding, baseline, tail } = loaded.result;
           await this.#install(record.path, loaded, { remember: false });
-          return this.makeTab({ origin: 'file', path: record.path, key: loaded.key, baseline, lineEnding, ...draft });
+          return this.makeTab({ origin: 'file', path: record.path, key: loaded.key, baseline, lineEnding, tail, ...draft });
         }
       }
       return this.makeTab({ origin: 'note', recoveredFrom: record.path, ...draft });
     }
     if (ref.path) {
-      const loaded = await this.#load(ref.path, ref.tabId);
+      const loaded = await this.#load(ref.path, ref.tabId, { restoring: true });
       if (!loaded) return null;
-      const { text, lineEnding, baseline } = loaded.result;
+      const { text, lineEnding, baseline, tail } = loaded.result;
       await this.#install(ref.path, loaded, { remember: false });
-      return this.makeTab({ origin: 'file', text, path: ref.path, key: loaded.key, baseline, lineEnding, tabId: ref.tabId, ...view });
+      return this.makeTab({ origin: 'file', text, path: ref.path, key: loaded.key, baseline, lineEnding, tail, tabId: ref.tabId, ...view });
     }
     if (ref.origin === 'welcome') return this.makeTab({ origin: 'welcome', text: welcome[currentLanguage()], tabId: ref.tabId, ...view });
     if (ref.origin === 'blank') return this.makeTab({ origin: 'blank', text: '', tabId: ref.tabId, ...view });
@@ -627,6 +776,23 @@ export class Workbench {
       const { record } = entry;
       return this.makeTab({ origin: 'note', recoveredFrom: record.path, docId: record.docId, tabId: record.tabId, text: record.text, kind: record.kind, version: record.version, dirty: true });
     }
+  }
+
+  /** The panes of a snapshot with the tabs that could come back, preferring their recovery `records`. */
+  async #restorePanes(snapshot, records = new Map()) {
+    const panes = [];
+    for (const saved of snapshot.panes) {
+      const pane = this.#makePane();
+      for (const ref of saved.tabs) {
+        const entry = records.get(ref.tabId);
+        records.delete(ref.tabId);
+        const tab = await this.#restoreOne(ref, entry);
+        if (tab) pane.tabs.push(tab);
+      }
+      pane.selected = pane.tabs.find((tab) => tab.tabId === saved.selected) ?? pane.tabs[0] ?? null;
+      if (pane.tabs.length) panes.push(pane);
+    }
+    return panes;
   }
 
   /** Until the tabs are restored, events wait; then they run in the order they came. */
@@ -658,18 +824,7 @@ export class Workbench {
     this.recent.apply(await this.invoke('get_recent_files'));
 
     const records = new Map(init.recovery.map((entry) => [entry.record.tabId, entry]));
-    const panes = [];
-    for (const saved of init.snapshot?.panes ?? []) {
-      const pane = this.#makePane();
-      for (const ref of saved.tabs) {
-        const entry = records.get(ref.tabId);
-        records.delete(ref.tabId);
-        const tab = await this.#restoreOne(ref, entry);
-        if (tab) pane.tabs.push(tab);
-      }
-      pane.selected = pane.tabs.find((tab) => tab.tabId === saved.selected) ?? pane.tabs[0] ?? null;
-      if (pane.tabs.length) panes.push(pane);
-    }
+    const panes = await this.#restorePanes(init.snapshot ?? { panes: [] }, records);
     if (!panes.length) panes.push(this.#makePane());
     let adopted = null;
     if (init.adopt) {
@@ -686,11 +841,16 @@ export class Workbench {
       panes[0].tabs.push(tab);
       panes[0].selected ??= tab;
     }
-    if (!panes[0].tabs.length) { const tab = this.welcomeTab(); panes[0].tabs.push(tab); panes[0].selected = tab; }
+    if (!panes[0].tabs.length) {
+      // Only the first window ever greets with the welcome page.
+      const tab = init.snapshot ? this.blankTab() : this.welcomeTab();
+      panes[0].tabs.push(tab);
+      panes[0].selected = tab;
+    }
     this.panes = panes;
     this.focusedPane = Math.min(init.snapshot?.focusedPane ?? 0, panes.length - 1);
     if (init.snapshot?.workspace) {
-      this.workspace = init.snapshot.workspace;
+      this.folder = new Folder(init.snapshot.workspace, this);
       this.act(this.refreshWorkspace());
     }
     this.ready = true;
@@ -786,6 +946,8 @@ export class Workbench {
       }
     }
     const ok = failed.length === 0;
+    // The window closes regardless: at worst the folder opens with older tabs next time.
+    if (ok && this.folder) await this.#rememberFolder().catch((error) => console.error(error));
     await this.#reply(id, { ok, snapshot: this.snapshot(), seq: ++this.seq });
     if (!ok) {
       this.unfreeze();
@@ -800,51 +962,22 @@ export class Workbench {
     this.notify(`${t('No se pudo cerrar la ventana')}: ${message}`);
   }
 
-  #restoreSelection() {
-    const saved = this.#quitSelection;
-    this.panes.forEach((pane, i) => { if (pane.tabs.includes(saved.selected[i])) pane.selected = saved.selected[i]; });
-    this.focusedPane = saved.focusedPane;
-  }
-
   /** Ctrl+Q or an update: every dirty document is saved or asked about; "Don't save" waits for the commit. */
   async #quitPrepare(id) {
     this.freeze();
-    this.#quitSelection = { selected: this.panes.map((pane) => pane.selected), focusedPane: this.focusedPane };
     await this.#idle();
-    let outcome = 'ok';
-    let failedTab = null;
-    for (const tab of this.tabs) {
-      if (!tab.doc.dirty) continue;
-      this.paneOf(tab).selected = tab;
-      try {
-        if (tab.doc.path) {
-          if ((await tab.doc.save()) === 'conflict') { failedTab = tab; outcome = 'failed'; break; }
-          continue;
-        }
-        const answer = await this.platform.ask3(t('¿Guardar los cambios de “%s”?', titleOf(tab.doc)), t('Si no los guardas, se perderán.'),
-          { yes: t('Guardar…'), no: t('No guardar'), cancel: t('Cancelar') });
-        if (answer === 'no') { this.pendingDiscards.add(tab.doc); continue; }
-        if (answer === 'cancel' || !(await this.saveAs(tab))) { outcome = 'cancelled'; break; }
-      } catch (error) {
-        failedTab = tab;
-        outcome = 'failed';
-        this.notify(error);
-        break;
-      }
-    }
-    this.#restoreSelection();
-    await this.#reply(id, { ok: outcome === 'ok', snapshot: this.snapshot(), seq: ++this.seq });
-    if (outcome === 'ok') return;
+    const { stopped, discards } = await this.#settleAll();
+    this.pendingDiscards = new Set(discards);
+    await this.#reply(id, { ok: !stopped, snapshot: this.snapshot(), seq: ++this.seq });
+    if (!stopped) return;
     // The window that called the quit off goes back to work at once (Rust sends quit-abort only to
-    // the windows before it). A file that could not be saved is left on screen.
+    // the windows before it), with the tab that stopped it on screen.
     this.#quitAbort();
-    if (failedTab) this.select(failedTab);
+    this.select(stopped);
   }
 
   #quitAbort(message) {
     this.pendingDiscards.clear();
-    if (this.#quitSelection) this.#restoreSelection();
-    this.#quitSelection = null;
     this.unfreeze();
     if (message) this.notify(`${t('No se pudo salir')}: ${message}`);
   }

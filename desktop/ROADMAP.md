@@ -12,7 +12,7 @@
 |---|---|---|
 | 0 | 每窗口文档模型、Rust 服务层、Svelte 重写、测试 | 已实现；Windows 上 T1–T8、重启、查找、裸域名渲染已通过，仓库所有者已用单 exe 验收。未测：安装程序、双击打开 |
 | 1 | 多窗口、双窗格、更多文件类型 | 已实现，仓库所有者已在 Windows 上验收（1.1–1.9） |
-| 2 | 本仓库对 macOS 版的改动（中文、右侧大纲、Git 等） | 未开始 |
+| 2 | 本仓库对 macOS 版的改动（中文、右侧大纲、Git 等） | 已实现，仓库所有者已在 Windows 上验收（2.1–2.11） |
 | 3 | 上游其余功能（网页、终端、演示、数学公式、更新等） | 未开始 |
 
 第 0 期最后两批修复（4dcfce3、7f0ff84）没有再经代码审查。
@@ -38,6 +38,8 @@ npx playwright install chromium
 | `npx tauri build` | 安装包，输出在 `src-tauri\target\release\bundle\nsis\` |
 
 7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
+
+第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。
 
 ## 工作规则
 
@@ -121,11 +123,30 @@ npx playwright install chromium
 中键关闭标签在第 0 期已完成。
 
 已定的细节：
-- **打开文件的三种动作**：能显示的在应用内打开；其他文档交给系统应用；可执行程序只在文件夹中定位，**绝不启动**。按内容推断出的脚本不提供“运行”。`open_with_system` 已在 Rust 注册，前端还没调用。
-- **文件树**：现在的 `list_markdown` 只列 Markdown，限制深度 10、共 4000 项（`commands.rs`），2.4 需要替换。扫描跳过指向目录的符号链接。
+- **打开文件的三种动作**：能显示的在应用内打开；其他文档交给系统应用；可执行程序只在文件夹中定位，**绝不启动**。按内容推断出的脚本不提供“运行”。动作由 Rust 的 `folder.rs` 判断，前端照做。
+- **文件树**：不限制深度和数量。链接和联接点只列出，不进入。
 - **Git 行标记**：对比暂存区；停止输入约 1 秒后更新；全应用最多同时 2 个 Git 进程；行尾空格、换行符和纯空行的变化不标；阅读模式按块标，编辑模式按行标；开关全局共用，默认开。
 - **Git 命令**要固定参数，不受用户配置影响，也不触发 fsmonitor、外部 diff 等其他程序。参数照搬 `GitStatus.swift`、`GitLineChanges.swift`。Windows 上还要避免弹出控制台窗口；没装 Git 时文件树保持原样。
 - **大纲**：全局开关，默认开；窗格宽度小于 600 或专注模式时暂时隐藏，不改变开关。
+
+### 2.1–2.11 行为清单（已完成）
+
+- 界面语言默认跟随系统，取系统语言列表里第一个有翻译的；简体中文之外的中文不算。
+- 侧栏顶部一行操作；拖右边缘调整宽度（最小 172，最大为窗口一半），双击恢复 262。“最近打开”默认折叠。
+- 文件树筛选：“支持的文件”默认，不列生成目录和空文件夹；“全部文件”都列；“显示隐藏文件”是独立开关，以点开头或带隐藏属性的都算隐藏。顺序与资源管理器相同，名称里的数字按大小排。
+- 搜索框按文件名或相对路径筛选，回车打开第一项，Esc 返回文件树。
+- 文件树的 Git 状态在打开文件夹、切回应用、手动刷新和应用内保存后更新，不实时监听。
+- 打开最近的文件夹：点击在当前窗口打开，Ctrl+点击在新窗口打开；已在别的窗口打开时切到那个窗口。换文件夹时，有路径的文件直接保存，未命名的逐个询问，取消则不切换；随后恢复新文件夹上次的标签。原本没有文件夹时，已开的标签保留。
+- 行标记只对 Git 已跟踪的文件显示，底部栏“Git 变更”开关所有窗口共用。代码和表格在阅读模式下不标。
+- 大纲在正文右侧，工具栏开关所有窗口共用；窗格窄于 600、专注模式、源码模式时不显示。
+- 分屏时源码可滚过文末，点大纲后两侧对齐到同一标题。
+- **与之前不同**：新标签和新窗口是空白页，列出最近 5 个文件夹；欢迎页只在第一次启动时出现。退出时取消询问，停在被询问的那个标签上。星标按钮已去掉。
+
+实现要点：
+- `src/lib/merged.js`：同类任务同时只跑一个，期间的请求合并成一次补跑。文件树扫描、Git 状态和行标记共用。
+- 换文件夹在打开链里进行（`workbench.switching`），期间不接收别的窗口移来的标签。
+- 关标签、退出、换文件夹共用 `#settle` / `#settleAll` 询问和保存。
+- `git_lines` 不保存状态，每次重新读暂存区；`GIT` 参数照搬 Swift，加上 `CREATE_NO_WINDOW`。
 
 ## 第 3 期：上游其余功能
 
@@ -186,7 +207,7 @@ npx playwright install chromium
 - `release` 关闭时释放，归属不符则忽略。`transfer_owner` 供跨窗口移动，归属不符返回 `stale`。
 - 路径键：已存在的文件用文件身份，不存在的用“规范化父目录 + 文件名”。`\\?\C:\` 与 `C:\`、`\\?\UNC\…` 与 `\\…` 视为同一路径。前端只透传 `key`。
 
-- **跨窗口移动标签**：`move_tab(toLabel, workspace, payload)` 把标签发给目标窗口（`toLabel` 为空则新建窗口），等目标用 `adopt_reply(id, error)` 答复后才返回。
+- **跨窗口移动标签**：`move_tab(toLabel, snapshot, payload)` 把标签发给目标窗口（`toLabel` 为空则新建窗口），等目标用 `adopt_reply(id, error)` 答复后才返回。
   1. 源窗口 `hold` 文档，在该文档的操作链里发送，期间不会有保存或重载。
   2. 目标窗口收到 `adopt-tab`（新窗口在 `get_window_init` 的 `adopt` 里），先 `watch`，再 `transfer_owner`，然后显示标签并答复。
   3. 源窗口收到成功才移除标签。失败、目标正在关闭或消失时，标签原样留在源窗口。
@@ -195,7 +216,7 @@ npx playwright install chromium
 
 ### §2 读写（`disk.rs`、`watch.rs`）
 
-- `read_document` 返回 `{ text, lineEnding, baseline, size, tail }`。换行统一为 `\n`；非文本返回 `not-text`；超过 5 MB 返回 `too-large`；不是普通文件返回 `not-a-file`。`.log` 超过 2 MB 时只返回末尾并置 `tail`，不受 5 MB 限制，基准的 hash 也只算这一段。
+- `read_document` 返回 `{ text, lineEnding, baseline, size, tail }`。换行统一为 `\n`；非文本返回 `not-text`；超过 5 MB 返回 `too-large`；不是普通文件返回 `not-a-file`。`.log` 超过 2 MB 时只返回末尾，`tail` 为这一段的 `{ start, end }`（字节位置，其余情况为空），不受 5 MB 限制，基准的 hash 也只算这一段。
 - `write_document(path, text, lineEnding, expected)`：
   - `expected` 是基准时，只按内容 hash 判断冲突，不看时间和大小。
   - `"absent"` 表示目标必须不存在。
@@ -223,14 +244,15 @@ npx playwright install chromium
 - `report_layout(windowLabel, seq, snapshot)` 提交整份快照，旧 `seq` 被拒绝；防抖 1.5 秒写 `session.json`。`seq` 只在一次运行内有序。
 - `snapshot = { panes: [{ tabs, selected }], focusedPane, workspace }`，已经支持多个窗格。
 - `get_window_init` 每个窗口启动时调用一次，返回快照、恢复项、待打开路径和偏好，之后才接受输入。
-- `update_prefs(patch)` 合并修改，值为 `null` 表示删除；广播 `prefs-changed { rev, values }`，前端丢弃旧 `rev`。最近文件同样处理，最多 12 条。
+- `update_prefs(patch)` 合并修改，值为 `null` 表示删除；广播 `prefs-changed { rev, values }`，前端丢弃旧 `rev`。最近文件和最近文件夹同样处理，最多 12 个文件、10 个文件夹。
+- `remember_folder_tabs(path, snapshot)`、`folder_tabs(path)` 按文件夹存取标签，写在 `folders.json`。文件夹路径在 Windows 上不区分大小写。
 - 恢复会话时打开文件不更新最近文件。
 
 ### §5 关闭与退出（`lifecycle.rs`、`workbench.svelte.js`）
 
 - 同一时刻只有一个关闭或退出流程。
 - **关窗**：Rust 发 `close-window` → 前端冻结、等待空闲、保存或保留草稿 → 回复 `lifecycle_reply(id, { ok, snapshot, seq })`。失败则窗口保留。最后一个窗口写会话失败时发 `close-abort`。
-- **退出**：`request_quit` → 依次对各窗口 `quit-prepare` → 全部同意后先写会话，再 `quit-commit`。任一取消或失败，都发 `quit-abort` 回滚。“不保存”在提交前只做标记。
+- **退出**：`request_quit` → 依次对各窗口 `quit-prepare` → 全部同意后先写会话，再 `quit-commit`。任一取消或失败，都发 `quit-abort` 回滚。“不保存”在提交前只做标记。取消后停在被询问的那个标签上。
 - 退出期间收到的打开请求先存起来：取消则交给当前窗口，提交则下次启动时打开。
 - 窗口初始化前收到的关闭和退出请求，Rust 直接忽略。
 
@@ -245,7 +267,8 @@ npx playwright install chromium
 - `resolve_asset(docPath, src)`：前端原样传入引用，由 Rust 去掉 `?`、`#` 并解码一次，只处理图片。
 - 正文里的本地 Markdown 链接由前端解析（`src/lib/paths.js`）。
 - `open_external`、`reveal_in_folder`、`open_with_system`、`set_title`、`focus_window`（同时通过 `show-tab` 选中标签）、`app_version`。
-- `open_window(workspace)`、`set_floating`、`close_extra_window`（不是唯一窗口时关闭）。
+- `open_window(snapshot)`、`set_floating`、`close_extra_window`（不是唯一窗口时关闭）。
+- `scan_folder(path, filter, names)`、`git_status(path)`、`git_lines(path, text, tail)`；`find_folder(path)` 返回实际路径和已打开它的窗口；`add_recent_folder`、`remove_recent_folder`、`clear_recent_folders`。
 - `window_under_pointer`：指针下的另一个 MD Lite 窗口和其中的坐标，同时向它发 `tab-over` 以显示落点。Windows 用 `WindowFromPoint`，会考虑遮挡。
 
 ### §8 前端文档模型（`document.svelte.js`、`workbench.svelte.js`）
@@ -270,6 +293,8 @@ npx playwright install chromium
 - 编辑模式的大纲：脚注里的标题，以及与 `<h1>` 标签隔了空行的标题，可能与阅读模式不一致。
 
 - 标题文字恰好是 DOM 属性名时（例如 `Links`、`Images`、`Part`），净化会去掉它的 id，指向它的页内链接不跳转。第 0 期就有。
+- 阅读模式下，原始 HTML 块没有行号，里面的改动不显示 Git 标记。
+- 大写锁定打开时，在编辑器里按 Ctrl+Shift+F 会打开查找，而不是专注模式。第 0 期就有。
 
 少见，暂不处理：
 - Linux：跨窗口拖标签时不考虑窗口遮挡；Wayland 上取不到指针位置，不能跨窗口拖。

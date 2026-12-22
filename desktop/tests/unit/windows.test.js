@@ -132,7 +132,7 @@ describe('1.1 windows', () => {
 
   it('a tab moves to a new window that shows the same folder and nothing else', async () => {
     const { platform, workbench, tabs: [, b] } = await threeFiles();
-    await workbench.setWorkspace('/docs');
+    await workbench.openFolder('/docs');
     let second;
     platform.core.openWindow = (options) => { second = secondWindow(platform, options); };
     await workbench.moveToWindow(b);

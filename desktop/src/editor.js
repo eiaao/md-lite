@@ -1,4 +1,4 @@
-import { EditorState, EditorSelection, Compartment, Facet, Prec } from '@codemirror/state';
+import { EditorState, EditorSelection, Compartment, Facet, Prec, StateEffect, StateField } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, dropCursor, ViewPlugin, Decoration, WidgetType } from '@codemirror/view';
 import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo, addCursorAbove, addCursorBelow } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -390,6 +390,31 @@ const redoKeymap = [
   { key: 'Mod-y', run: redo, preventDefault: true },
 ];
 
+/** Lines that differ from the version staged in Git, marked left of the text; edits move them along. */
+const setLineMarks = StateEffect.define();
+const lineMarks = StateField.define({
+  create: () => Decoration.none,
+  update(marks, tr) {
+    const set = tr.effects.find((effect) => effect.is(setLineMarks));
+    return set ? decorateLines(tr.state.doc, set.value) : marks.map(tr.changes);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+function decorateLines(doc, changes) {
+  const decorations = [];
+  for (const { kind, start, end } of changes) {
+    // A deletion sits on the edge above the line after it, or below the last line.
+    if (kind === 'deleted') {
+      const last = start >= doc.lines;
+      decorations.push(lineClass(`git-deleted${last ? ' git-below' : ''}`).range(doc.line(last ? doc.lines : start + 1).from));
+    } else {
+      for (let n = start + 1; n <= Math.min(end, doc.lines); n++) decorations.push(lineClass(`git-${kind}`).range(doc.line(n).from));
+    }
+  }
+  return Decoration.set(decorations, true);
+}
+
 /** The document a state belongs to, so an edit always lands on its own document. */
 const ownerFacet = Facet.define({ combine: (values) => values[0] ?? null });
 const modeSlot = new Compartment();
@@ -421,6 +446,7 @@ export function editorExtensions({ owner, mode = 'edit', locked = false, onChang
     dropCursor(),
     EditorView.lineWrapping,
     EditorState.allowMultipleSelections.of(true),
+    lineMarks,
     kindSlot.of(kindExtension(owner?.kind ?? 'markdown', length)),
     search({ top: true }),
     highlightSelectionMatches(),
@@ -444,6 +470,11 @@ export function serializeState(state) {
 export function restoreState(json, options) {
   return EditorState.fromJSON(json, { extensions: editorExtensions(options) }, { history: historyField });
 }
+
+/** How far below the edge a line is put when it is scrolled to the top: less than `topLine` looks, so it finds that line. */
+const TOP_MARGIN = 4;
+/** `.cm-content`'s own room below the text (styles.css). */
+const END_PADDING = 80;
 
 /** The editor of one pane. States move between panes: `onChange` hears of a change by its document. */
 export function createEditor(parent, { onChange }) {
@@ -508,11 +539,20 @@ export function createEditor(parent, { onChange }) {
     topLine() {
       return view.state.doc.lineAt(positionBelowTop(8)).number - 1;
     },
+    /** How much has gone by, from 0 to 1. The room past the end in split view does not count. */
+    progress() {
+      const { scrollTop, scrollHeight, clientHeight } = view.scrollDOM;
+      const pastEnd = Math.max(0, parseFloat(getComputedStyle(view.contentDOM).paddingBottom) - END_PADDING);
+      const max = scrollHeight - pastEnd - clientHeight;
+      return max > 1 ? Math.min(1, scrollTop / max) : 1;
+    },
+    /** `{ kind, start, end }` as Git gives them (git.rs). */
+    setLineMarks(changes) { view.dispatch({ effects: setLineMarks.of(changes) }); },
     scrollToLine(lineIndex, select = true) {
       const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, lineIndex + 1)));
       view.dispatch({
         selection: select ? { anchor: line.from } : undefined,
-        effects: EditorView.scrollIntoView(line.from, { y: 'start', yMargin: 24 }),
+        effects: EditorView.scrollIntoView(line.from, { y: 'start', yMargin: TOP_MARGIN }),
       });
     },
   };

@@ -3,7 +3,7 @@
   import { kindOfName } from '../lib/fileTypes.js';
   import { getContext } from 'svelte';
   import { t } from '../i18n.svelte.js';
-  let { reader = $bindable(), article = $bindable(), hidden } = $props();
+  let { reader = $bindable(), article = $bindable(), marks = $bindable(), hidden } = $props();
   const wb = getContext('wb');
   const view = getContext('view');
   const pane = getContext('pane');
@@ -44,4 +44,5 @@
 <section class="p-reader" tabindex="-1" {hidden} bind:this={reader}>
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <article class="p-doc markdown" bind:this={article} onclick={(event) => wb.act(click(event))}></article>
+  <div class="p-marks" aria-hidden="true" bind:this={marks}></div>
 </section>

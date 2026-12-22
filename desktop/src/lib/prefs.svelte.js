@@ -4,17 +4,28 @@
 export const accents = { system: '#0a84ff', blue: '#0a84ff', teal: '#2a9fa8', purple: '#8e5cd9', pink: '#e0457b', orange: '#e8830c', green: '#2f9e44' };
 export const widths = { narrow: '620px', normal: '780px', wide: '980px', full: '100%' };
 
-export const defaults = { theme: 'system', width: 'normal', language: 'system', accent: 'blue', fontSize: 17, remote: false, updates: false, sidebar: true, split: 0.5, paneRatio: 0.5, lastUpdateCheck: 0 };
+export const SIDEBAR_WIDTH = 262;
+
+export const defaults = { theme: 'system', width: 'normal', language: 'system', accent: 'blue', fontSize: 17, remote: false, updates: false, sidebar: true, sidebarWidth: SIDEBAR_WIDTH, recentOpen: false, outline: true,
+  allFiles: false, showHidden: false, lineChanges: true, split: 0.5, paneRatio: 0.5, lastUpdateCheck: 0 };
+
+const boolean = (v) => typeof v === 'boolean';
 
 const valid = {
   theme: (v) => ['system', 'light', 'dark'].includes(v),
   width: (v) => v in widths,
-  language: (v) => ['system', 'en', 'es'].includes(v),
+  language: (v) => ['system', 'zh-Hans', 'en', 'es'].includes(v),
   accent: (v) => v in accents,
   fontSize: (v) => Number.isInteger(v) && v >= 12 && v <= 28,
-  remote: (v) => typeof v === 'boolean',
-  updates: (v) => typeof v === 'boolean',
-  sidebar: (v) => typeof v === 'boolean',
+  remote: boolean,
+  updates: boolean,
+  sidebar: boolean,
+  sidebarWidth: (v) => Number.isInteger(v) && v >= 172,
+  recentOpen: boolean,
+  outline: boolean,
+  allFiles: boolean,
+  showHidden: boolean,
+  lineChanges: boolean,
   split: (v) => typeof v === 'number' && v >= 0.25 && v <= 0.75,
   paneRatio: (v) => typeof v === 'number' && v >= 0.22 && v <= 0.78,
   lastUpdateCheck: (v) => typeof v === 'number',
@@ -50,11 +61,14 @@ export class Prefs {
 
 export class Recent {
   files = $state([]);
+  /** Working folders, newest first. */
+  folders = $state([]);
   rev = 0;
 
-  apply({ rev, files }) {
+  apply({ rev, files, folders }) {
     if (rev <= this.rev) return;
     this.rev = rev;
     this.files = files;
+    this.folders = folders;
   }
 }

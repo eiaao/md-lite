@@ -39,6 +39,49 @@ flowchart LR
 
 **Abierto por naturaleza.** Código abierto bajo licencia MIT. Consulta la especificación [GFM](https://github.github.com/gfm/).
 `,
+  'zh-Hans': `# 欢迎使用 MD Lite
+
+按 **Ctrl+Shift+O** 打开项目文件夹，在左侧文件树中选一篇文档开始阅读。也可以按 **Ctrl+O** 打开文件，或直接把文件拖到窗口里。
+
+> [!TIP]
+> 右侧的**文档大纲**可按章节跳转，点击工具栏右侧的列表按钮收起或展开。按 **Ctrl+E** 切换阅读与编辑，按 **Ctrl+/** 查看快捷键。
+
+## 选择视图
+
+| 模式 | 快捷键 | 用途 |
+| --- | :---: | --- |
+| 阅读 | Ctrl+1 | 查看排版后的文档 |
+| 编辑 | Ctrl+2 | 在正文中直接修改内容 |
+| 源码 | Ctrl+3 | 查看和编辑 Markdown 原文 |
+| 分屏 | Ctrl+4 | 对照源码与阅读效果 |
+
+## 浏览项目
+
+- 在左侧搜索框输入文件名或路径，按 **Enter** 打开第一个结果。
+- **Ctrl+F** 查找当前文档中的文字。
+- **Ctrl+T** 新建标签页，按住 **Ctrl** 点击文件可在新标签页打开。
+- **Ctrl+Shift+F** 进入或退出专注模式。
+
+## 编辑与保存
+
+新笔记按 **Ctrl+S** 选择保存位置。已有的本地文件会自动保存。按 **Ctrl+Z** 撤销，按 **Ctrl+Y** 重做。
+
+- [x] 打开欢迎文档
+- [ ] 点击方框试试任务列表
+
+### 代码与图表
+
+\`\`\`js
+const title = "我的第一篇笔记"
+\`\`\`
+
+\`\`\`mermaid
+flowchart LR
+    A[打开项目] --> B[选择文档] --> C[阅读]
+\`\`\`
+
+更多用法请参考 [Markdown 指南](https://www.markdownguide.org/basic-syntax/) 和 [GFM 规范](https://github.github.com/gfm/)。
+`,
   en: `# A little space for your ideas.
 
 Less interface. More clarity. **MD Lite** reads and edits Markdown in a calm, lightweight experience.

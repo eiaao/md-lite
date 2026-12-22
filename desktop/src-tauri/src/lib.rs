@@ -2,6 +2,8 @@ mod app;
 mod commands;
 mod disk;
 mod error;
+mod folder;
+mod git;
 mod lifecycle;
 mod pathkey;
 mod recovery;
@@ -59,7 +61,15 @@ pub fn run() {
             commands::window_under_pointer,
             commands::app_version,
             commands::resolve_asset,
-            commands::list_markdown,
+            commands::scan_folder,
+            commands::git_status,
+            commands::git_lines,
+            commands::find_folder,
+            commands::add_recent_folder,
+            commands::remove_recent_folder,
+            commands::clear_recent_folders,
+            commands::remember_folder_tabs,
+            commands::folder_tabs,
             commands::is_dir
         ])
         .build(tauri::generate_context!())

@@ -1,12 +1,14 @@
 <script>
   import { getContext } from 'svelte';
-  import { t } from '../i18n.svelte.js';
+  import { t, currentLanguage } from '../i18n.svelte.js';
   import Icon from './Icon.svelte';
   import { isProse, labelOf } from '../lib/fileTypes.js';
+  import { wordCount } from '../lib/words.js';
+  const wb = getContext('wb');
   const pane = getContext('pane');
   const view = getContext('view');
   const doc = $derived(pane.selected?.doc);
-  const words = $derived((doc?.text.match(/\S+/g) || []).length);
+  const words = $derived(wordCount(doc?.text ?? '', currentLanguage()));
   const lines = $derived(doc?.text ? doc.text.split('\n').length : 0);
   const saveState = $derived.by(() => {
     if (!doc) return '';
@@ -27,6 +29,11 @@
   {/if}
   <span class="p-stat-progress">{Math.round(view.progress * 100)}%</span>
   <span class="spacer"></span>
+  {#if pane.selected?.lines.tracked}
+    <button class="p-git-toggle" class:active={wb.prefs.values.lineChanges} aria-pressed={wb.prefs.values.lineChanges}
+      title={t('Marca las líneas añadidas, modificadas o eliminadas respecto a la versión preparada en Git')}
+      onclick={() => wb.act(wb.prefs.update({ lineChanges: !wb.prefs.values.lineChanges }))}>± {t('Cambios de Git')}</button>
+  {/if}
   <span class="p-save-state">{saveState}</span>
   <span class="accent-dot"></span>
   <span class="p-mode-label">{modeLabel}</span>

@@ -31,6 +31,13 @@ const names = {
   '.zshrc': 'shell', '.bashrc': 'shell', '.bash_profile': 'shell', '.profile': 'shell',
 };
 
+/** The same rules as `kindOfName`, for the folder scan (folder.rs): it looks into any other file. */
+export const knownNames = {
+  extensions: [...markdown, 'csv', 'tsv', 'log', 'txt', 'text', ...Object.keys(code)],
+  names: Object.keys(names),
+  prefixes: ['.env', 'dockerfile'],
+};
+
 /** Past this many characters highlighting would stall opening the file. */
 export const HIGHLIGHT_LIMIT = 400_000;
 const SAMPLE = 16_384;
@@ -51,7 +58,7 @@ export function kindOfName(path) {
   if (extension === 'txt' || extension === 'text') return 'text';
   if (Object.hasOwn(code, extension)) return `code:${code[extension]}`;
   if (Object.hasOwn(names, name)) return `code:${names[name]}`;
-  // ".env.local", "Dockerfile.dev" and friends.
+  // ".env.local", "Dockerfile.dev" and friends (also in knownNames).
   if (name.startsWith('.env')) return 'code:ini';
   if (name.startsWith('dockerfile')) return 'code:dockerfile';
   return null;

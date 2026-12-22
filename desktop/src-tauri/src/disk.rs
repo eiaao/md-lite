@@ -2,6 +2,7 @@
 //! files, permissions, line endings, and one lock per path key.
 
 use crate::error::{AppError, AppResult};
+use crate::git::Tail;
 use crate::pathkey;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
@@ -61,8 +62,8 @@ pub struct ReadResult {
     pub line_ending: LineEnding,
     pub baseline: Baseline,
     pub size: u64,
-    /// The text is only the end of a long log.
-    pub tail: bool,
+    /// The text is only this end of a long log.
+    pub tail: Option<Tail>,
 }
 
 /// TextDetection.swift `decodeText`, over the whole file: valid UTF-8, not a PDF or binary plist,
@@ -95,8 +96,9 @@ pub fn is_log(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("log"))
 }
 
-/// The last `LOG_TAIL` bytes of a longer log, starting at a line; `None` when it is not one.
-fn read_log_tail(file: &mut File, path: &Path) -> io::Result<Option<Vec<u8>>> {
+/// The last `LOG_TAIL` bytes of a longer log, starting at a line, and where they are; `None` when
+/// it is not one.
+fn read_log_tail(file: &mut File, path: &Path) -> io::Result<Option<(Vec<u8>, Tail)>> {
     let len = file.metadata()?.len();
     if !is_log(path) || len <= LOG_TAIL {
         return Ok(None);
@@ -104,26 +106,26 @@ fn read_log_tail(file: &mut File, path: &Path) -> io::Result<Option<Vec<u8>>> {
     file.seek(SeekFrom::Start(len - LOG_TAIL))?;
     let mut bytes = Vec::new();
     file.take(LOG_TAIL).read_to_end(&mut bytes)?;
+    let end = len - LOG_TAIL + bytes.len() as u64;
     if let Some(newline) = bytes.iter().position(|&b| b == b'\n') {
         bytes.drain(..=newline);
     }
-    Ok(Some(bytes))
+    let start = end - bytes.len() as u64;
+    Ok(Some((bytes, Tail { start, end })))
 }
 
 pub fn read_document(path: &Path) -> AppResult<ReadResult> {
     let at = |e| AppError::io_at(e, path.display());
     pathkey::require_file(path)?;
     let mut file = File::open(path).map_err(at)?;
-    let tail = read_log_tail(&mut file, path).map_err(at)?;
-    let is_tail = tail.is_some();
-    let bytes = match tail {
-        Some(bytes) => bytes,
+    let (bytes, tail) = match read_log_tail(&mut file, path).map_err(at)? {
+        Some((bytes, tail)) => (bytes, Some(tail)),
         None => {
             let bytes = read_limited(&mut file).map_err(at)?.ok_or_else(|| AppError::new("too-large", path.display().to_string()))?;
             if !is_text(&bytes) {
                 return Err(AppError::new("not-text", path.display().to_string()));
             }
-            bytes
+            (bytes, None)
         }
     };
     let baseline = baseline_of(&file, &bytes).map_err(at)?;
@@ -139,7 +141,7 @@ pub fn read_document(path: &Path) -> AppResult<ReadResult> {
         line_ending,
         size: baseline.size,
         baseline,
-        tail: is_tail,
+        tail,
     })
 }
 
@@ -153,7 +155,7 @@ pub fn stat(path: &Path) -> AppResult<Option<Baseline>> {
     };
     // The same bytes `read_document` hashes, or an unchanged long log would look changed.
     let bytes = match read_log_tail(&mut file, path).map_err(at)? {
-        Some(bytes) => bytes,
+        Some((bytes, _)) => bytes,
         None => {
             let mut bytes = Vec::new();
             file.read_to_end(&mut bytes).map_err(at)?;
@@ -274,7 +276,7 @@ mod tests {
         bytes.extend_from_slice(b"\xff last\n");
         fs::write(&log, &bytes).unwrap();
         let read = read_document(&log).unwrap();
-        assert!(read.tail && read.text.starts_with("line ") && read.text.ends_with(" last\n"));
+        assert!(read.tail.is_some() && read.text.starts_with("line ") && read.text.ends_with(" last\n"));
         assert!(read.text.len() as u64 <= LOG_TAIL + 8);
         assert_eq!(read.baseline.size, bytes.len() as u64);
         assert_eq!(stat(&log).unwrap().unwrap(), read.baseline);
@@ -282,7 +284,7 @@ mod tests {
         let short = dir.path().join("short.log");
         fs::write(&short, "a\nb\n").unwrap();
         let read = read_document(&short).unwrap();
-        assert!(!read.tail);
+        assert_eq!(read.tail, None);
         assert_eq!(read.text, "a\nb\n");
     }
 

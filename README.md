@@ -18,6 +18,8 @@
 
 左栏显示文件树和收藏。打开工作文件夹后，可在文件树上方按文件名或相对路径搜索。点击结果打开文件，回车打开第一项，在搜索框按 Esc 或点击清空按钮返回文件树。底部的反向链接、最近打开默认折叠，点击标题可分别展开。拖动侧栏右边缘即可调整宽度，松手后自动记住，双击分隔线恢复默认宽度。Markdown 文档在阅读、编辑和分栏模式下，正文右侧显示文档大纲（分栏时在右半边），点击标题跳转，正文让出位置并重新居中；源码模式不显示。工具栏右侧的列表按钮是大纲的开关，默认打开，所有窗口共用并自动记住。窗格宽度不足 600pt 或进入专注模式时大纲暂不显示，开关状态不变。在标签页上按鼠标中键可关闭该标签页，与点击关闭按钮相同：已有文件的改动会自动保存，未命名文档有改动时会询问是否保存。网址仍可打开，RSS 和 Atom 作为普通文本读取。
 
+以上说明以 macOS 版为准。Windows 版（[`desktop/`](desktop)）已有简体中文、文件树筛选与搜索、Git 状态和变更标记、最近的文件夹及其标签页、右侧大纲；快捷键把 ⌘ 换成 Ctrl，在资源管理器中定位代替 Finder。网页、收藏、反向链接等尚未移植，进度见 [ROADMAP](desktop/ROADMAP.md)。
+
 本分支生成独立的 **MD Lite CN.app**，使用单独的偏好设置、草稿和版本历史目录。更新检查指向本仓库。原版的下载链接和截图仅供参考，构建本分支请看[源码构建](#build-from-source)。
 
 <img src="docs/brand/md-lite-mark.svg" alt="MD Lite logo" width="180">
@@ -160,7 +162,7 @@ The shortcuts are the ones below with **Ctrl** in place of **⌘**; **F9** shows
 
 ### Windows and Linux (Tauri)
 
-Each release also ships **MD Lite for Windows** (`MD-Lite-…-windows-x64-setup.exe`, installs for the current user, no admin rights) and **MD Lite for Linux** (`.AppImage` and `.deb`). It is a separate, lightweight [Tauri](https://tauri.app) app in [`desktop/`](desktop) that uses the system WebView: the same GitHub Flavored Markdown, HTML, alerts, code highlighting, and Mermaid rendering; code, configuration, CSV and text files shown as they are, and logs that follow new lines; Reading, Editor, Source, and Split modes with undo; tabs you can drag between two panes and between windows; keep on top; working folders; autosave; the outline navigator; and `Ctrl` versions of the shortcuts. The Windows installer is not code-signed yet, so SmartScreen may ask you to confirm the first launch.
+Each release also ships **MD Lite for Windows** (`MD-Lite-…-windows-x64-setup.exe`, installs for the current user, no admin rights) and **MD Lite for Linux** (`.AppImage` and `.deb`). It is a separate, lightweight [Tauri](https://tauri.app) app in [`desktop/`](desktop) that uses the system WebView: the same GitHub Flavored Markdown, HTML, alerts, code highlighting, and Mermaid rendering; code, configuration, CSV and text files shown as they are, and logs that follow new lines; Reading, Editor, Source, and Split modes with undo; tabs you can drag between two panes and between windows; keep on top; working folders with file search, an all-files view, Git states, and their own tabs restored when you come back; Git change marks beside the text; autosave; the outline beside the page; English, Spanish, and Simplified Chinese; and `Ctrl` versions of the shortcuts. The Windows installer is not code-signed yet, so SmartScreen may ask you to confirm the first launch.
 
 To make MD Lite open Markdown files on double-click, choose **MD Lite ▸ Use MD Lite for .md Files…** — a short guide walks you through it. **Check for Updates…** in the same menu compares your version with the latest GitHub release.
 

@@ -132,6 +132,7 @@ test.describe('G7 sidebar', () => {
     await expect(tree.locator('.tree-row.active')).toHaveText('one');
     await tree.locator('.tree-row', { hasText: 'three' }).click({ modifiers: ['ControlOrMeta'] });
     await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
+    await page.locator('#recent-block .disclosure').click();
     await expect(page.locator('#recent .recent-row .name')).toHaveText(['three.md', 'one.md']);
     await page.locator('#recent .recent-row', { hasText: 'one.md' }).click();
     await expect(page.locator('.p-doc-title')).toHaveText('one');
@@ -142,15 +143,14 @@ test.describe('G7 sidebar', () => {
   test('G7 outline filter, collapse, jump, follow and Ctrl+Alt+arrows', async ({ app, page }) => {
     const text = Array.from({ length: 12 }, (_, i) => `# Part ${i + 1}\n\n## Detail ${i + 1}\n\n${'Words to read. '.repeat(80)}\n`).join('\n');
     await app.open('/docs/outline.md', text);
-    const outline = page.locator('#outline');
-    await expect(page.locator('#outline-count')).toHaveText('24');
-    await expect(page.locator('#outline-filter')).toBeVisible();
-    await page.locator('#outline-filter').fill('Detail 1');
+    const outline = page.locator('.p-outline');
+    await expect(outline.locator('.outline-row')).toHaveCount(24);
+    await page.locator('.p-outline-filter').fill('Detail 1');
     await expect(outline.locator('.outline-row')).toHaveText(['Detail 1', 'Detail 10', 'Detail 11', 'Detail 12']);
-    await page.locator('#outline-filter').fill('');
-    await page.locator('#collapse-all').click();
+    await page.locator('.p-outline-filter').fill('');
+    await page.locator('.p-collapse-all').click();
     await expect(outline.locator('.outline-row')).toHaveCount(12);
-    await page.locator('#collapse-all').click();
+    await page.locator('.p-collapse-all').click();
     await expect(outline.locator('.outline-row')).toHaveCount(24);
     await outline.locator('.outline-row', { hasText: 'Part 6' }).click();
     await expect(outline.locator('.outline-row.active')).toHaveText('Part 6');
@@ -328,6 +328,7 @@ test.describe('G11 window', () => {
     const seen = answer(page);
     await page.locator('#new-button').click();
     await page.keyboard.type('Draft line');
+    await page.evaluate(() => window.mdlite.workbench.prefs.update({ recentOpen: true }));
     const reply = await page.evaluate(() => window.mdlite.platform.requestClose());
     expect(reply.ok).toBe(true);
     expect(seen).toEqual([]);
