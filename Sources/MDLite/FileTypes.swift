@@ -11,13 +11,20 @@ enum DocumentKind: Equatable {
     case table(separator: Character)
     /// A log: monospaced, read-only, and it follows the end of the file as it grows.
     case log
+    /// An SVG file: read as the drawing, edited as its source.
+    case svg
+    /// A Jupyter notebook: read as a document, edited as its JSON.
+    case notebook
+    /// Not text: looked at in a viewer of its own, never read into the document or written.
+    case viewer(FileViewer)
 
     var isMarkdown: Bool { self == .markdown }
-    var isReadOnly: Bool { self == .log }
+    var isReadOnly: Bool { self == .log || viewer != nil }
+    var viewer: FileViewer? { if case .viewer(let viewer) = self { return viewer } else { return nil } }
     var isMonospaced: Bool {
         switch self {
         case .markdown, .text: return false
-        case .code, .table, .log: return true
+        case .code, .table, .log, .svg, .notebook, .viewer: return true
         }
     }
 
@@ -25,6 +32,8 @@ enum DocumentKind: Equatable {
     var language: String? {
         switch self {
         case .code(let language): return language
+        case .svg: return "xml"
+        case .notebook: return "json"
         default: return nil
         }
     }
@@ -37,6 +46,9 @@ enum DocumentKind: Equatable {
         case .text: return "TXT"
         case .table(let separator): return separator == "\t" ? "TSV" : "CSV"
         case .log: return "LOG"
+        case .svg: return "SVG"
+        case .notebook: return "IPYNB"
+        case .viewer: return nil
         }
     }
 
@@ -48,9 +60,16 @@ enum DocumentKind: Equatable {
         case .text: return "doc.plaintext"
         case .table: return "tablecells"
         case .log: return "list.bullet.rectangle"
+        case .svg, .viewer(.image): return "photo"
+        case .notebook: return "text.book.closed"
+        case .viewer(.pdf), .viewer(.office): return "doc.richtext"
+        case .viewer(.media): return "play.rectangle"
         }
     }
 }
+
+/// The viewers for files that are not text.
+enum FileViewer { case image, pdf, media, office }
 
 enum FileTypes {
     static let markdown: Set<String> = ["md", "markdown", "mdown", "mkd"]
@@ -62,7 +81,7 @@ enum FileTypes {
         "json": "json", "jsonc": "json", "geojson": "json",
         "yaml": "yaml", "yml": "yaml",
         "toml": "ini", "ini": "ini", "conf": "ini", "cfg": "ini", "env": "ini", "properties": "ini",
-        "xml": "xml", "plist": "xml", "svg": "xml",
+        "xml": "xml", "plist": "xml",
         "py": "python", "rb": "ruby", "pl": "perl", "r": "r",
         "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript",
         "ts": "typescript", "tsx": "typescript",
@@ -87,6 +106,29 @@ enum FileTypes {
     static let text: Set<String> = ["txt", "text"]
     static let tables: [String: Character] = ["csv": ",", "tsv": "\t"]
     static let logs: Set<String> = ["log"]
+    /// What the system's own frameworks show; other formats go to their app. Keynote's "key" is not here, see `viewer(of:)`.
+    static let viewers: [FileViewer: Set<String>] = [
+        .image: ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "tiff", "tif", "bmp", "ico", "icns", "psd"],
+        .pdf: ["pdf"],
+        .media: ["mp3", "m4a", "aac", "wav", "aiff", "aif", "flac", "caf", "mp4", "m4v", "mov"],
+        .office: ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "rtfd", "odt", "pages", "numbers"]
+    ]
+
+    /// The viewer a file opens in; nil when it is read as text.
+    static func viewer(of url: URL) -> FileViewer? {
+        if let kind = kind(of: url) { return kind.viewer }
+        // A Keynote presentation (a zip file or a package), or a private key, which is text.
+        guard url.pathExtension.lowercased() == "key" else { return nil }
+        if isPackage(url) { return .office }
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        return (try? file.read(upToCount: 2)) == Data("PK".utf8) ? .office : nil
+    }
+
+    /// Some documents, such as older Pages files, are folders shown as one file.
+    static func isDocumentPackage(_ url: URL) -> Bool { isPackage(url) && viewer(of: url) != nil }
+
+    private static func isPackage(_ url: URL) -> Bool { (try? url.resourceValues(forKeys: [.isPackageKey]))?.isPackage == true }
 
     static func kind(of url: URL) -> DocumentKind? {
         let name = url.lastPathComponent.lowercased()
@@ -95,6 +137,9 @@ enum FileTypes {
         if let separator = tables[ext] { return .table(separator: separator) }
         if logs.contains(ext) { return .log }
         if text.contains(ext) { return .text }
+        if ext == "svg" { return .svg }
+        if ext == "ipynb" { return .notebook }
+        if let viewer = viewers.first(where: { $0.value.contains(ext) })?.key { return .viewer(viewer) }
         if let language = code[ext] { return .code(language: language) }
         if let language = names[name] { return .code(language: language) }
         // ".env.local", "Dockerfile.dev" and friends.

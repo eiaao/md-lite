@@ -77,7 +77,7 @@ enum WikiLinks {
         var found: [Mention] = []
         for other in files where other.standardizedFileURL != file.standardizedFileURL && FileTypes.kind(of: other) == .markdown {
             guard let size = try? other.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_000_000,
-                  let text = try? String(contentsOf: other, encoding: .utf8) else { continue }
+                  let text = (try? Data(contentsOf: other)).flatMap(FileTypes.decode)?.text else { continue }
             let lower = text.lowercased()
             guard lower.contains(name) else { continue }
             var offset = 0

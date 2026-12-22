@@ -76,6 +76,10 @@ final class ReaderStore: ObservableObject {
     private var lineChangesWork: DispatchWorkItem?
     private var showsLineChanges: Bool
     private var localKind: DocumentKind = .text
+    /// How the file is stored. New documents are UTF-8.
+    @Published private(set) var encoding = TextEncoding.utf8
+    /// Shows files that are not text. Kept with the tab, like `controller`, so zoom and place survive switching tabs.
+    lazy var viewerController = ViewerController(store: self)
     /// A document read from the web. Read-only; "Save a Copy" keeps it.
     @Published private(set) var remoteURL: URL?
     @Published private(set) var isLoadingRemote = false
@@ -207,7 +211,11 @@ final class ReaderStore: ObservableObject {
     /// What kind of file this tab shows. Notes, pasted text and the welcome page are Markdown.
     var kind: DocumentKind {
         if fileURL != nil { return localKind }
-        if let remoteURL { return FileTypes.kind(of: remoteURL) ?? .markdown }
+        if let remoteURL {
+            // Only text is read from the web, whatever the address ends in.
+            let kind = FileTypes.kind(of: remoteURL) ?? .markdown
+            return kind.viewer == nil ? kind : .markdown
+        }
         return .markdown
     }
     /// Logs and web pages are only read.
@@ -247,7 +255,7 @@ final class ReaderStore: ObservableObject {
         NotificationCenter.default.publisher(for: .mermaidDidRender)
             .sink { [weak self] _ in
                 // Diagrams and formulas arrive later; only documents that have some redraw.
-                guard let self, self.kind.isMarkdown, self.source.contains("mermaid") || self.source.contains("$") || self.source.contains("```math") else { return }
+                guard let self, self.kind.isMarkdown || self.kind == .notebook, self.source.contains("mermaid") || self.source.contains("$") || self.source.contains("```math") else { return }
                 self.renderNow()
             }
             .store(in: &subscriptions)
@@ -349,20 +357,22 @@ final class ReaderStore: ObservableObject {
         guard url != fileURL || !isDirty else { return }
         guard confirmDiscard() else { return }
         do {
-            let (text, window) = try readFile(url)
+            let viewer = FileTypes.viewer(of: url)
+            let file = try viewer == nil ? readFile(url) : checkedForViewer(url)
             reloadWork?.cancel()
             isPastedDocument = false
             isNewNote = false
-            localKind = FileTypes.kind(of: url, source: text)
-            logWindow = window
+            localKind = viewer.map(DocumentKind.viewer) ?? FileTypes.kind(of: url, source: file.text)
+            encoding = file.encoding
+            logWindow = file.logWindow
             fileURL = url
             remoteURL = nil
-            lastWritten = text
+            lastWritten = file.text
             if !prefs.alwaysLoadRemoteImages { remoteImagesAllowed = false }
             // The live Markdown editor means nothing for code; logs are only read.
             if kind.isReadOnly || (!kind.isMarkdown && mode == .edit) { mode = .read }
             followsEnd = true
-            replaceSource(text)
+            replaceSource(file.text)
             let remembered = ReadingPositions.offset(for: url).map { ScrollTarget.source($0) }
             scrollRequest = ScrollRequest(id: scrollRequest.id + 1, target: kind == .log ? .bottom : (remembered ?? .top))
             if remember { prefs.addRecent(url) }
@@ -372,8 +382,22 @@ final class ReaderStore: ObservableObject {
         }
     }
 
-    /// The file's text. For a long log only its end, starting at a line, with where that is in the file.
-    private func readFile(_ url: URL) throws -> (text: String, logWindow: (readLength: Int, tailStart: Int)?) {
+    private struct FileContent {
+        var text = ""
+        var encoding = TextEncoding.utf8
+        /// For a long log, of which only the end is read, starting at a line: where that is in the file.
+        var logWindow: (readLength: Int, tailStart: Int)?
+    }
+
+    /// A file for a viewer: the viewer reads it, the document itself stays empty.
+    private func checkedForViewer(_ url: URL) throws -> FileContent {
+        guard FileManager.default.isReadableFile(atPath: url.path) else {
+            throw CocoaError(FileManager.default.fileExists(atPath: url.path) ? .fileReadNoPermission : .fileReadNoSuchFile)
+        }
+        return FileContent()
+    }
+
+    private func readFile(_ url: URL) throws -> FileContent {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
         let size = values.fileSize ?? Int.max
         guard values.isRegularFile == true else { throw ReaderError.tooLarge }
@@ -391,12 +415,12 @@ final class ReaderStore: ObservableObject {
                 tailStart = offset + (newline - data.startIndex) + 1
                 data = data[(newline + 1)...]
             }
-            return (String(decoding: data, as: UTF8.self), (readLength, tailStart))
+            return FileContent(text: String(decoding: data, as: UTF8.self), logWindow: (readLength, tailStart))
         }
         guard size <= 5_000_000 else { throw ReaderError.tooLarge }
         let data = try Data(contentsOf: url)
-        guard let text = FileTypes.decodeText(data) else { throw ReaderError.invalidText }
-        return (text, nil)
+        guard let decoded = FileTypes.decode(data) else { throw ReaderError.invalidText }
+        return FileContent(text: decoded.text, encoding: decoded.encoding)
     }
 
     private static let logTail = 2_000_000
@@ -408,6 +432,7 @@ final class ReaderStore: ObservableObject {
         fileURL = nil
         remoteURL = nil
         lastWritten = nil
+        encoding = .utf8
     }
 
     private var localizedWelcome: String {
@@ -746,6 +771,12 @@ final class ReaderStore: ObservableObject {
 
     @discardableResult
     func saveAs() -> Bool {
+        if kind.viewer != nil, let fileURL {
+            guard let copy = DocumentActions.saveCopy(of: fileURL, prefs: prefs) else { return false }
+            workbench?.refreshWorkspace()
+            open(copy)
+            return true
+        }
         let panel = NSSavePanel()
         let original = fileURL ?? remoteURL
         let ext = kind.isMarkdown ? "md" : (original?.pathExtension.isEmpty == false ? original!.pathExtension : "txt")
@@ -773,10 +804,11 @@ final class ReaderStore: ObservableObject {
     }
 
     private func write(to url: URL) -> Bool {
+        let data = encodedSource()
         // The text being replaced is kept first, so any save can be undone from Version History.
         History.snapshot(before: source, at: url)
         do {
-            try source.write(to: url, atomically: true, encoding: .utf8)
+            try data.write(to: url, options: .atomic)
             lastWritten = source
             isDirty = false
             lastSaved = Date()
@@ -786,6 +818,23 @@ final class ReaderStore: ObservableObject {
             self.error = "\(t("No se pudo guardar")): \(error.localizedDescription)"
             return false
         }
+    }
+
+    /// Asked when the text has characters its encoding does not, such as an emoji in a GBK file.
+    lazy var chooseEncoding: () -> TextEncoding = { [unowned self] in
+        let alert = NSAlert()
+        alert.messageText = String(format: t("“%@” tiene caracteres que no existen en GBK"), title)
+        alert.informativeText = t("UTF-8 sirve en casi todas partes. GB18030 sigue siendo legible para los programas chinos, salvo los más antiguos.")
+        alert.addButton(withTitle: t("Guardar en UTF-8"))
+        alert.addButton(withTitle: t("Guardar en GB18030"))
+        return alert.runModal() == .alertSecondButtonReturn ? .gb18030 : .utf8
+    }
+
+    /// The text as it is stored on disk.
+    func encodedSource() -> Data {
+        if let data = encoding.data(for: source) { return data }
+        encoding = chooseEncoding()
+        return encoding.data(for: source)!
     }
 
     func reload() {
@@ -805,11 +854,19 @@ final class ReaderStore: ObservableObject {
 
     private func loadFromDisk(_ url: URL, force: Bool = false) {
         do {
-            let (updated, window) = try readFile(url)
+            if kind.viewer != nil {
+                _ = try checkedForViewer(url)
+                watch(url)
+                viewerController.reload()
+                return
+            }
+            let file = try readFile(url)
+            let updated = file.text
             watch(url)
             // This app's own saves come back here too; only a change from outside counts.
             if !force && (updated == lastWritten || updated == source || isDirty) { return }
-            logWindow = window
+            logWindow = file.logWindow
+            encoding = file.encoding
             lastWritten = updated
             let top = currentHeading
             let following = kind == .log && followsEnd
@@ -826,7 +883,7 @@ final class ReaderStore: ObservableObject {
     }
 
     private func errorMessage(_ error: Error) -> String {
-        if error is ReaderError { return t("Elige un archivo de texto UTF-8 de hasta 5 MB.") }
+        if let error = error as? ReaderError { return t(error.key) }
         return error.localizedDescription
     }
 
@@ -871,12 +928,12 @@ final class ReaderStore: ObservableObject {
     /// While the marks are off only whether the file is tracked is checked, so the footer can offer the switch.
     func refreshGitLines(base: Bool) {
         if base { gitNeedsBase = true; gitStale = false }
-        guard !gitJobRunning, let url = fileURL else { return }
+        guard !gitJobRunning, let url = fileURL, kind.viewer == nil else { return }
         let enabled = showsLineChanges, fetch = gitNeedsBase
         guard fetch || (enabled && stagedContent != nil && lineChanges?.textVersion != textVersion) else { return }
         gitNeedsBase = false
         gitJobRunning = true
-        let generation = gitGeneration, version = textVersion, staged = stagedContent
+        let generation = gitGeneration, version = textVersion, staged = stagedContent, encoding = encoding
         let current: LineDiffSource = logWindow.map { .logFile(url, readLength: $0.readLength, tailStart: $0.tailStart) } ?? .text(source)
         Task.detached(priority: .utility) { [weak self] in
             await GitLineQueue.shared.acquire()
@@ -889,6 +946,8 @@ final class ReaderStore: ObservableObject {
             if GitStatus.gitAvailable, await MainActor.run(body: { [weak self] in self?.gitGeneration == generation }) {
                 if fetch {
                     if enabled { base = GitLines.stagedContent(of: url) } else { base = nil }
+                    // The two texts are compared as UTF-8.
+                    if encoding != .utf8, let text = base.flatMap(FileTypes.decode)?.text { base = Data(text.utf8) }
                     tracked = enabled ? base != nil : GitLines.isTracked(url)
                 }
                 changes = enabled ? base.flatMap { GitLines.changes(base: $0, current: current) } : nil
@@ -941,14 +1000,18 @@ final class ReaderStore: ObservableObject {
     }
 
     func find(_ action: NSTextFinder.Action) {
+        guard kind.viewer == nil else { return }
         if action == .showFindInterface { findRequest += 1 } else { document?.find(action) }
     }
 
+    /// Text size, or the size of the picture or page in a viewer.
     func zoom(_ delta: Double) {
+        if kind.viewer != nil { viewerController.zoom(delta); return }
         fontSize = min(28, max(12, fontSize + delta))
     }
 
     func resetZoom() {
+        if kind.viewer != nil { viewerController.fit(); return }
         fontSize = 17
     }
 
@@ -1058,7 +1121,10 @@ final class ReaderStore: ObservableObject {
 
 private enum ReaderError: LocalizedError {
     case tooLarge, invalidText
-    var errorDescription: String? { "Elige un archivo de texto UTF-8 de hasta 5 MB." }
+    var key: String {
+        self == .tooLarge ? "Elige un archivo de texto de hasta 5 MB." : "No es un archivo de texto en UTF-8, UTF-16, GBK o GB18030."
+    }
+    var errorDescription: String? { key }
 }
 
 let welcomeMarkdown = """

@@ -126,14 +126,26 @@ final class MarkdownRenderer {
 
     /// A file that is not Markdown, shown as it is: code in a highlighted block, text and logs as written.
     func render(file text: String, kind: DocumentKind) -> RenderedDocument {
+        if kind == .notebook, let document = FileTypes.markdownNotebook(from: text) { return render(document) }
         output = NSMutableAttributedString()
         outline = []; blocks = []; remote = []; decorations = []; html = []; htmlTables = []
         source = text as NSString
         map = SourceMap(text)
+        if kind == .svg, let image = NSImage(data: Data(text.utf8)), image.size.width > 0, image.size.height > 0 {
+            // Icons are drawn larger than they are, to be seen; nothing gets wider than the column.
+            let scale = min(max(1, 256 / max(image.size.width, image.size.height)), maxImageWidth / image.size.width)
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            appendAttachment(MDImageCell(image: image, size: NSSize(width: image.size.width * scale, height: image.size.height * scale)),
+                             [.font: bodyFont, .paragraphStyle: style])
+            blocks.append(RenderedBlock(source: NSRange(location: 0, length: 0), rendered: NSRange(location: 0, length: 0)))
+            return RenderedDocument(text: output.copy() as! NSAttributedString, outline: [], source: text, blocks: blocks)
+        }
         switch kind {
         case .table(let separator):
             return render(FileTypes.markdownTable(from: text, separator: separator))
-        case .code(let language):
+        case .code, .svg, .notebook:
+            let language = kind.language
             var body = language == "json" ? FileTypes.prettyJSON(text) : text
             while body.hasSuffix("\n") { body.removeLast() }
             // Highlighting is regex work; past a few hundred KB it would stall opening the file.
@@ -142,7 +154,7 @@ final class MarkdownRenderer {
             // its header (language, Copy, Run). A one-point line in front gives it room.
             append("\u{200B}\n", [.font: NSFont.systemFont(ofSize: 1), .foregroundColor: NSColor.clear])
             renderCodeBox(body, language: highlight, label: language, Context())
-        case .text, .log, .markdown:
+        case .text, .log, .markdown, .viewer:
             let monospaced = kind == .log
             let font = monospaced ? NSFont.monospacedSystemFont(ofSize: size * 0.8, weight: .regular) : bodyFont
             let style = NSMutableParagraphStyle()

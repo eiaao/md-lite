@@ -60,13 +60,13 @@ struct FileNode: Identifiable, Hashable {
         if values.isSymbolicLink == true || values.isAliasFile == true || values.isApplication == true {
             action = .finder
         } else if values.isRegularFile == true {
-            if try FileTypes.kind(of: url) != nil || FileTypes.hasTextContent(url) {
+            if try FileTypes.kind(of: url) != nil || FileTypes.viewer(of: url) != nil || FileTypes.hasTextContent(url) {
                 action = .reader
             } else {
                 action = values.isExecutable == true ? .finder : .system
             }
         } else {
-            action = values.isPackage == true ? .system : .finder
+            action = FileTypes.isDocumentPackage(url) ? .reader : values.isPackage == true ? .system : .finder
         }
         return FileNode(url: url, isDirectory: false, openAction: action)
     }
@@ -568,7 +568,8 @@ final class DocumentRouter {
 
     func open(_ url: URL, from source: ReaderStore? = nil, newTab: Bool = false) {
         var isFolder: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue,
+           !FileTypes.isDocumentPackage(url) {
             openFolder(url, in: source?.workbench)
             return
         }

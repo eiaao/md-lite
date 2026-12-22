@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 enum DocumentActions {
     static func source(of url: URL) -> String? {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 5_000_000 else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
+        return (try? Data(contentsOf: url)).flatMap(FileTypes.decode)?.text
     }
 
     /// "name copy.md", "name copy 2.md", … next to the original.
@@ -25,12 +25,12 @@ enum DocumentActions {
         return candidate
     }
 
-    /// Writes a copy next to `url` (using `text` when given, e.g. unsaved edits) and returns it.
+    /// Writes a copy next to `url` (using `edited` when given, the content with unsaved edits) and returns it.
     @discardableResult
-    static func duplicate(_ url: URL, text: String? = nil, prefs: AppPreferences) -> URL? {
+    static func duplicate(_ url: URL, edited: Data? = nil, prefs: AppPreferences) -> URL? {
         let target = duplicateURL(for: url, prefs: prefs)
         do {
-            if let text { try text.write(to: target, atomically: true, encoding: .utf8) }
+            if let edited { try edited.write(to: target, options: .atomic) }
             else { try FileManager.default.copyItem(at: url, to: target) }
             return target
         } catch {
@@ -42,10 +42,12 @@ enum DocumentActions {
     /// Saves a copy of a file somewhere else.
     static func saveCopy(of url: URL, prefs: AppPreferences) -> URL? {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
+        panel.allowedContentTypes = [UTType(filenameExtension: url.pathExtension) ?? UTType(filenameExtension: "md") ?? .plainText]
         panel.nameFieldStringValue = url.lastPathComponent
         panel.directoryURL = url.deletingLastPathComponent()
         guard panel.runModal() == .OK, let target = panel.url else { return nil }
+        // Replacing the file with itself would delete it first.
+        guard target.standardizedFileURL != url.standardizedFileURL else { return nil }
         do {
             if FileManager.default.fileExists(atPath: target.path) { try FileManager.default.removeItem(at: target) }
             try FileManager.default.copyItem(at: url, to: target)
@@ -196,7 +198,8 @@ extension ReaderStore {
             workbench?.newTab().readPastedText(source)
             return
         }
-        if let copy = DocumentActions.duplicate(fileURL, text: source, prefs: prefs) {
+        let edited = isDirty ? encodedSource() : nil
+        if let copy = DocumentActions.duplicate(fileURL, edited: edited, prefs: prefs) {
             DocumentRouter.shared.open(copy, from: self, newTab: true)
             workbench?.refreshWorkspace()
         }

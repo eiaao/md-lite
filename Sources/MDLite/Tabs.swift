@@ -75,7 +75,8 @@ extension Workbench {
             return
         }
         var isFolder: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue {
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isFolder), isFolder.boolValue,
+           !FileTypes.isDocumentPackage(url) {
             DocumentRouter.shared.openFolder(url, in: self)
             return
         }
@@ -311,11 +312,13 @@ private struct TabChip: View {
             Button(store.t("Guardar")) { store.save() }
             Button(store.t("Guardar como…")) { store.saveAs() }
             Button(store.t("Duplicar")) { store.duplicateDocument() }
-            Menu(store.t("Exportar")) {
-                Button(store.t("HTML…")) { store.exportHTML() }
-                Button(store.t("PDF…")) { store.exportPDF() }
+            if store.kind.viewer == nil {
+                Menu(store.t("Exportar")) {
+                    Button(store.t("HTML…")) { store.exportHTML() }
+                    Button(store.t("PDF…")) { store.exportPDF() }
+                }
+                Button(store.t("Imprimir…")) { store.printDocument() }
             }
-            Button(store.t("Imprimir…")) { store.printDocument() }
             Divider()
             Button(store.t("Mover a una ventana nueva")) { DocumentRouter.shared.detach(store) }
                 .disabled(bench.allStores.count < 2 && DocumentRouter.shared.workbenches.count < 2)

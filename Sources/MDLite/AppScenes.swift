@@ -155,10 +155,10 @@ struct AppCommands: Commands {
             Menu(t("Exportar")) {
                 Button(t("HTML…")) { store?.exportHTML() }
                 Button(t("PDF…")) { store?.exportPDF() }
-            }.disabled(store == nil)
+            }.disabled(store == nil || store?.kind.viewer != nil)
             Button(t("Volver a cargar")) { store?.reload() }.keyboardShortcut("r").disabled(store?.fileURL == nil)
             Divider()
-            Button(t("Imprimir…")) { store?.printDocument() }.keyboardShortcut("p").disabled(store == nil)
+            Button(t("Imprimir…")) { store?.printDocument() }.keyboardShortcut("p").disabled(store == nil || store?.kind.viewer != nil)
         }
         CommandGroup(after: .textEditing) {
             Divider()
@@ -231,9 +231,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut(.return, modifiers: [.command, .option])
                 .disabled(document?.kind.isMarkdown != true)
             Divider()
-            Button(t("Aumentar texto")) { prefs.fontSize = min(28, prefs.fontSize + 1) }.keyboardShortcut("+")
-            Button(t("Reducir texto")) { prefs.fontSize = max(12, prefs.fontSize - 1) }.keyboardShortcut("-")
-            Button(t("Tamaño original")) { prefs.fontSize = 17 }.keyboardShortcut("0")
+            Button(t("Aumentar texto")) { zoom(1) }.keyboardShortcut("+")
+            Button(t("Reducir texto")) { zoom(-1) }.keyboardShortcut("-")
+            Button(t("Tamaño original")) { if let document { document.resetZoom() } else { prefs.fontSize = 17 } }.keyboardShortcut("0")
             Divider()
             Button(t("Título anterior")) { store?.navigateRelative(-1) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
             Button(t("Título siguiente")) { store?.navigateRelative(1) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
@@ -248,6 +248,10 @@ struct AppCommands: Commands {
             Link(t("Especificación GFM"), destination: URL(string: "https://github.github.com/gfm/")!)
             Link(t("Informar de un problema"), destination: URL(string: "https://github.com/glozahn/md-lite/issues")!)
         }
+    }
+
+    private func zoom(_ delta: Double) {
+        if let document { document.zoom(delta) } else { prefs.fontSize = min(28, max(12, prefs.fontSize + delta)) }
     }
 
     /// The changelog opens in a tab of its own, unless the current one is free.

@@ -6,9 +6,13 @@
 
 项目名右侧的筛选按钮提供「支持的文件」和「全部文件」两种模式，另有「显示隐藏文件」开关。默认选择「支持的文件」，隐藏项默认不显示，更改后会在所有窗口生效并自动保存。切换到「全部文件」会列出空目录和构建目录，若还要查看 .git 等隐藏目录，请同时勾选「显示隐藏文件」。文件树和左栏文件名搜索不限制文件数量或目录层数。扫描会跳过符号链接指向的目录，避免循环。
 
-没有扩展名或扩展名未知的文件会先取样判断是否为 UTF-8 文本。打开时优先使用已知文件类型，其次根据脚本首行和内容特征推断高亮语言，最后按纯文本显示。例如 `scripts/tool` 首行为 `#!/usr/bin/env bash` 时会采用 Shell 高亮。推断出的脚本不提供运行按钮。
+没有扩展名或扩展名未知的文件会先取样判断是否为文本。打开时优先使用已知文件类型，其次根据脚本首行和内容特征推断高亮语言，最后按纯文本显示。例如 `scripts/tool` 首行为 `#!/usr/bin/env bash` 时会采用 Shell 高亮。推断出的脚本不提供运行按钮。
 
-其他文档使用系统默认应用打开。二进制可执行程序和没有可用应用的文件在 Finder 中定位。单文件读取仍沿用 5 MB 限制，并保留大日志的末尾读取模式。
+图片（PNG、JPG、GIF、WebP、HEIC、TIFF、BMP、ICO、PSD 等）、PDF、音频和视频（MP3、M4A、WAV、FLAC、MP4、MOV 等），以及 Word、Excel、PPT、Pages、Numbers、Keynote、RTF、ODT 文档，也直接在标签页里查看。它们只读，不会被改写，不受 5 MB 限制，也不参与文件夹内搜索。图片和 PDF 用工具栏的放大镜按钮或 ⌘+、⌘−、⌘0 缩放，图片还可以双击切换实际大小。切到别的标签页时音视频会暂停。Office 文档由系统的「快速查看」显示，排版可能与原软件有差异。工具栏的箭头按钮可用默认应用打开当前文件。SVG 在阅读模式下显示图形，Jupyter 笔记（.ipynb）在阅读模式下按排版显示，两者都可在源码模式编辑。
+
+文本文件支持 UTF-8、UTF-16（带 BOM）、GBK 和 GB18030，保存时保持原编码，底部栏显示当前编码。在 GBK 文件里输入该编码存不下的字符（如表情符号）时，保存前会询问改用 UTF-8 还是 GB18030。
+
+其他文件使用系统默认应用打开。二进制可执行程序和没有可用应用的文件在 Finder 中定位。文本文件仍沿用 5 MB 限制，并保留大日志的末尾读取模式。
 
 像 VS Code 打开项目一样，每个窗口有自己的工作文件夹。在当前窗口换文件夹时，当前的标签页会记在原文件夹名下并关闭（有文件的未保存改动会自动保存，未命名的会先询问，点取消则不切换），然后恢复新文件夹上次打开的标签页；关闭文件夹也会先记下标签页。窗口原本没有文件夹、但开着文档时，这些标签页保留，并归到新文件夹名下；只有空白标签页时，则恢复该文件夹上次的标签页。最近的 10 个工作文件夹列在「文件 ▸ 打开最近的文件夹」和左栏更多打开方式的「最近的文件夹」中，空白标签页列出其中最近的 5 个：点击在当前窗口打开，按住 ⌘ 点击在新窗口打开，空白标签页的行右键还可移出列表。文件夹已在别的窗口打开时，会直接切到那个窗口。
 
@@ -68,6 +72,7 @@ MD Lite also opens the plain-text files that live next to your notes, each shown
 - **Tables** — `.csv` and `.tsv` appear as a native table; edit the raw file in Source or side by side in Split.
 - **Text** — `.txt` exactly as written, nothing interpreted as Markdown.
 - **Logs** — `.log` files are read-only and follow new lines as they arrive, like `tail -f`; very large logs open at their last 2 MB.
+- **Pictures, PDF, sound, video and Office documents** — looked at in their tab, read-only. `.svg` reads as the drawing and `.ipynb` as a document; both are edited as source.
 
 Working folders list these files too, each with its own icon, and Finder offers MD Lite under *Open With* without taking over as their default app. To make MD Lite their app, use *Open with MD Lite* in Settings: it shows which app opens Markdown, text, logs, data and scripts today and switches any of them in one click.
 

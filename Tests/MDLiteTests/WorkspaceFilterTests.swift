@@ -27,20 +27,20 @@ final class WorkspaceFilterTests: XCTestCase {
             let tree = WorkspaceScanner.scan(root, filter: WorkspaceFilter(allFiles: all, showHidden: hidden))
             return Set(tree.flatMap { [$0.name] + ($0.children ?? []).map(\.name) })
         }
-        let normal: Set<String> = ["readme.md", "notes", "sl"]
-        let hidden: Set<String> = [".gitignore", ".claude-plugin", "plugin.json"]
-        let extra: Set<String> = ["assets", "image.png", "build", "notes.md", "native", "empty"]
+        let normal: Set<String> = ["readme.md", "notes", "sl", "assets", "image.png"]
+        let hidden: Set<String> = [".gitignore", ".claude-plugin", "plugin.json", "manual.pdf"]
+        let extra: Set<String> = ["build", "notes.md", "native", "empty"]
         XCTAssertEqual(names(all: false, hidden: false), normal)
         XCTAssertEqual(names(all: false, hidden: true), normal.union(hidden))
         XCTAssertEqual(names(all: true, hidden: false), normal.union(extra))
-        XCTAssertEqual(names(all: true, hidden: true), normal.union(extra).union(hidden).union(["manual.pdf"]))
+        XCTAssertEqual(names(all: true, hidden: true), normal.union(extra).union(hidden))
     }
 
-    func testFileNameSearchIncludesExternalDocumentsButTextSearchDoesNot() throws {
+    func testFileNameSearchIncludesViewedDocumentsButTextSearchDoesNot() throws {
         let root = try makeProject()
         let tree = WorkspaceScanner.scan(root, filter: WorkspaceFilter(allFiles: true, showHidden: true))
         let pdf = try XCTUnwrap(WorkspaceFileSearch.matches("plugin/manual", in: tree).first)
-        XCTAssertEqual(pdf.file.openAction, .system)
+        XCTAssertEqual(pdf.file.openAction, .reader)
         XCTAssertEqual(WorkspaceFileSearch.matches("sl", in: tree).first?.file.openAction, .reader)
         XCTAssertEqual(WorkspaceFileSearch.matches("native", in: tree).first?.file.openAction, .finder)
         XCTAssertEqual(WorkspaceFileSearch.matches(".gitignore", in: tree).first?.file.openAction, .reader)
@@ -48,7 +48,7 @@ final class WorkspaceFilterTests: XCTestCase {
                        ["readme.md", "notes.md", "plugin.json", ".gitignore", "sl", "notes"])
     }
 
-    func testDocumentPackagesOpenExternallyAndApplicationsAreOnlyRevealed() throws {
+    func testDocumentPackagesOpenAsFilesAndApplicationsAreOnlyRevealed() throws {
         let root = try makeProject()
         for name in ["draft.pages", "sample.app"] {
             let bundle = root.appendingPathComponent(name, isDirectory: true)
@@ -56,7 +56,7 @@ final class WorkspaceFilterTests: XCTestCase {
             try Data().write(to: bundle.appendingPathComponent("internal.txt"))
         }
         let tree = WorkspaceScanner.scan(root, filter: WorkspaceFilter(allFiles: true))
-        XCTAssertEqual(tree.first { $0.name == "draft.pages" }?.openAction, .system)
+        XCTAssertEqual(tree.first { $0.name == "draft.pages" }?.openAction, .reader)
         XCTAssertEqual(tree.first { $0.name == "sample.app" }?.openAction, .finder)
         XCTAssertTrue(WorkspaceFileSearch.matches("internal.txt", in: tree).isEmpty)
     }

@@ -77,7 +77,7 @@ struct WorkbenchView: View {
     private var hiddenShortcuts: some View {
         ZStack {
             Button("") { withAnimation(.snappy(duration: 0.24)) { prefs.sidebarVisible.toggle() } }.keyboardShortcut("\\")
-            Button("") { prefs.fontSize = min(28, prefs.fontSize + 1) }.keyboardShortcut("=")
+            Button("") { bench.focusedStore.zoom(1) }.keyboardShortcut("=")
             Button("") { bench.cycleTab(1) }.keyboardShortcut(.tab, modifiers: .control)
             Button("") { bench.cycleTab(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
         }
@@ -185,6 +185,8 @@ struct DocumentColumn: View {
                     Group {
                         if store.isBlank {
                             EmptyTabView(store: store, bench: bench).padding(.top, store.topInset)
+                        } else if store.kind.viewer != nil {
+                            ViewerView(store: store).id(store.id).padding(.top, store.topInset)
                         } else {
                             DocumentView(store: store).id(store.id)
                         }
@@ -359,7 +361,11 @@ struct DocumentColumn: View {
                         toolButton("play.rectangle", label: store.t("Presentar") + " · ⌥⌘↩") { Presentation.start(store) }
                     }
                     toolButton("arrow.up.left.and.arrow.down.right", label: store.t("Modo enfoque") + " · ⇧⌘F") { store.toggleFocus() }
-                    toolButton("magnifyingglass", label: store.t("Buscar · ⌘F")) { store.find(.showFindInterface) }
+                    if store.kind.viewer == nil {
+                        toolButton("magnifyingglass", label: store.t("Buscar · ⌘F")) { store.find(.showFindInterface) }
+                    } else if let file = store.fileURL {
+                        toolButton("arrow.up.forward.app", label: store.t("Abrir con la aplicación predeterminada")) { NSWorkspace.shared.open(file) }
+                    }
                     if offersOutline {
                         toolButton("list.bullet.indent", label: outlinePanelVisible ? store.t("Ocultar el esquema") : store.t("Mostrar el esquema"),
                                    active: outlinePanelVisible) {
@@ -400,6 +406,9 @@ struct DocumentColumn: View {
 
     /// Settings shared by every pane; shown once, in the last pane.
     @ViewBuilder private var globalControls: some View {
+            if let viewer = store.kind.viewer {
+                if viewer.zooms { ViewerZoomButtons(store: store).chromeGlass(cornerRadius: 16) }
+            } else {
             HStack(spacing: 0) {
                 Button { store.zoom(-1) } label: {
                     Text("A−").font(.system(size: 12, weight: .medium)).frame(width: 30, height: 28)
@@ -414,6 +423,7 @@ struct DocumentColumn: View {
                 }.disabled(store.fontSize >= 28).help(store.t("Aumentar texto") + " · ⌘+")
                     .accessibilityLabel(store.t("Aumentar texto"))
             }.buttonStyle(.plain).padding(.horizontal, 2).padding(.vertical, 2).chromeGlass(cornerRadius: 16)
+            }
             // Only ever opens: the click that closes the popover is swallowed by the dismissal,
             // so a toggle here would leave the button doing nothing every other time.
             Button { store.showQuickSettings = true } label: {
@@ -490,6 +500,10 @@ struct DocumentColumn: View {
     private var footer: some View {
         HStack(spacing: 8) {
             UpdateReadyButton(store: store)
+            if store.kind.viewer != nil {
+                ViewerStatus(store: store, controller: store.viewerController)
+                Spacer()
+            } else {
             Image(systemName: store.kind.isMarkdown || store.kind == .text ? "text.alignleft" : "number").font(.system(size: 9))
             if store.kind.isMarkdown || store.kind == .text {
                 Text("\(store.wordCount) " + store.t("palabras"))
@@ -509,7 +523,8 @@ struct DocumentColumn: View {
             saveStatus
             Circle().fill(store.accentColor.opacity(0.65)).frame(width: 4, height: 4)
             Text(modeLabel).tracking(1.1)
-            Text("UTF-8")
+            Text(store.encoding.label)
+            }
         }.font(.system(size: 9.5)).foregroundStyle(.tertiary)
             .padding(.horizontal, 24).frame(height: 30)
             .overlay(alignment: .top) { Rectangle().fill(.primary.opacity(0.05)).frame(height: 1) }

@@ -12,11 +12,17 @@ enum FolderSearch {
         let text: String
     }
 
+    /// The text files, for searching and linking.
     static func files(in nodes: [FileNode]) -> [URL] {
         nodes.flatMap { node -> [URL] in
             if node.isDirectory { return files(in: node.children ?? []) }
-            return node.openAction == .reader ? [node.url] : []
+            return node.openAction == .reader && FileTypes.viewer(of: node.url) == nil ? [node.url] : []
         }
+    }
+
+    /// Everything that opens in MD Lite, pictures and other viewed files included.
+    static func openable(in nodes: [FileNode]) -> [URL] {
+        nodes.flatMap { $0.isDirectory ? openable(in: $0.children ?? []) : $0.openAction == .reader ? [$0.url] : [] }
     }
 
     nonisolated static func search(_ query: String, in files: [URL], limit: Int = 400) -> [Match] {
@@ -27,8 +33,8 @@ enum FolderSearch {
             let text: String
             do {
                 guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 1_000_000,
-                      let decoded = FileTypes.decodeText(try Data(contentsOf: file)) else { continue }
-                text = decoded
+                      let decoded = FileTypes.decode(try Data(contentsOf: file)) else { continue }
+                text = decoded.text
             } catch {
                 // A file may have moved since the project scan. Continue searching the remaining files.
                 NSLog("MD Lite: %@", error.localizedDescription)

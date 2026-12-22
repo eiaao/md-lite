@@ -13,20 +13,43 @@ extension FileTypes {
         defer { file.closeFile() }
         let page = Int(getpagesize())
         let bytes = try file.read(upToCount: page + 1) ?? Data()
-        var end = min(page, bytes.count)
-        // The next byte tells us if a UTF-8 character straddles the sample boundary.
-        if end < bytes.count {
-            while end > 0 && bytes[end] & 0xc0 == 0x80 { end -= 1 }
-            guard end > 0 else { return false }
-        }
-        return decodeText(bytes.prefix(end)) != nil
+        // The sample may end inside a character, which is at most four bytes long.
+        return (0...(bytes.count > page ? 3 : 0)).contains { decode(bytes.prefix(page).dropLast($0)) != nil }
     }
 
-    static func decodeText(_ data: Data) -> String? {
+    /// The text of a file and the encoding to save it in; nil when it is not text in an encoding MD Lite knows.
+    static func decode(_ data: Data) -> (text: String, encoding: TextEncoding)? {
+        for encoding in [TextEncoding.utf16LittleEndian, .utf16BigEndian] where data.starts(with: encoding.mark) {
+            guard let text = String(data: data.dropFirst(encoding.mark.count), encoding: encoding.encoding),
+                  !text.unicodeScalars.contains(where: { isBinary($0.value) }) else { return nil }
+            return (text, encoding)
+        }
         // An ASCII header or a NUL-filled file can be valid UTF-8 but not a text document.
         guard !data.starts(with: "%PDF-".utf8), !data.starts(with: "bplist00".utf8),
-              !data.contains(where: { $0 < 0x20 && ![9, 10, 12, 13, 27].contains($0) }) else { return nil }
-        return String(data: data, encoding: .utf8)
+              !data.contains(where: { isBinary(UInt32($0)) }) else { return nil }
+        if let text = String(data: data, encoding: .utf8) { return (text, .utf8) }
+        guard looksChinese(data) else { return nil }
+        for encoding in [TextEncoding.gbk, .gb18030] {
+            // Only when saving would give back the same bytes.
+            if let text = String(data: data, encoding: encoding.encoding), encoding.data(for: text) == data { return (text, encoding) }
+        }
+        return nil
+    }
+
+    private static func isBinary(_ value: UInt32) -> Bool { value < 0x20 && ![9, 10, 12, 13, 27].contains(value) }
+
+    /// Western and Japanese text can also be valid GBK by accident. In Chinese text nearly every pair of bytes
+    /// is in the GB 2312 area, where both have the high bit set.
+    private static func looksChinese(_ data: Data) -> Bool {
+        var pairs = 0, common = 0
+        var bytes = data.makeIterator()
+        while let lead = bytes.next() {
+            guard lead >= 0x80 else { continue }
+            guard let trail = bytes.next() else { break }
+            pairs += 1
+            if lead >= 0xa1, trail >= 0xa1 { common += 1 }
+        }
+        return common * 4 >= pairs * 3
     }
 
     static func kind(of url: URL, source: String) -> DocumentKind {
@@ -83,4 +106,44 @@ extension FileTypes {
         ("ini", #"(?m)^\[[\w .-]+\][ \t]*\r?\n[ \t]*[\w.-]+[ \t]*="#),
         ("yaml", #"(?m)^[ \t]*[\w.-]+:[ \t][^\n]*\n[ \t]*[\w.-]+:[ \t]"#)
     ]
+}
+
+/// How a text file is stored. It is saved the way it was found.
+enum TextEncoding {
+    case utf8, utf16LittleEndian, utf16BigEndian, gbk, gb18030
+
+    var label: String {
+        switch self {
+        case .utf8: return "UTF-8"
+        case .utf16LittleEndian: return "UTF-16 LE"
+        case .utf16BigEndian: return "UTF-16 BE"
+        case .gbk: return "GBK"
+        case .gb18030: return "GB18030"
+        }
+    }
+
+    var encoding: String.Encoding {
+        func chinese(_ encoding: CFStringEncodings) -> String.Encoding {
+            String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(encoding.rawValue)))
+        }
+        switch self {
+        case .utf8: return .utf8
+        case .utf16LittleEndian: return .utf16LittleEndian
+        case .utf16BigEndian: return .utf16BigEndian
+        case .gbk: return chinese(.GBK_95)
+        case .gb18030: return chinese(.GB_18030_2000)
+        }
+    }
+
+    /// The byte order mark UTF-16 files are recognized by.
+    var mark: Data {
+        switch self {
+        case .utf16LittleEndian: return Data([0xff, 0xfe])
+        case .utf16BigEndian: return Data([0xfe, 0xff])
+        default: return Data()
+        }
+    }
+
+    /// Nil when the text has characters this encoding does not; only GBK leaves any out.
+    func data(for text: String) -> Data? { text.data(using: encoding).map { mark + $0 } }
 }

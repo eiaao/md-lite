@@ -35,7 +35,7 @@ enum History {
 
     /// Keeps what is on disk now, before `newText` replaces it.
     static func snapshot(before newText: String, at file: URL) {
-        guard let old = try? String(contentsOf: file, encoding: .utf8), old != newText, !old.isEmpty else { return }
+        guard let old = (try? Data(contentsOf: file)).flatMap(FileTypes.decode)?.text, old != newText, !old.isEmpty else { return }
         let existing = versions(of: file)
         if let latest = existing.first, Date().timeIntervalSince(latest.date) < spacing { return }
         if let latest = existing.first, let last = try? String(contentsOf: latest.url, encoding: .utf8), last == old { return }

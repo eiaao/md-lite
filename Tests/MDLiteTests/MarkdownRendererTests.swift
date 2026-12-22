@@ -263,7 +263,7 @@ final class EditorTests: XCTestCase {
             try Data("# x".utf8).write(to: root.appendingPathComponent(file))
         }
         let tree = WorkspaceScanner.scan(root)
-        XCTAssertEqual(tree.map(\.name), ["docs", "README.md"])
+        XCTAssertEqual(tree.map(\.name), ["docs", "images", "README.md"])
         XCTAssertEqual(tree.first?.children?.map(\.name), ["guides", "b.md"])
         XCTAssertEqual(tree.first?.children?.first?.children?.map(\.name), ["setup.markdown"])
     }
