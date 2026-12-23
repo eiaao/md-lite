@@ -1,29 +1,31 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# One binary for Apple silicon and Intel Macs. MDLITE_ARCH=arm64 builds a quicker local copy.
+# One binary for Apple silicon and Intel Macs. DOCDAZI_ARCH=arm64 builds a quicker local copy.
 ARCH_FLAGS=()
-for arch in ${MDLITE_ARCH:-arm64 x86_64}; do ARCH_FLAGS+=(--arch "$arch"); done
+for arch in ${DOCDAZI_ARCH:-arm64 x86_64}; do ARCH_FLAGS+=(--arch "$arch"); done
 swift build -c release -Xswiftc -Osize "${ARCH_FLAGS[@]}"
 BIN_DIR="$(swift build -c release -Xswiftc -Osize "${ARCH_FLAGS[@]}" --show-bin-path)"
-APP="dist.noindex/MD Lite CN.app"
-APPEX="$APP/Contents/PlugIns/MDLiteQuickLook.appex"
+APP="dist.noindex/DocDazi.app"
+APPEX="$APP/Contents/PlugIns/DocDaziQuickLook.appex"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
 BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Resources/Info.plist)"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Licenses" "$APPEX/Contents/MacOS"
-cp -f "$BIN_DIR/MDLite" "$APP/Contents/MacOS/MDLite"
+cp -f "$BIN_DIR/DocDazi" "$APP/Contents/MacOS/DocDazi"
 # Finder's Quick Look preview for Markdown files.
-cp -f "$BIN_DIR/MDLiteQuickLook" "$APPEX/Contents/MacOS/MDLiteQuickLook"
+cp -f "$BIN_DIR/DocDaziQuickLook" "$APPEX/Contents/MacOS/DocDaziQuickLook"
 sed -e "s/VERSION/$VERSION/" -e "s/BUILD/$BUILD/" Resources/QuickLook/Info.plist > "$APPEX/Contents/Info.plist"
 # Local symbols are not needed at runtime; stripping keeps the app small.
-strip -x "$APP/Contents/MacOS/MDLite" "$APPEX/Contents/MacOS/MDLiteQuickLook"
+strip -x "$APP/Contents/MacOS/DocDazi" "$APPEX/Contents/MacOS/DocDaziQuickLook"
 # Mermaid ships xz-compressed and is only decoded when a document contains a diagram.
 cp -f Resources/Mermaid/mermaid.min.js.xz "$APP/Contents/Resources/mermaid.min.js.xz"
 # MathJax, like Mermaid, is decoded only when a document contains math.
 cp -f Resources/MathJax/tex-svg.js.xz "$APP/Contents/Resources/tex-svg.js.xz"
 cp -f Resources/Info.plist "$APP/Contents/Info.plist"
+# The Chinese name that Finder, the Dock and the menu bar show.
+ditto Resources/zh-Hans.lproj "$APP/Contents/Resources/zh-Hans.lproj"
 cp -f CHANGELOG.md "$APP/Contents/Resources/CHANGELOG.md"
-cp -f LICENSE "$APP/Contents/Resources/Licenses/MDLite-MIT.txt"
+cp -f LICENSE "$APP/Contents/Resources/Licenses/DocDazi-MIT.txt"
 cp -f Resources/Mermaid/LICENSE "$APP/Contents/Resources/Licenses/mermaid-LICENSE"
 cp -f Resources/MathJax/LICENSE "$APP/Contents/Resources/Licenses/mathjax-LICENSE"
 swift scripts/icon.swift .build/AppIcon.iconset

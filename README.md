@@ -1,6 +1,14 @@
-# MD Lite CN
+<img src="docs/brand/docdazi-mark.svg" alt="文档搭子" width="128">
 
-这是基于 [MD Lite 0.4.2](https://github.com/glozahn/md-lite/tree/v0.4.2) 的 macOS 分支，支持简体中文、英语和西班牙语。在「设置 → 语言」中切换，默认跟随系统。
+# 文档搭子 / DocDazi
+
+**什么文档都能陪你看。** 轻量的文档阅读和编辑工具，能打开 Markdown、代码、表格、日志、图片、PDF、音视频和 Office 文档。macOS 版是原生应用，Windows 版在 [`desktop/`](desktop)。
+
+基于 Gabriel Loza 的 [MD Lite 0.4.2](https://github.com/glozahn/md-lite/tree/v0.4.2) 开发，现在独立维护。界面支持简体中文、英语和西班牙语，在「设置 → 语言」中切换，默认跟随系统。
+
+还没有发布安装包，请先[从源码构建](#build-from-source)。
+
+## 使用说明
 
 左栏顶部一行依次是打开文档、更多打开方式、新建笔记、粘贴和设置。点击文件夹图标旁的下拉箭头可打开工作文件夹或网页。
 
@@ -26,17 +34,13 @@
 
 以上说明以 macOS 版为准。Windows 版（[`desktop/`](desktop)）已有简体中文、文件树筛选与搜索、Git 状态和变更标记、最近的文件夹及其标签页、右侧大纲、快速打开、文件夹内搜索、Wiki 链接与反向链接、版本历史、收藏、打开网页文档、运行脚本和代码块、在终端中打开、演示、离线数学公式、导出 HTML / PDF 与打印、应用内更新，也能查看图片、PDF 和音视频，保持 GBK 与 UTF-16 编码。Office 文档用默认应用打开；PSD、ICNS、AIFF 等少数格式不能查看。快捷键一般把 ⌘ 换成 Ctrl，例外有：打开链接 Ctrl+L、在终端中打开 Ctrl+Alt+O、运行 Ctrl+Alt+R、演示 Ctrl+Alt+Enter；在资源管理器中定位代替 Finder。运行 Shell 代码需要 [Git for Windows](https://git-scm.com/download/win)。细节见 [ROADMAP](desktop/ROADMAP.md)。
 
-本分支生成独立的 **MD Lite CN.app**，使用单独的偏好设置、草稿和版本历史目录。更新检查指向本仓库。原版的下载链接和截图仅供参考，构建本分支请看[源码构建](#build-from-source)。
+应用文件名是 **DocDazi.app**，系统语言为简体中文时显示为「文档搭子」。更新检查指向[本仓库的发布页](https://github.com/eiaao/docdazi/releases)。没有开发者签名的版本不会自动安装更新，只提示下载。
 
-<img src="docs/brand/md-lite-mark.svg" alt="MD Lite logo" width="180">
+## English
 
-**A little space to read, write, code.**
+DocDazi is a lightweight document reader and editor for macOS, built with SwiftUI, AppKit, TextKit, and Swift Markdown. One app for Apple silicon and Intel. The Windows app lives in [`desktop/`](desktop).
 
-A lightweight, native Markdown reader and editor for macOS. Built with SwiftUI, AppKit, TextKit, and Swift Markdown. The download is about 6 MB, one app for Apple silicon and Intel. On Linux it is a native GTK 4 app written in Rust, about 2 MB to download.
-
-[![Latest release](https://img.shields.io/github/v/release/glozahn/md-lite?style=flat-square&color=167c87&label=download)](https://github.com/glozahn/md-lite/releases/latest) [![Build status](https://img.shields.io/github/actions/workflow/status/glozahn/md-lite/swift.yml?style=flat-square&label=tests)](https://github.com/glozahn/md-lite/actions/workflows/swift.yml) [![MIT license](https://img.shields.io/github/license/glozahn/md-lite?style=flat-square&color=167c87)](LICENSE) ![macOS 14 or later](https://img.shields.io/badge/macOS-14%2B-111820?style=flat-square)
-
-[Download upstream MD Lite](https://github.com/glozahn/md-lite/releases/latest) · [Build from source](#build-from-source) · [Shortcuts](#shortcuts) · [Contribute](#contributing)
+[Build from source](#build-from-source) · [Shortcuts](#shortcuts) · [Contribute](#contributing)
 
 ## Four ways to look at a document
 
@@ -51,7 +55,7 @@ Press **⌘E** to jump between reading and editing. Undo and redo (**⌘Z**, **�
 
 ## GitHub Flavored Markdown
 
-MD Lite follows the [GFM specification](https://github.github.com/gfm/) and renders what GitHub renders:
+DocDazi follows the [GFM specification](https://github.github.com/gfm/) and renders what GitHub renders:
 
 - Headings (ATX and Setext) with GitHub-style anchors, paragraphs, line breaks, and thematic breaks
 - Emphasis, strong, strikethrough, inline code, and backslash escapes
@@ -67,7 +71,7 @@ MD Lite follows the [GFM specification](https://github.github.com/gfm/) and rend
 
 ## More than Markdown
 
-MD Lite also opens the plain-text files that live next to your notes, each shown the way it reads best:
+DocDazi also opens the plain-text files that live next to your notes, each shown the way it reads best:
 
 - **Code and scripts** — `.sql`, `.sh`, `.py`, `.js`, `.ts`, `.swift`, `.go`, `.rs`, `.css`, `.html`, `Dockerfile`, `Makefile`, `.diff` and more, with syntax highlighting.
 - **Config and data** — `.json` (minified JSON is indented, keys stay in order), `.yaml`, `.toml`, `.ini`, `.env`, `.xml`, `.plist`.
@@ -76,13 +80,13 @@ MD Lite also opens the plain-text files that live next to your notes, each shown
 - **Logs** — `.log` files are read-only and follow new lines as they arrive, like `tail -f`; very large logs open at their last 2 MB.
 - **Pictures, PDF, sound, video and Office documents** — looked at in their tab, read-only. `.svg` reads as the drawing and `.ipynb` as a document; both are edited as source.
 
-Working folders list these files too, each with its own icon, and Finder offers MD Lite under *Open With* without taking over as their default app. To make MD Lite their app, use *Open with MD Lite* in Settings: it shows which app opens Markdown, text, logs, data and scripts today and switches any of them in one click.
+Working folders list these files too, each with its own icon, and Finder offers DocDazi under *Open With* without taking over as their default app. To make DocDazi their app, use *Open with DocDazi* in Settings: it shows which app opens Markdown, text, logs, data and scripts today and switches any of them in one click.
 
 ## From the web, and to the terminal
 
 - **Open Link** (**⌥⌘O**), pasting a link, or dragging one from your browser reads a document from the web: a README on GitHub, a gist, or any Markdown or text file. GitHub pages are swapped for their raw files, images and links keep working, and the sidebar shows the source site. Web documents are read-only; *Save a Copy* keeps one.
 - **Open in Terminal** (**⌃⌘T**) opens the document's folder in your terminal (Terminal, iTerm, Warp, Ghostty…, chosen in Settings).
-- **Run** (**⇧⌘R**) runs a `.sh` file, and shell code blocks get a ▶︎ next to *Copy*. MD Lite always asks first and shows the command; the output streams into a panel under the document. Nothing from the web can be run.
+- **Run** (**⇧⌘R**) runs a `.sh` file, and shell code blocks get a ▶︎ next to *Copy*. DocDazi always asks first and shows the command; the output streams into a panel under the document. Nothing from the web can be run.
 
 ## Your folder is your brain
 
@@ -91,7 +95,7 @@ Working folders list these files too, each with its own icon, and Finder offers 
 - **Wiki links** — `[[Note]]` or `[[Note|shown text]]` opens another document by name, wherever it sits in the folder. A note that does not exist yet is offered to be created, and ⌘-click follows a link in the editor.
 - **Mentioned in** — the sidebar lists the documents that link to the one in front, with the line that mentions it.
 - **Version History** (*File ▸ Version History…*) keeps earlier saves of each file on this Mac, shows what changed, and restores any of them.
-- **Pick up where you left off** — windows, tabs and panes come back when you reopen MD Lite, and every file opens where you stopped reading.
+- **Pick up where you left off** — windows, tabs and panes come back when you reopen DocDazi, and every file opens where you stopped reading.
 - **Paste** a web address over selected words to make a link; paste or drop an image and it is saved in an `assets` folder next to the document and linked.
 
 ## Present and preview
@@ -117,61 +121,13 @@ The outline sits to the right of the rendered page in Reading, Editor, and Split
 
 ## Updates
 
-MD Lite keeps itself up to date. It checks GitHub Releases, downloads the disk image in the background, and only installs it after checking the download against its published SHA-256 and confirming that it is signed by the same developer and notarized by Apple. A discreet button in the footer restarts into the new version and reopens your documents; if you ignore it, the update lands when you quit. Turn it off in Settings, and read what changed at any time with *Help ▸ What's New*.
+DocDazi checks GitHub Releases. A copy signed by a developer and notarized by Apple downloads the disk image in the background, checks it against its published SHA-256, confirms that it comes from the same developer, and installs it when you restart or quit. A copy without that signature, such as one you build yourself, only tells you that a new version is out and opens its page. Turn it off in Settings, and read what changed at any time with *Help ▸ What's New*.
 
-## Upstream screenshots
+## Windows
 
-![Tabs, the outline and a document in light appearance](docs/screenshots/light.png)
+**DocDazi for Windows** is a separate, lightweight [Tauri](https://tauri.app) app in [`desktop/`](desktop) that uses the system WebView and installs for the current user, without admin rights: the same GitHub Flavored Markdown, HTML, alerts, code highlighting, and Mermaid rendering; code, configuration, CSV and text files shown as they are, and logs that follow new lines; Reading, Editor, Source, and Split modes with undo; tabs you can drag between two panes and between windows; keep on top; working folders with file search, an all-files view, Git states, and their own tabs restored when you come back; Git change marks beside the text; autosave; the outline beside the page; quick open, search in the folder, wiki links with the documents that mention each one, version history, favorites, and images pasted into `assets`; documents from the web, shell scripts and code blocks run after you confirm them (Git for Windows), slides, offline math, HTML and PDF export, printing, and in-app updates; pictures, PDF, sound and video in their tab, SVG drawings, Jupyter notebooks, and text kept in UTF-16 or GBK (Office documents open in their own application); English, Spanish, and Simplified Chinese; and `Ctrl` versions of the shortcuts. The Windows installer is not code-signed yet, so SmartScreen may ask you to confirm the first launch.
 
-![Two documents side by side in dark appearance](docs/screenshots/dark.png)
-
-![Tables, task lists, highlighted code and a Mermaid diagram](docs/screenshots/diagrams.png)
-
-![MD Lite for Linux reading the welcome page](docs/screenshots/linux-reading.png)
-
-![MD Lite for Linux in split view, dark appearance](docs/screenshots/linux-editor.png)
-
-## Download the upstream app
-
-Requires **macOS 14 Sonoma or later**, on Apple silicon or Intel.
-
-1. Download the latest [DMG from GitHub Releases](https://github.com/glozahn/md-lite/releases/latest).
-2. Drag **MD Lite** into **Applications**.
-3. Open a `.md` file from Finder or press **⌘O** inside the app.
-
-Or with [Homebrew](https://brew.sh):
-
-```bash
-brew tap glozahn/tap
-brew trust glozahn/tap
-brew install --cask md-lite
-```
-
-Homebrew asks you to trust a tap before it loads casks from it.
-
-### Linux (GTK 4)
-
-MD Lite for Linux is a native GTK 4 and libadwaita app in [`linux/`](linux), written in Rust. It is a port of the macOS app rather than a web view: the same renderer and editor ideas, drawn with GTK text views.
-
-- Reading, Editor, Source, and Split modes; markers hide away from the line you are typing, and **Ctrl+Z** / **Ctrl+Shift+Z** undo across every edit, including checking a task in the reading view.
-- GitHub Flavored Markdown with tables, task lists, alerts, raw HTML from real READMEs, syntax highlighting, and Mermaid diagrams drawn offline in a hidden WebKit view.
-- Tabs you can drag between two panes or out into a new window, working folders, favorites and recent files, an outline that follows you, and focus mode.
-- Files save themselves as you type and reload when another app changes them. Remote images stay blocked until you click **Show**.
-- Export to HTML and PDF, print, Spanish and English, light and dark appearance, and the system accent color.
-
-On Fedora, install the RPM from the [0.3.6 release](https://github.com/glozahn/md-lite/releases/tag/v0.3.6) (or build it yourself, see [Build from source](#build-from-source)):
-
-```sh
-sudo dnf install ./md-lite-0.3.6-1.fc44.x86_64.rpm
-```
-
-The shortcuts are the ones below with **Ctrl** in place of **⌘**; **F9** shows or hides the sidebar and **F11** enters focus mode.
-
-### Windows and Linux (Tauri)
-
-Each release also ships **MD Lite for Windows** (`MD-Lite-…-windows-x64-setup.exe`, installs for the current user, no admin rights) and **MD Lite for Linux** (`.AppImage` and `.deb`). It is a separate, lightweight [Tauri](https://tauri.app) app in [`desktop/`](desktop) that uses the system WebView: the same GitHub Flavored Markdown, HTML, alerts, code highlighting, and Mermaid rendering; code, configuration, CSV and text files shown as they are, and logs that follow new lines; Reading, Editor, Source, and Split modes with undo; tabs you can drag between two panes and between windows; keep on top; working folders with file search, an all-files view, Git states, and their own tabs restored when you come back; Git change marks beside the text; autosave; the outline beside the page; quick open, search in the folder, wiki links with the documents that mention each one, version history, favorites, and images pasted into `assets`; documents from the web, shell scripts and code blocks run after you confirm them (Git for Windows), slides, offline math, HTML and PDF export, printing, and signed in-app updates; pictures, PDF, sound and video in their tab, SVG drawings, Jupyter notebooks, and text kept in UTF-16 or GBK (Office documents open in their own application); English, Spanish, and Simplified Chinese; and `Ctrl` versions of the shortcuts. The Windows installer is not code-signed yet, so SmartScreen may ask you to confirm the first launch.
-
-To make MD Lite open Markdown files on double-click, choose **MD Lite ▸ Use MD Lite for .md Files…** — a short guide walks you through it. **Check for Updates…** in the same menu compares your version with the latest GitHub release.
+On macOS, choose **DocDazi ▸ Use DocDazi for .md Files…** to make it open Markdown files on double-click. **Check for Updates…** in the same menu compares your version with the latest GitHub release.
 
 ## Shortcuts
 
@@ -212,14 +168,14 @@ Press **⌘/** inside the app to see them all.
 Use Xcode 26 or later. The package targets macOS 14 and uses Swift 5.9 or later.
 
 ```sh
-git clone -b codex/reading-layout https://github.com/eiaao/md-lite.git
-cd md-lite
+git clone https://github.com/eiaao/docdazi.git
+cd docdazi
 swift test
 ./scripts/build-app.sh
-open "dist.noindex/MD Lite CN.app"
+open dist.noindex/DocDazi.app
 ```
 
-The Windows and Linux app builds with Node 22 and Rust:
+The Windows app builds with Node 22 and Rust. The same code can target Linux, which is not tested or maintained:
 
 ```sh
 cd desktop
@@ -227,23 +183,11 @@ npm install
 npm run tauri build
 ```
 
-GitHub Actions builds both platforms and attaches the installers to each release (`.github/workflows/desktop.yml`).
-
-The native Linux app builds with Rust 1.82 or later against GTK 4.14, libadwaita 1.6, WebKitGTK 6.0, and libsoup 3. On Fedora:
-
-```sh
-sudo dnf install gtk4-devel libadwaita-devel webkitgtk6.0-devel libsoup3-devel rpm-build
-cd linux
-cargo test
-make                 # target/release/md-lite
-sudo make install    # or: make rpm, which writes the package to linux/dist/
-```
-
 Create a DMG with `./scripts/build-dmg.sh`. `scripts/notarize-app.sh` signs with a Developer ID, notarizes, and staples the app; it reads your identity and App Store Connect key from environment variables or from a local, git-ignored `scripts/notarize.env` (see `scripts/notarize.env.example`). Certificates and private keys are never stored in the repository.
 
 ## Privacy and weight
 
-Documents stay on your Mac. Preferences and recent file paths are stored locally. MD Lite has no account, analytics, or telemetry.
+Documents stay on your Mac. Preferences and recent file paths are stored locally. DocDazi has no account, analytics, or telemetry.
 
 - **Remote images** are blocked until you click **Show** (or enable *Always load remote images*).
 - **Mermaid** runs offline in a hidden WebKit view with network access blocked. The library ships xz-compressed (about 750 KB) and is only loaded when a document contains a diagram.
@@ -256,6 +200,6 @@ Issues and pull requests are welcome. For rendering issues, include a small Mark
 
 ## Credits and license
 
-Inspired by [Markdown Guide](https://www.markdownguide.org/basic-syntax/), [QuickMD](https://qmd.app/), and [Typora](https://typora.io/). MD Lite is an independent project and is not affiliated with them.
+DocDazi is based on [MD Lite](https://github.com/glozahn/md-lite) by Gabriel Loza, whose copyright notice stays in [LICENSE](LICENSE). It also takes ideas from [Markdown Guide](https://www.markdownguide.org/basic-syntax/), [QuickMD](https://qmd.app/), and [Typora](https://typora.io/), and is not affiliated with any of them.
 
-MD Lite is released under the [MIT License](LICENSE). Swift Markdown, cmark-gfm, and Mermaid retain their own licenses; their notices ship inside the application bundle.
+DocDazi is released under the [MIT License](LICENSE). Swift Markdown, cmark-gfm, Mermaid, and MathJax retain their own licenses; their notices ship inside the application bundle.
