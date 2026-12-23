@@ -128,7 +128,7 @@ impl RecoveryStore {
             let record: RecoveryRecord = match serde_json::from_slice(&fs::read(&path)?) {
                 Ok(record) => record,
                 Err(err) => {
-                    eprintln!("MD Lite CN: recovery record {} does not parse ({err}); set aside", path.display());
+                    eprintln!("DocDazi: recovery record {} does not parse ({err}); set aside", path.display());
                     fs::rename(&path, path.with_extension("corrupt"))?;
                     continue;
                 }

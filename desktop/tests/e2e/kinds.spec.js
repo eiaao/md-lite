@@ -29,11 +29,11 @@ test.describe('1.5 file types', () => {
 
   test('text is shown as written, a CSV as a table that follows the source', async ({ app, page }) => {
     await app.write('/docs/n.txt', '# not a title\n**plain**\n');
-    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/n.txt'));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/docs/n.txt'));
     await expect(page.locator('.p-doc .plain')).toHaveText('# not a title\n**plain**\n');
     await expect(page.locator('.p-stat-words')).toHaveText('5 words');
     await app.write('/docs/p.csv', 'name,age\nAda,36\n');
-    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/p.csv'));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/docs/p.csv'));
     await expect(page.locator('.p-doc td')).toHaveText(['Ada', '36']);
     await page.keyboard.press('ControlOrMeta+4');
     await page.locator('.cm-content').click();
@@ -49,7 +49,7 @@ test.describe('1.5 file types', () => {
   test('1.7 minified JSON is indented on the page only', async ({ app, page }) => {
     const text = JSON.stringify({ z: 1, a: ['x'.repeat(220)] });
     await app.write('/docs/d.json', text);
-    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/d.json'));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/docs/d.json'));
     await expect(page.locator('.p-doc code')).toContainText('{\n  "z": 1,\n  "a": [');
     expect(await app.docText()).toBe(text);
   });
@@ -61,7 +61,7 @@ test.describe('1.5 file types', () => {
     await app.write('/docs/Makefile', 'all:\n');
     await app.write('/docs/run.sh', 'echo\n');
     for (const path of ['/docs/run.sh', '/docs/Makefile']) {
-      await page.evaluate((p) => window.mdlite.workbench.openPath(p), path);
+      await page.evaluate((p) => window.docdazi.workbench.openPath(p), path);
       await expect(title(page)).toHaveText(path.split('/').pop().replace('.sh', ''));
       await page.keyboard.press('ControlOrMeta+Shift+s');
     }
@@ -87,12 +87,12 @@ test.describe('1.5 file types', () => {
 
 test.describe('1.6 logs', () => {
   const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i}`).join('\n') + '\n';
-  const change = (page, text) => page.evaluate((t) => window.mdlite.platform.externalWrite('/docs/s.log', t), text);
+  const change = (page, text) => page.evaluate((t) => window.docdazi.platform.externalWrite('/docs/s.log', t), text);
   const atEnd = (page) => page.locator('.p-reader').evaluate((r) => r.scrollTop + r.clientHeight >= r.scrollHeight - 40);
 
   test('only read, and follows new lines while the reader is at the end', async ({ app, page }) => {
     await app.write('/docs/s.log', lines(300));
-    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/s.log'));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/docs/s.log'));
     await expect(page.locator('.p-doc .plain.log')).toContainText('line 299');
     await expect.poll(() => atEnd(page)).toBe(true);
     await expect(page.locator('.p-modes')).toBeHidden();
@@ -105,12 +105,12 @@ test.describe('1.6 logs', () => {
 
     // Scrolled up: new lines arrive without moving the page; back at the end it follows again.
     await page.locator('.p-reader').evaluate((r) => { r.scrollTop = 200; });
-    await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.followsEnd)).toBe(false);
+    await expect.poll(() => page.evaluate(() => window.docdazi.workbench.tab.followsEnd)).toBe(false);
     await change(page, lines(500));
     await expect(page.locator('.p-doc .plain.log')).toContainText('line 499');
     expect(await page.locator('.p-reader').evaluate((r) => r.scrollTop)).toBe(200);
     await page.locator('.p-reader').evaluate((r) => { r.scrollTop = r.scrollHeight; });
-    await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.followsEnd)).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.docdazi.workbench.tab.followsEnd)).toBe(true);
 
     // Truncated by rotation, then growing again.
     await change(page, 'fresh\n');
@@ -122,7 +122,7 @@ test.describe('1.6 logs', () => {
   test('find reaches lines far off the screen, past long wrapped ones', async ({ app, page }) => {
     const long = Array.from({ length: 3000 }, (_, i) => (i % 900 === 450 ? `needle ${i}` : `line ${i} ${'word '.repeat(i % 60)}`)).join('\n');
     await app.write('/docs/s.log', long);
-    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/s.log'));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/docs/s.log'));
     await expect(title(page)).toHaveText('s');
     await page.keyboard.press('ControlOrMeta+f');
     await page.keyboard.type('needle');
@@ -138,9 +138,9 @@ test.describe('1.6 logs', () => {
 
   test('a deleted log is not written back by Ctrl+S, and is read again when it returns', async ({ app, page }) => {
     await app.write('/docs/s.log', 'old\n');
-    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/s.log'));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/docs/s.log'));
     await expect(title(page)).toHaveText('s');
-    await page.evaluate(() => window.mdlite.platform.externalDelete('/docs/s.log'));
+    await page.evaluate(() => window.docdazi.platform.externalDelete('/docs/s.log'));
     await page.keyboard.press('ControlOrMeta+s');
     await page.waitForTimeout(100);
     expect(await app.file('/docs/s.log')).toBe(null);
@@ -150,10 +150,10 @@ test.describe('1.6 logs', () => {
 
   test('many changes in a row take few reads and end at the newest text', async ({ app, page }) => {
     await app.write('/docs/s.log', 'x\n');
-    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/s.log'));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/docs/s.log'));
     await expect(title(page)).toHaveText('s');
     const reads = await page.evaluate(async () => {
-      const { platform } = window.mdlite;
+      const { platform } = window.docdazi;
       const count = () => platform.state.calls.filter((call) => call.cmd === 'read_document').length;
       const before = count();
       platform.hold('read_document');

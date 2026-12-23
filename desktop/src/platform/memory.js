@@ -343,7 +343,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     },
     adopt_reply({ id, error }) { core.moves.get(id).resolve(error); },
     window_under_pointer() { return state.underPointer; },
-    app_version() { return '0.4.2'; },
+    app_version() { return '0.1.0'; },
     resolve_asset({ docPath, src }) {
       const clean = decodeURIComponent(src.split(/[?#]/)[0]);
       const path = normalize(/^\//.test(clean) ? clean : dirname(docPath) + '/' + clean);

@@ -2,8 +2,8 @@ import { test, expect, mod } from './fixtures.js';
 
 const page1 = '# Web notes\n\nSee [next](more/next.md) and ![pic](pic.png).\n\n```sh\nrm -rf /\n```\n\n- [ ] task\n';
 const title = (page) => page.locator('.p-doc-title');
-const publish = (page, pages) => page.evaluate((list) => { for (const [url, text] of Object.entries(list)) window.mdlite.platform.state.pages.set(url, text); }, pages);
-const calls = (page, cmd) => page.evaluate((name) => window.mdlite.platform.state.calls.filter((call) => call.cmd === name).map((call) => call.args), cmd);
+const publish = (page, pages) => page.evaluate((list) => { for (const [url, text] of Object.entries(list)) window.docdazi.platform.state.pages.set(url, text); }, pages);
+const calls = (page, cmd) => page.evaluate((name) => window.docdazi.platform.state.calls.filter((call) => call.cmd === name).map((call) => call.args), cmd);
 
 async function openLink(page, address) {
   await page.keyboard.press(`${mod}+l`);
@@ -70,7 +70,7 @@ test('3.9 code runs only after all of it was shown, and its output is under the 
   await page.locator('#run-confirm').click();
   await expect(page.locator('.p-run')).toContainText('bash · a');
   const [{ id }] = await calls(page, 'run_script');
-  const emit = (event, payload) => page.evaluate(([name, data]) => window.mdlite.platform.emit(name, data), [event, payload]);
+  const emit = (event, payload) => page.evaluate(([name, data]) => window.docdazi.platform.emit(name, data), [event, payload]);
   await emit('run-output', { id, text: Array.from({ length: 80 }, (_, i) => `line ${i}\n`).join('') });
   const output = page.locator('.p-run pre');
   await expect.poll(() => output.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2);
@@ -82,7 +82,7 @@ test('3.9 code runs only after all of it was shown, and its output is under the 
 
 test('3.9 a script file has a button and a shortcut; the terminal opens in its folder', async ({ page, app }) => {
   await app.write('/ws/go.sh', 'echo hi\n');
-  await page.evaluate(() => window.mdlite.workbench.openPath('/ws/go.sh'));
+  await page.evaluate(() => window.docdazi.workbench.openPath('/ws/go.sh'));
   await expect(page.locator('.p-run-button')).toBeVisible();
   await page.keyboard.press('Control+Alt+r');
   await page.locator('#run-confirm').click();
@@ -92,17 +92,17 @@ test('3.9 a script file has a button and a shortcut; the terminal opens in its f
   await expect.poll(() => calls(page, 'open_terminal')).toEqual([{ folder: '/ws', terminal: '' }]);
   await page.keyboard.press(`${mod}+,`);
   await page.locator('#terminal-setting').selectOption('cmd');
-  await expect.poll(() => page.evaluate(() => window.mdlite.workbench.prefs.values.terminal)).toBe('cmd');
+  await expect.poll(() => page.evaluate(() => window.docdazi.workbench.prefs.values.terminal)).toBe('cmd');
 });
 
 test('3.10 slides start where one was reading, fit the screen, and end with Escape', async ({ page, app }) => {
   const long = Array.from({ length: 20 }, (_, i) => `- point ${i}`).join('\n');
   await app.open('/ws/deck.md', `# One\n\n${'text\n\n'.repeat(40)}\n---\n\n# Two\n\n${long}\n\n---\n\n# Three $x^2$\n`);
-  await page.evaluate(() => window.mdlite.view.goTo({ line: 86, exact: true }));
+  await page.evaluate(() => window.docdazi.view.goTo({ line: 86, exact: true }));
   await page.locator('.p-present-button').click();
   const show = page.locator('#presentation');
   await expect(page.locator('#slide-count')).toHaveText('2 / 3');
-  expect(await page.evaluate(() => window.mdlite.platform.state.fullscreen)).toBe(true);
+  expect(await page.evaluate(() => window.docdazi.platform.state.fullscreen)).toBe(true);
   expect(await show.evaluate((node) => node.scrollHeight - node.clientHeight)).toBe(0);
   await page.keyboard.press('ArrowRight');
   await expect(show.locator('h1 .math svg')).toBeVisible();
@@ -116,7 +116,7 @@ test('3.10 slides start where one was reading, fit the screen, and end with Esca
   await expect(show.locator('h1')).toHaveText('One');
   await page.keyboard.press('Escape');
   await expect(show).toHaveCount(0);
-  expect(await page.evaluate(() => window.mdlite.platform.state.fullscreen)).toBe(false);
+  expect(await page.evaluate(() => window.docdazi.platform.state.fullscreen)).toBe(false);
   await page.keyboard.press('Control+Alt+Enter');
   await page.keyboard.press('End');
   await page.keyboard.press('Space');
@@ -147,7 +147,7 @@ test('3.12 HTML export is one page without scripts that keeps its references', a
   page.on('request', (request) => { if (request.url().includes('x.test')) asked.push(request.url()); });
   await app.open('/ws/report.md', report);
   page.once('dialog', (dialog) => dialog.accept('/ws/report.html'));
-  await page.evaluate(() => window.mdlite.workbench.export({ tab: window.mdlite.workbench.tab }, 'html'));
+  await page.evaluate(() => window.docdazi.workbench.export({ tab: window.docdazi.workbench.tab }, 'html'));
   const html = await app.file('/ws/report.html');
   expect(html).toContain('<title>report</title>');
   expect(html).not.toMatch(/<script|<button|data-line|class="copy/);
@@ -160,11 +160,11 @@ test('3.12 HTML export is one page without scripts that keeps its references', a
 });
 
 test('3.12 what goes on paper is the document alone, light, with everything drawn', async ({ page, app }) => {
-  await page.evaluate(() => window.mdlite.workbench.prefs.update({ theme: 'dark' }));
+  await page.evaluate(() => window.docdazi.workbench.prefs.update({ theme: 'dark' }));
   await app.open('/ws/report.md', report);
   page.once('dialog', (dialog) => dialog.accept('/ws/report.pdf'));
   // While the PDF is written the page is what print media shows.
-  await page.evaluate(() => { window.mdlite.platform.hold('print_pdf'); window.done = window.mdlite.workbench.export({ path: '/ws/report.md' }, 'pdf'); });
+  await page.evaluate(() => { window.docdazi.platform.hold('print_pdf'); window.done = window.docdazi.workbench.export({ path: '/ws/report.md' }, 'pdf'); });
   await expect(page.locator('.p-doc .diagram svg')).toHaveCount(1);
   await expect(page.locator('#print .diagram svg')).toHaveCount(1);
   await page.emulateMedia({ media: 'print' });
@@ -181,7 +181,7 @@ test('3.12 what goes on paper is the document alone, light, with everything draw
   const pdf = await page.pdf();
   expect(pdf.length).toBeGreaterThan(5000);
   await page.emulateMedia({ media: null });
-  await page.evaluate(() => { window.mdlite.platform.resume('print_pdf'); return window.done; });
+  await page.evaluate(() => { window.docdazi.platform.resume('print_pdf'); return window.done; });
   await expect(page.locator('#print')).toHaveCount(0);
   await expect(page.locator('#toast')).toContainText('report.pdf');
   // Ctrl+P: the same page, to the print dialog.

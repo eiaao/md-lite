@@ -20,7 +20,7 @@
 <dialog id="shortcuts" bind:this={dialog}>
   <form method="dialog">
     <div class="dialog-head">
-      <div><h2>{t('Atajos de teclado')}</h2><p class="muted">{t('Todo MD Lite, sin soltar el teclado.')}</p></div>
+      <div><h2>{t('Atajos de teclado')}</h2><p class="muted">{t('Todo DocDazi, sin soltar el teclado.')}</p></div>
       <button value="close">{t('Cerrar')}</button>
     </div>
     <div id="shortcut-grid">

@@ -4,7 +4,7 @@ const ws = { '/ws/README.md': '# Read me\n\nSee [[Plan]] and [[Missing note|a ne
 
 async function openFolder(app, page, files = ws) {
   for (const [path, text] of Object.entries(files)) await app.write(path, text);
-  await page.evaluate(() => window.mdlite.workbench.openFolder('/ws'));
+  await page.evaluate(() => window.docdazi.workbench.openFolder('/ws'));
   await expect(page.locator('#workspace-tree .tree-row').first()).toBeVisible();
 }
 
@@ -71,12 +71,12 @@ test('3.2 search in the folder shows lines and goes to the one chosen, on every 
   await page.keyboard.type('line_300 ');
   await expect(row(page)).toHaveCount(1);
   await page.keyboard.press('Enter');
-  await expect.poll(() => page.evaluate(() => window.mdlite.view.editor.topLine())).toBe(300);
+  await expect.poll(() => page.evaluate(() => window.docdazi.view.editor.topLine())).toBe(300);
 });
 
 test('3.2 a long plain text goes to the line too', async ({ app, page }) => {
   await openFolder(app, page, { '/ws/notes.txt': Array.from({ length: 3000 }, (_, i) => `note ${i} ${'word '.repeat(i % 60)}`).join('\n') });
-  await page.evaluate(() => window.mdlite.workbench.openPath('/ws/notes.txt', { line: 2000 }));
+  await page.evaluate(() => window.docdazi.workbench.openPath('/ws/notes.txt', { line: 2000 }));
   await expect.poll(() => page.evaluate(() => {
     const { top, left } = document.querySelector('.p-reader').getBoundingClientRect();
     const box = document.querySelector('.plain').getBoundingClientRect();
@@ -120,7 +120,7 @@ test.describe('3.3 wiki links', () => {
 
 test('3.4 an earlier version is compared and put back, and that can be undone', async ({ app, page }) => {
   await app.open('/ws/a.md', 'one\ntwo\nthree\n');
-  await page.evaluate(() => window.mdlite.platform.invoke('keep_version', { path: '/ws/a.md', text: 'one\n2\nthree\n' }));
+  await page.evaluate(() => window.docdazi.platform.invoke('keep_version', { path: '/ws/a.md', text: 'one\n2\nthree\n' }));
   await title(page).click({ button: 'right' });
   await page.locator('#context-menu').getByText('Version History…').click();
   await expect(page.locator('.diff-line')).toHaveText(['−2', '+two']);
@@ -130,7 +130,7 @@ test('3.4 an earlier version is compared and put back, and that can be undone', 
   await expect(page.locator('#history')).toHaveCount(0);
   await expect.poll(() => app.file('/ws/a.md')).toBe('one\n2\nthree\n');
   await expect(page.locator('.p-doc')).toContainText('one 2 three', { useInnerText: true });
-  const kept = await page.evaluate(() => window.mdlite.platform.core.versions.get('/ws/a.md').map((v) => v.text));
+  const kept = await page.evaluate(() => window.docdazi.platform.core.versions.get('/ws/a.md').map((v) => v.text));
   expect(kept[0]).toBe('one\ntwo\nthree\n');
   await page.keyboard.press(`${mod}+3`);
   await expect(page.locator('.cm-content')).toBeFocused();
@@ -163,7 +163,7 @@ test('3.6 a file opens where reading stopped, and stays there visit after visit'
   const text = Array.from({ length: 120 }, (_, i) => `## Part ${i}\n\nText of part ${i}.\n`).join('\n');
   await app.open('/ws/book.md', text);
   await app.open('/ws/other.md', 'x', { newTab: true });
-  await page.evaluate(() => window.mdlite.workbench.openPath('/ws/book.md'));
+  await page.evaluate(() => window.docdazi.workbench.openPath('/ws/book.md'));
   const top = () => page.evaluate(() => {
     const edge = document.querySelector('.p-reader').getBoundingClientRect().top;
     return [...document.querySelectorAll('.p-doc h2')].find((h) => h.getBoundingClientRect().top >= edge).textContent;
@@ -175,7 +175,7 @@ test('3.6 a file opens where reading stopped, and stays there visit after visit'
     // Closed before scrolling has rested.
     await page.keyboard.press(`${mod}+w`);
     await expect(title(page)).toHaveText('other');
-    await page.evaluate(() => window.mdlite.workbench.openPath('/ws/book.md', { newTab: true }));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/ws/book.md', { newTab: true }));
     await expect(title(page)).toHaveText('book');
     const line = (name) => Number(name.split(' ')[1]);
     await expect.poll(async () => Math.abs(line(await top()) - line(place))).toBeLessThanOrEqual(1);
@@ -194,7 +194,7 @@ test.describe('3.7 pasting', () => {
     await paste(page, { text: 'two words' });
     await expect.poll(() => app.docText()).toBe('two words');
     await app.write('/ws/a.txt', 'plain');
-    await page.evaluate(() => window.mdlite.workbench.openPath('/ws/a.txt', { newTab: true }));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/ws/a.txt', { newTab: true }));
     await expect(page.locator('.tab')).toHaveCount(2);
     await page.keyboard.press(`${mod}+3`);
     await page.locator('.cm-content').click();
@@ -220,8 +220,8 @@ test.describe('3.7 pasting', () => {
   test('a dropped image goes in at the line being read', async ({ app, page }) => {
     await app.open('/ws/a.md', 'text\n');
     await page.evaluate((data) => {
-      window.mdlite.platform.writeFile('/ws/img/my pic (1).png', '', { data });
-      window.mdlite.platform.drop(['/ws/img/my pic (1).png']);
+      window.docdazi.platform.writeFile('/ws/img/my pic (1).png', '', { data });
+      window.docdazi.platform.drop(['/ws/img/my pic (1).png']);
     }, `data:image/png;base64,${png}`);
     await expect.poll(() => app.docText()).toBe('![my pic (1)](img/my%20pic%20%281%29.png)text\n');
     await expect(title(page)).toHaveText('a');

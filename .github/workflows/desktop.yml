@@ -8,7 +8,7 @@ on:
       tag:
         description: Release tag that receives the installers
         required: true
-        default: v0.3.0
+        default: v0.1.0
 
 permissions:
   contents: write
@@ -67,8 +67,8 @@ jobs:
           projectPath: desktop
           releaseId: ${{ steps.release.outputs.id }}
           tagName: ${{ steps.release.outputs.id == '' && steps.release.outputs.tag || '' }}
-          releaseName: ${{ steps.release.outputs.id == '' && format('MD Lite {0}', steps.release.outputs.tag) || '' }}
+          releaseName: ${{ steps.release.outputs.id == '' && format('DocDazi {0}', steps.release.outputs.tag) || '' }}
           releaseDraft: false
           prerelease: false
-          releaseAssetNamePattern: MD-Lite-[version]-[platform]-[arch][setup][ext]
+          releaseAssetNamePattern: DocDazi-[version]-[platform]-[arch][setup][ext]
           args: ${{ matrix.args }}

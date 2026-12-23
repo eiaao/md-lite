@@ -8,14 +8,14 @@ const png = (page, width, height) => page.evaluate(([w, h]) => {
 }, [width, height]);
 
 const show = (page, path, data) => page.evaluate(async ([p, d]) => {
-  if (d) window.mdlite.platform.writeFile(p, '', { data: d });
-  await window.mdlite.workbench.openPath(p);
+  if (d) window.docdazi.platform.writeFile(p, '', { data: d });
+  await window.docdazi.workbench.openPath(p);
 }, [path, data]);
 const change = (page, path, data) => page.evaluate(([p, d]) => {
-  window.mdlite.platform.writeFile(p, '', { data: d });
-  window.mdlite.platform.emit('file-changed', { path: p, baseline: { hash: d.length + d.slice(-40) } });
+  window.docdazi.platform.writeFile(p, '', { data: d });
+  window.docdazi.platform.emit('file-changed', { path: p, baseline: { hash: d.length + d.slice(-40) } });
 }, [path, data]);
-const calls = (page, cmd) => page.evaluate((name) => window.mdlite.platform.state.calls.filter((call) => call.cmd === name).map((call) => call.args), cmd);
+const calls = (page, cmd) => page.evaluate((name) => window.docdazi.platform.state.calls.filter((call) => call.cmd === name).map((call) => call.args), cmd);
 
 /** A PDF of blank pages with a word and a web link on each. */
 function pdf(pages) {
@@ -91,7 +91,7 @@ test('a PDF keeps its page when the file changes; its links go to the browser', 
   await page.locator('.annotationLayer a').first().click();
   expect(await calls(page, 'open_external')).toEqual([{ url: 'https://x.test/a' }]);
   await page.locator('.pdf .page').nth(3).evaluate((node) => node.scrollIntoView());
-  await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.viewedPage)).toBe(4);
+  await expect.poll(() => page.evaluate(() => window.docdazi.workbench.tab.viewedPage)).toBe(4);
   await change(page, '/ws/paper.pdf', pdf(6));
   await expect(page.locator('.p-stat-viewed')).toContainText('6 pages');
   await expect(page.locator('.textLayer', { hasText: 'Page 4' })).toBeInViewport();
@@ -125,18 +125,18 @@ test('an SVG reads as the drawing and is edited as source; one that cannot be dr
 
 test('the tree lists what opens, text search stays with text, and Office files go to their own application', async ({ page, app }) => {
   for (const name of ['a.png', 'b.pdf', 'notes.txt', 'c.docx', 'n.ipynb']) await app.write(`/ws/${name}`, name.endsWith('.docx') ? '\u0001' : 'needle');
-  await page.evaluate(() => window.mdlite.workbench.openFolder('/ws'));
+  await page.evaluate(() => window.docdazi.workbench.openFolder('/ws'));
   await expect(page.locator('.tree-row')).toContainText(['a.png', 'b.pdf']);
   await page.keyboard.press(`${mod}+Alt+Shift+f`);
   await page.keyboard.type('needle');
   await expect.poll(async () => (await calls(page, 'search_files')).at(-1)?.files.map((path) => path.split('/').pop()).filter((name) => name !== 'c.docx')).toEqual(['n.ipynb', 'notes.txt']);
   await page.keyboard.press('Escape');
-  await page.evaluate(() => window.mdlite.workbench.openPath('/ws/c.docx'));
+  await page.evaluate(() => window.docdazi.workbench.openPath('/ws/c.docx'));
   expect(await calls(page, 'open_with_system')).toEqual([{ path: '/ws/c.docx' }]);
 });
 
 test('the status bar shows the encoding, which a question can change', async ({ page, app }) => {
-  await page.evaluate(() => window.mdlite.platform.writeFile('/ws/说明.txt', '你好', { encoding: 'gbk' }));
+  await page.evaluate(() => window.docdazi.platform.writeFile('/ws/说明.txt', '你好', { encoding: 'gbk' }));
   await show(page, '/ws/说明.txt');
   await expect(page.locator('.p-encoding')).toHaveText('GBK');
   page.once('dialog', (dialog) => { expect(dialog.message()).toContain('GBK does not include'); return dialog.accept(); });

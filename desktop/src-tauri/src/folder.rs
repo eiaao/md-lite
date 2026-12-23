@@ -143,7 +143,7 @@ fn list(folder: &Path, filter: Filter, names: &Names) -> io::Result<Vec<Node>> {
                 continue;
             }
             let children = list(&path, filter, names).unwrap_or_else(|err| {
-                eprintln!("MD Lite CN: {text_path}: {err}");
+                eprintln!("DocDazi: {text_path}: {err}");
                 Vec::new()
             });
             if filter.all_files || !children.is_empty() {

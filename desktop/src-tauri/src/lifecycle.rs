@@ -224,7 +224,7 @@ impl<S: SessionSink> Coordinator<S> {
                 // The session is already final; add the paths for the next launch.
                 self.session.pending_opens.extend(paths);
                 if let Err(err) = self.sink.write(&self.session) {
-                    eprintln!("MD Lite CN: could not keep paths opened while quitting: {err}");
+                    eprintln!("DocDazi: could not keep paths opened while quitting: {err}");
                 }
                 Vec::new()
             }

@@ -25,7 +25,7 @@ test('the button, Ctrl+Shift+C and the menus copy the whole source', async ({ ap
   await expect.poll(() => copies(page)).toEqual(['# A\n\n**bold**\n', '# A\n\n**bold**\nmore']);
 
   await app.write('/docs/b.md', 'beta');
-  await page.evaluate(() => window.mdlite.workbench.toggleFavorite('/docs/b.md'));
+  await page.evaluate(() => window.docdazi.workbench.toggleFavorite('/docs/b.md'));
   await page.locator('#favorites .recent-row').click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Copy All Text' }).click();
   await page.locator('.tab.active').click({ button: 'right' });

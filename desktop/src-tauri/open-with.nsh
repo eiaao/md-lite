@@ -1,6 +1,6 @@
-; Text, data, logs and code (fileTypes.js) list MD Lite under "Open with". Their default app stays
+; Text, data, logs and code (fileTypes.js) list DocDazi under "Open with". Their default app stays
 ; what it was; only Markdown is claimed, by fileAssociations in tauri.conf.json.
-!define OPEN_WITH_PROGID "MDLiteCN.File"
+!define OPEN_WITH_PROGID "DocDazi.File"
 
 !macro EACH_OPEN_WITH ACTION
   !insertmacro ${ACTION} "txt"

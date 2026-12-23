@@ -31,8 +31,8 @@ test.describe('G1 modes', () => {
     await page.mouse.down();
     await page.mouse.move(box.x - 150, box.y + 200, { steps: 5 });
     await page.mouse.up();
-    await expect.poll(() => page.evaluate(() => window.mdlite.workbench.prefs.values.split)).not.toBe(0.5);
-    await page.evaluate(() => { window.mdlite.view.editor.view.scrollDOM.scrollTop = 3000; });
+    await expect.poll(() => page.evaluate(() => window.docdazi.workbench.prefs.values.split)).not.toBe(0.5);
+    await page.evaluate(() => { window.docdazi.view.editor.view.scrollDOM.scrollTop = 3000; });
     await expect.poll(() => page.locator('.p-reader').evaluate((node) => node.scrollTop)).toBeGreaterThan(500);
   });
 });
@@ -75,7 +75,7 @@ test.describe('G2 rendering', () => {
     await page.evaluate(() => {
       window.pageDraws = 0;
       new MutationObserver(() => window.pageDraws++).observe(document.querySelector('.p-doc'), { childList: true });
-      const { view } = window.mdlite.view.editor;
+      const { view } = window.docdazi.view.editor;
       view.dispatch({ changes: { from: view.state.doc.length, insert: '\n## Two `code`\n\nmore\n' } });
     });
     await expect(page.locator('.p-outline .label')).toHaveText(['One', 'Two code']);
@@ -93,7 +93,7 @@ test.describe('G2 rendering', () => {
   });
 
   test('G2 remote images wait for the banner; local images load', async ({ app, page }) => {
-    await page.evaluate(() => window.mdlite.platform.writeFile('/docs/pic.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }));
+    await page.evaluate(() => window.docdazi.platform.writeFile('/docs/pic.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }));
     await app.open('/docs/images.md', '![local](pic.png)\n\n![remote](https://example.com/r.png)\n');
     await expect(page.locator('.p-doc img[alt="local"]')).toHaveAttribute('src', /^data:image\/gif/);
     await expect(page.locator('.p-doc .image-chip')).toHaveText('remote');
@@ -131,7 +131,7 @@ test.describe('G3 editor', () => {
     expect(await app.editorText()).toContain('- item\n- next');
     await page.keyboard.press('Tab');
     expect(await app.editorText()).toMatch(/\n\s+- next/);
-    await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ changes: { from: 0, to: window.mdlite.view.editor.view.state.doc.length, insert: '' } }));
+    await page.evaluate(() => window.docdazi.view.editor.view.dispatch({ changes: { from: 0, to: window.docdazi.view.editor.view.state.doc.length, insert: '' } }));
     await page.keyboard.type('> quoted');
     await page.keyboard.press('Enter');
     await page.keyboard.type('more');
@@ -143,7 +143,7 @@ test.describe('G3 editor', () => {
       codeBlock: /```\n\n```/, table: /\| --- \| --- \|/, rule: /^---$/m,
     };
     for (const [action, pattern] of Object.entries(expectations)) {
-      await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ changes: { from: 0, to: window.mdlite.view.editor.view.state.doc.length, insert: 'text' }, selection: { anchor: 0, head: 4 } }));
+      await page.evaluate(() => window.docdazi.view.editor.view.dispatch({ changes: { from: 0, to: window.docdazi.view.editor.view.state.doc.length, insert: 'text' }, selection: { anchor: 0, head: 4 } }));
       await page.locator(`.p-formatbar [data-format="${action}"]`).click();
       await expect.poll(() => app.editorText(), { message: action }).toMatch(pattern);
     }
@@ -159,12 +159,12 @@ test.describe('G3 editor', () => {
       [`${mod}+Alt+3`, /^### /m], [`${mod}+Alt+t`, /\| --- \|/],
     ];
     for (const [keys, pattern] of shortcuts) {
-      await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ changes: { from: 0, to: window.mdlite.view.editor.view.state.doc.length, insert: 'text' }, selection: { anchor: 0, head: 4 } }));
+      await page.evaluate(() => window.docdazi.view.editor.view.dispatch({ changes: { from: 0, to: window.docdazi.view.editor.view.state.doc.length, insert: 'text' }, selection: { anchor: 0, head: 4 } }));
       await page.locator('.cm-content').focus();
       await page.keyboard.press(keys);
       await expect.poll(() => app.editorText(), { message: keys }).toMatch(pattern);
     }
-    await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ changes: { from: 0, to: window.mdlite.view.editor.view.state.doc.length, insert: '## text' }, selection: { anchor: 3 } }));
+    await page.evaluate(() => window.docdazi.view.editor.view.dispatch({ changes: { from: 0, to: window.docdazi.view.editor.view.state.doc.length, insert: '## text' }, selection: { anchor: 3 } }));
     await page.keyboard.press(`${mod}+Alt+0`);
     expect(await app.editorText()).toBe('text');
   });
@@ -211,7 +211,7 @@ test.describe('G4 tabs', () => {
     await expect(page.locator('.p-tabs')).toBeHidden();
     await expect(page.locator('.p-doc-title')).toHaveText('New tab');
     await page.keyboard.press(`${mod}+w`);
-    await expect.poll(() => page.evaluate(() => window.mdlite.platform.state.closed)).toBe(true);
+    await expect.poll(() => page.evaluate(() => window.docdazi.platform.state.closed)).toBe(true);
   });
 
   test('more tabs than fit: the one in front is in sight, the buttons stay, the wheel moves the others', async ({ app, page }) => {

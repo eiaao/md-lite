@@ -51,14 +51,14 @@ test.describe('G5 files', () => {
 
   test('G5 a change on disk shows up; with edits it becomes a conflict to resolve', async ({ app, page }) => {
     await app.open('/docs/a.md', 'alpha');
-    await page.evaluate(() => window.mdlite.platform.externalWrite('/docs/a.md', 'outside'));
+    await page.evaluate(() => window.docdazi.platform.externalWrite('/docs/a.md', 'outside'));
     await expect.poll(() => app.docText()).toBe('outside');
     await expect(page.locator('.p-doc')).toHaveText('outside');
 
     await page.keyboard.press(`${mod}+3`);
     await page.locator('.cm-content').click();
     await page.keyboard.type('mine ');
-    await page.evaluate(() => window.mdlite.platform.externalWrite('/docs/a.md', 'theirs'));
+    await page.evaluate(() => window.docdazi.platform.externalWrite('/docs/a.md', 'theirs'));
     await expect(page.locator('.p-conflict')).toBeVisible();
     expect(await app.file('/docs/a.md')).toBe('theirs');
     await page.locator('.p-conflict button', { hasText: 'Keep mine' }).click();
@@ -74,7 +74,7 @@ test.describe('G5 files', () => {
     });
     await expect(page.locator('.p-doc-title')).toHaveText('dropped');
     await app.write('/ws/one.md', '# One');
-    await page.evaluate(() => window.mdlite.platform.drop(['/ws']));
+    await page.evaluate(() => window.docdazi.platform.drop(['/ws']));
     await expect(page.locator('#workspace-name')).toHaveText('ws');
   });
 
@@ -87,8 +87,8 @@ test.describe('G5 files', () => {
 
   test('#23 after Save As into another folder, relative images come from the new folder', async ({ app, page }) => {
     await page.evaluate(() => {
-      window.mdlite.platform.writeFile('/x/pic.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' });
-      window.mdlite.platform.writeFile('/y/pic.png', '', { data: 'data:image/png;base64,iVBORw0KGgo=' });
+      window.docdazi.platform.writeFile('/x/pic.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' });
+      window.docdazi.platform.writeFile('/y/pic.png', '', { data: 'data:image/png;base64,iVBORw0KGgo=' });
     });
     await app.open('/x/doc.md', '![p](pic.png)\n');
     await expect(page.locator('.p-doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/gif/);
@@ -193,14 +193,14 @@ test.describe('G8 find', () => {
 
     await page.keyboard.press(`${mod}+2`);
     await page.locator('.cm-content').click();
-    await page.evaluate(() => window.mdlite.view.editor.view.dispatch({ selection: { anchor: 0 } }));
+    await page.evaluate(() => window.docdazi.view.editor.view.dispatch({ selection: { anchor: 0 } }));
     await page.keyboard.press(`${mod}+f`);
     await expect(page.locator('.cm-search')).toBeVisible();
     await expect(page.locator('.p-findbar')).toBeHidden();
     const field = page.locator('.cm-search input[name="search"]');
     await field.pressSequentially('needle');
     // Match starts: one at 8, two at 20, three at 32.
-    const caret = () => page.evaluate(() => window.mdlite.view.editor.view.state.selection.main.from);
+    const caret = () => page.evaluate(() => window.docdazi.view.editor.view.state.selection.main.from);
     await field.press('Enter');
     await expect.poll(caret).toBe(8);
     await field.press('Enter');
@@ -243,7 +243,7 @@ test.describe('G9 settings', () => {
     await settings.locator('[data-setting="language"] button[value="es"]').click();
     await expect(page.locator('.p-modes [data-mode="read"] .label')).toHaveText('Lectura');
     await expect(page.locator('.p-doc h1')).toHaveText('Un espacio para tus ideas.');
-    const prefs = await page.evaluate(() => window.mdlite.platform.invoke('get_prefs'));
+    const prefs = await page.evaluate(() => window.docdazi.platform.invoke('get_prefs'));
     expect(prefs.values).toMatchObject({ theme: 'dark', width: 'wide', accent: 'pink', remote: true, updates: true, language: 'es' });
     await page.keyboard.press(`${mod}+w`);
     await expect(settings).toBeHidden();
@@ -261,9 +261,9 @@ test.describe('G9 settings', () => {
   });
 
   test('G9 a preference change from another window arrives; an older one is ignored', async ({ app, page }) => {
-    await page.evaluate(() => window.mdlite.platform.emit('prefs-changed', { rev: 50, values: { theme: 'dark' } }));
+    await page.evaluate(() => window.docdazi.platform.emit('prefs-changed', { rev: 50, values: { theme: 'dark' } }));
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-    await page.evaluate(() => window.mdlite.platform.emit('prefs-changed', { rev: 49, values: { theme: 'light' } }));
+    await page.evaluate(() => window.docdazi.platform.emit('prefs-changed', { rev: 49, values: { theme: 'light' } }));
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 });
@@ -288,9 +288,9 @@ test.describe('G11 window', () => {
       url = route.request().url();
       route.fulfill({ json: { tag_name: 'v0.0.1', html_url: 'https://github.com/eiaao/md-lite/releases/tag/v0.0.1' } });
     });
-    await page.addInitScript(() => { window.__MDLITE_MEMORY__ = { prefs: { updates: true, lastUpdateCheck: 0 } }; });
+    await page.addInitScript(() => { window.__DOCDAZI_MEMORY__ = { prefs: { updates: true, lastUpdateCheck: 0 } }; });
     await page.reload();
-    await page.waitForFunction(() => window.mdlite?.workbench.ready);
+    await page.waitForFunction(() => window.docdazi?.workbench.ready);
     await expect.poll(() => url).toBe('https://api.github.com/repos/eiaao/md-lite/releases/latest');
   });
 
@@ -308,14 +308,14 @@ test.describe('G11 window', () => {
 
   test('G11 toast, window title and F5', async ({ app, page }) => {
     await page.evaluate(() => { window.stillHere = true; });
-    await page.evaluate(() => window.mdlite.workbench.openPath('/docs/missing.md'));
+    await page.evaluate(() => window.docdazi.workbench.openPath('/docs/missing.md'));
     await expect(page.locator('#toast')).toContainText('Unable to open missing.md');
     await app.open('/docs/a.md', 'alpha');
-    await expect(page).toHaveTitle('a — MD Lite');
+    await expect(page).toHaveTitle('a — DocDazi');
     await page.keyboard.press(`${mod}+3`);
     await page.locator('.cm-content').click();
     await page.keyboard.type('x');
-    await expect(page).toHaveTitle('• a — MD Lite');
+    await expect(page).toHaveTitle('• a — DocDazi');
     await page.keyboard.press('F5');
     await page.keyboard.press(`${mod}+Shift+r`);
     await page.waitForTimeout(300);
@@ -326,11 +326,11 @@ test.describe('G11 window', () => {
     const seen = answer(page);
     await page.locator('#new-button').click();
     await page.keyboard.type('Draft line');
-    await page.evaluate(() => window.mdlite.workbench.prefs.update({ recentOpen: true }));
-    const reply = await page.evaluate(() => window.mdlite.platform.requestClose());
+    await page.evaluate(() => window.docdazi.workbench.prefs.update({ recentOpen: true }));
+    const reply = await page.evaluate(() => window.docdazi.platform.requestClose());
     expect(reply.ok).toBe(true);
     expect(seen).toEqual([]);
-    const files = await page.evaluate(() => window.mdlite.platform.files());
+    const files = await page.evaluate(() => window.docdazi.platform.files());
     const recovered = files.find((path) => path.startsWith('/memory/Recovered/New note '));
     expect(await app.file(recovered)).toBe('# New note\n\nDraft line');
     await expect(page.locator('#recent .recent-row').first()).toHaveAttribute('title', recovered);
@@ -343,7 +343,7 @@ test.describe('G11 window', () => {
     await page.keyboard.press(`${mod}+q`);
     await expect.poll(() => seen.length).toBe(2);
     await expect(page.locator('#freeze')).toBeHidden();
-    expect(await page.evaluate(() => window.mdlite.platform.state.quit)).toBe(false);
+    expect(await page.evaluate(() => window.docdazi.platform.state.quit)).toBe(false);
     await page.locator('.cm-content').click();
     await page.keyboard.type('!');
     expect(await app.docText()).toContain('Draft!');
@@ -358,18 +358,18 @@ test.describe('code review round 3', () => {
     await page.keyboard.press(`${mod}+End`);
     await page.keyboard.type(' typed');
     await page.evaluate(() => {
-      window.mdlite.platform.hold('read_document');
-      window.mdlite.workbench.reload(window.mdlite.workbench.tab, { ask: false });
+      window.docdazi.platform.hold('read_document');
+      window.docdazi.workbench.reload(window.docdazi.workbench.tab, { ask: false });
     });
     await page.keyboard.press(`${mod}+z`);
     await page.locator('.p-formatbar [data-format="undo"]').click({ force: true });
     expect(await app.editorText()).toBe('alpha typed');
-    await page.evaluate(() => window.mdlite.platform.resume('read_document'));
+    await page.evaluate(() => window.docdazi.platform.resume('read_document'));
     await expect.poll(() => app.editorText()).toBe('alpha');
   });
 
   test('#20 an image reference with %-escapes is decoded once', async ({ app, page }) => {
-    await page.evaluate(() => window.mdlite.platform.writeFile('/docs/photo#1.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }));
+    await page.evaluate(() => window.docdazi.platform.writeFile('/docs/photo#1.png', '', { data: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }));
     await app.open('/docs/pics.md', '![p](photo%231.png)\n');
     await expect(page.locator('.p-doc img[alt="p"]')).toHaveAttribute('src', /^data:image\/gif/);
   });
@@ -380,15 +380,15 @@ test.describe('code review round 3', () => {
     // Leaving reading mode scrolls the editor to the reading place one frame later; then move on.
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.evaluate(() => {
-      const { view } = window.mdlite.view.editor;
+      const { view } = window.docdazi.view.editor;
       view.dispatch({ selection: { anchor: view.state.doc.line(300).from }, scrollIntoView: true });
     });
-    await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.editorScroll)).toBeGreaterThan(1000);
+    await expect.poll(() => page.evaluate(() => window.docdazi.workbench.tab.editorScroll)).toBeGreaterThan(1000);
     await app.open('/docs/short.md', 'short', { newTab: true });
     await page.keyboard.press(`${mod}+3`);
     await page.keyboard.press(`${mod}+PageUp`);
     await expect(page.locator('.p-doc-title')).toHaveText('long');
-    await expect.poll(() => page.evaluate(() => window.mdlite.view.editor.view.scrollDOM.scrollTop)).toBeGreaterThan(1900);
+    await expect.poll(() => page.evaluate(() => window.docdazi.view.editor.view.scrollDOM.scrollTop)).toBeGreaterThan(1900);
   });
 
   test('#22 #23 reading find marks the right letters, and an unfound word clears the old mark', async ({ app, page }) => {
@@ -414,7 +414,7 @@ test.describe('code review round 4', () => {
     await app.write('/docs/late.md', 'late');
     await app.open('/docs/a.md', 'alpha');
     const claims = await page.evaluate(async () => {
-      const { platform, workbench } = window.mdlite;
+      const { platform, workbench } = window.docdazi;
       workbench.freeze();
       platform.drop(['/docs/late.md']);
       await new Promise((resolve) => setTimeout(resolve, 100));
@@ -426,13 +426,13 @@ test.describe('code review round 4', () => {
   test('r4 #12 split scrolling started in one tab does not move the tab shown next', async ({ app, page }) => {
     await app.open('/docs/b.md', sections);
     await page.evaluate(() => { document.querySelector('.p-reader').scrollTop = 1500; });
-    await expect.poll(() => page.evaluate(() => window.mdlite.workbench.tab.readerScroll)).toBe(1500);
+    await expect.poll(() => page.evaluate(() => window.docdazi.workbench.tab.readerScroll)).toBe(1500);
     await app.open('/docs/a.md', sections, { newTab: true });
     await page.keyboard.press(`${mod}+4`);
     await frames(page);
     // The scroll event, its frame, and the change of tab in between.
     await page.evaluate(() => new Promise((resolve) => {
-      const { view, workbench } = window.mdlite;
+      const { view, workbench } = window.docdazi;
       const scroller = view.editor.view.scrollDOM;
       scroller.addEventListener('scroll', () => {
         workbench.select(workbench.tabs.find((tab) => tab.doc.path === '/docs/b.md'));
@@ -449,10 +449,10 @@ test.describe('code review round 4', () => {
     await app.open('/docs/long.md', Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n'));
     await page.keyboard.press(`${mod}+3`);
     await frames(page);
-    await page.evaluate(() => { window.mdlite.view.editor.view.scrollDOM.scrollTop = 3000; });
+    await page.evaluate(() => { window.docdazi.view.editor.view.scrollDOM.scrollTop = 3000; });
     await frames(page);
     const { said, shown } = await page.evaluate(() => {
-      const { editor } = window.mdlite.view;
+      const { editor } = window.docdazi.view;
       const top = editor.view.scrollDOM.getBoundingClientRect().top + 8;
       const line = [...document.querySelectorAll('.cm-line')].find((item) => item.getBoundingClientRect().bottom > top);
       return { said: editor.topLine(), shown: Number(line.textContent.split(' ')[1]) };
@@ -468,7 +468,7 @@ test.describe('code review round 4', () => {
     await page.locator('.cm-content').focus();
     await page.keyboard.press(`${mod}+Alt+ArrowDown`);
     const { ranges, line } = await page.evaluate(() => {
-      const { state } = window.mdlite.view.editor.view;
+      const { state } = window.docdazi.view.editor.view;
       return { ranges: state.selection.ranges.length, line: state.doc.lineAt(state.selection.main.head).text };
     });
     expect(ranges).toBe(1);

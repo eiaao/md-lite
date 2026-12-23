@@ -1,8 +1,8 @@
 # Windows 版对齐 macOS 版：路线图与交接
 
-目标：把 macOS 版（`Sources/MDLite`，Swift）的功能全部对齐到 `desktop/`（Tauri 2 + Svelte 5，Windows 为主，Linux 共用代码）。
+目标：把 macOS 版（`Sources/DocDazi`，Swift）的功能全部对齐到 `desktop/`（Tauri 2 + Svelte 5，Windows 为主，Linux 共用代码）。
 
-- 工作分支：`windows-sync`。基线 `main` 为 a863e39。
+- 工作分支：`windows-sync`。基线 `main` 为 bac1c9e。
 - **行为以 Swift 源码为准**，README 顶部的中文说明是最快的概览。每期开始前，先从对应 Swift 文件列出行为清单，作为该期验收清单。
 - 代码注释里的 `contract.md` 指本文“接口约定”一章，章节号（§1–§8）一致。
 
@@ -41,7 +41,7 @@ npx playwright install chromium
 
 7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
 
-第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。第 4 期：vitest 193、Playwright 109、cargo 108 全部通过。同步 51837d0 后：vitest 193、Playwright 110、cargo 107 全部通过。同步 a863e39 后：vitest 197、Playwright 112、cargo 108 全部通过。
+第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。第 4 期：vitest 193、Playwright 109、cargo 108 全部通过。同步 51837d0 后：vitest 193、Playwright 110、cargo 107 全部通过。同步 a863e39 后：vitest 197、Playwright 112、cargo 108 全部通过。改名为 DocDazi 后：vitest 197、Playwright 112、cargo 109 全部通过。
 
 ## 工作规则
 
@@ -55,7 +55,8 @@ npx playwright install chromium
 ## 已定的决策
 
 - **范围**：全部对齐。不做 macOS 专有的 Quick Look、Finder 标签、公证，以及设置里的 Mac 默认应用页。
-- **应用身份**：`MD Lite CN`，`io.github.eiaao.mdlite`，更新来源 `eiaao/md-lite`。
+- **应用身份**：`DocDazi`（简体中文界面显示“文档搭子”），`io.github.eiaao.docdazi`，程序文件 `docdazi.exe`，从 0.1.0 开始。更新来源仍是 `eiaao/md-lite`；macOS 版已改为 `eiaao/docdazi`，GitHub 仓库改名后再一起改（`updates.svelte.js`、`tauri.conf.json`、`Cargo.toml`）。
+- **旧数据**：以前叫 `MD Lite CN`（`io.github.eiaao.mdlite`）。改名后第一次启动时，把旧数据目录复制到新目录，旧目录不动（`services.rs` 的 `adopt_old_data`）。旧版还在运行时提示先退出。
 - **关窗口不询问**（包括最后一个窗口）：有路径的直接保存，未命名的写到 Recovered 并加入最近文件。只有 Ctrl+Q 和安装更新会逐个询问，任何一处取消就整体回滚。
 - **外部修改冲突**用正文上方的横幅处理：保留我的、用磁盘的、另存为。
 - **关窗格**是把标签并入另一个窗格，不是关闭文档。
@@ -67,7 +68,7 @@ npx playwright install chromium
 |---|---|---|
 | 1.1 | 新建窗口；标签移到新窗口，保留撤销历史和阅读位置 | `Workspace.swift`（`detach`）、`AppScenes.swift` |
 | 1.2 | 双窗格：标签在窗格间移动、关闭窗格 | `Workspace.swift`（`place`、`closePane`） |
-| 1.3 | 拖动标签或文件：左右半边开窗格，中间加为标签，显示落点预览 | `Workspace.swift`、`MDLiteApp.swift` |
+| 1.3 | 拖动标签或文件：左右半边开窗格，中间加为标签，显示落点预览 | `Workspace.swift`、`DocDaziApp.swift` |
 | 1.4 | 窗口置顶 | `Workspace.swift`（`floating`） |
 | 1.5 | 文件类型：代码、配置、CSV/TSV 表格、TXT、日志，各有图标 | `FileTypes.swift`、`TextDetection.swift` |
 | 1.6 | 日志只读，跟随新行；大日志只读末尾 2 MB | `ReaderStore.swift`（`logTail`、`logWindow`） |
@@ -92,7 +93,7 @@ npx playwright install chromium
 - Ctrl+Alt+←/→ 把标签移到左右窗格，没有第二个窗格时新建。最后一个标签离开后窗格关闭。
 - Ctrl+Alt+W 或标签栏末尾的按钮关闭窗格，标签并入另一个窗格。
 - 标签、左栏文件、从资源管理器拖入的文件：拖到正文左右 30% 在旁边打开，中间作为标签打开；拖到标签栏上插在该标签之前。已有两个窗格时不再分左右。松手前显示落点，Esc 取消。
-- 标签可以拖到另一个 MD Lite 窗口，加入那里的窗格；拖到窗口外的其他地方不做任何事。
+- 标签可以拖到另一个文档搭子窗口，加入那里的窗格；拖到窗口外的其他地方不做任何事。
 - 工具栏图钉让窗口置顶，不跨次保存（与 macOS 相同）。
 - 关闭窗口的最后一个文档：留下空白标签页，窗口和工作文件夹保留；再关闭这个空白标签页才关闭窗口（最后一个窗口关闭后应用退出）。最后一个标签移到别的窗口时，窗口随之关闭。
 - 只有一个文档时也显示标签栏；只有一个空白标签页时不显示。标签放不下时用滚轮横向移动，当前标签总在可见范围内。
@@ -112,7 +113,7 @@ npx playwright install chromium
 | # | 功能 | 参考 |
 |---|---|---|
 | 2.1 | 简体中文，默认跟随系统 | `SimplifiedChinese.swift`、`ReadingPreferences.swift`；前端 `src/i18n.svelte.js` |
-| 2.2 | 侧栏：操作合为一行，可拖动宽度并记住，双击恢复默认 | `Sidebar.swift`、`MDLiteApp.swift` |
+| 2.2 | 侧栏：操作合为一行，可拖动宽度并记住，双击恢复默认 | `Sidebar.swift`、`DocDaziApp.swift` |
 | 2.3 | 按文件名或相对路径搜索文件树 | `Sidebar.swift`、`Workspace.swift`；`WorkspaceFileSearchTests.swift` |
 | 2.4 | 支持的文件 / 全部文件；显示隐藏文件；取消扫描上限，只渲染可见行；无扩展名文件按内容识别 | `Workspace.swift`、`TextDetection.swift`；`WorkspaceFilterTests.swift` |
 | 2.5 | 去掉工具栏的 GitHub 星标按钮 | 前端 `App.svelte` 的 `star`、`Toolbar.svelte` |
@@ -120,7 +121,7 @@ npx playwright install chromium
 | 2.7 | 最近的文件夹，每个文件夹记住并恢复自己的标签 | `RecentFolders.swift`、`Session.swift`、`Workspace.swift`（`switchFolder`） |
 | 2.8 | 退出和切换文件夹共用一套保存询问 | `Workspace.swift`（`confirmDiscard(in:)`） |
 | 2.9 | Git 行级变更标记，底部栏有开关 | `GitLineChanges.swift`、`TextKitSupport.swift`；`GitLineChangesTests.swift` |
-| 2.10 | 大纲常驻正文右侧，工具栏开关；源码模式不显示 | `MDLiteApp.swift`（`outlinePanelVisible`） |
+| 2.10 | 大纲常驻正文右侧，工具栏开关；源码模式不显示 | `DocDaziApp.swift`（`outlinePanelVisible`） |
 | 2.11 | 分屏时源码侧可滚过文末；点大纲后高亮准确 | `DocumentView.swift`、`TextKitSupport.swift` |
 
 中键关闭标签在第 0 期已完成。
@@ -359,7 +360,7 @@ npx playwright install chromium
 - 终端和运行（`terminal.rs`）：`list_terminals`、`open_terminal(folder, terminal)`；`run_script(id, shell, text, path, folder)`，`path` 为空时运行 `text`；之后广播 `run-output { id, text }` 和 `run-ended { id, status }`；`stop_run(id)`。没有 Git for Windows 时错误码为 `no-bash`。`folder` 为空表示用户文件夹。
 - `set_fullscreen`；`print_pdf(windowLabel, path, letter)`（只在 Windows 上，其他系统用打印对话框）。
 - 更新（`update.rs`）：`update_installable`、`download_update`、`ready_update`、`just_updated`（只对一个窗口返回真）；广播 `update-progress { fraction }`、`update-ready { version }`。安装走 `request_quit`，原因为 `update`。
-- `window_under_pointer`：指针下的另一个 MD Lite 窗口和其中的坐标，同时向它发 `tab-over` 以显示落点。Windows 用 `WindowFromPoint`，会考虑遮挡。
+- `window_under_pointer`：指针下的另一个文档搭子窗口和其中的坐标，同时向它发 `tab-over` 以显示落点。Windows 用 `WindowFromPoint`，会考虑遮挡。
 
 ### §8 前端文档模型（`document.svelte.js`、`workbench.svelte.js`）
 
@@ -408,7 +409,7 @@ npx playwright install chromium
 | T2 | 点 × 关闭有未命名草稿的窗口 | 不询问；草稿在最近文件里，能打开 |
 | T3 | 编辑后用 `attrib +R` 把文件设为只读，再关窗 | 窗口不关，显示错误，文字还在 |
 | T4 | 两个窗口各有草稿，Ctrl+Q，第一个选“不保存”，第二个取消 | 窗口和草稿都在 |
-| T5 | 输入后 `taskkill /F /IM md-lite.exe`，再启动 | 草稿和修改都在 |
+| T5 | 输入后 `taskkill /F /IM docdazi.exe`，再启动 | 草稿和修改都在 |
 | T6 | 应用运行时双击另一个 `.md` | 在原窗口打开，只有一个进程 |
 | T7 | F5、Ctrl+Shift+R | 页面不刷新 |
 | T8 | 约 4.8 MB 的文件，Ctrl+3 打字后停手 | 只有短暂停顿 |

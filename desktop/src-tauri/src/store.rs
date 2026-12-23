@@ -27,7 +27,7 @@ pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
         Ok(value) => Ok(value),
         Err(err) => {
             let aside = path.with_extension("json.corrupt");
-            eprintln!("MD Lite CN: {} does not parse ({err}); moved to {}", path.display(), aside.display());
+            eprintln!("DocDazi: {} does not parse ({err}); moved to {}", path.display(), aside.display());
             std::fs::rename(path, &aside)?;
             Ok(T::default())
         }

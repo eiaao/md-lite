@@ -1,8 +1,8 @@
 [package]
-name = "md-lite"
-version = "0.4.2"
+name = "docdazi"
+version = "0.1.0"
 description = "A lightweight Markdown reader and editor"
-authors = ["MD Lite contributors"]
+authors = ["DocDazi contributors"]
 license = "MIT"
 repository = "https://github.com/eiaao/md-lite"
 edition = "2021"
@@ -10,7 +10,7 @@ edition = "2021"
 rust-version = "1.89"
 
 [lib]
-name = "md_lite_lib"
+name = "docdazi_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

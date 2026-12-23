@@ -8,7 +8,7 @@ const parts = (word, n = 60) => Array.from({ length: n }, (_, i) => `## ${word} 
 async function openAll(app, page, files) {
   for (const [path, text] of Object.entries(files)) {
     await app.write(path, text);
-    await page.evaluate((p) => window.mdlite.workbench.openPath(p, { newTab: true }), path);
+    await page.evaluate((p) => window.docdazi.workbench.openPath(p, { newTab: true }), path);
   }
   // The welcome tab made room for nothing here; it goes.
   await page.locator('.tab').first().click({ button: 'middle' });
@@ -53,14 +53,14 @@ test.describe('1.2 two panes', () => {
     await page.keyboard.press(`${mod}+z`);
     await page.keyboard.press(`${mod}+z`);
     await expect.poll(() => app.editorText()).toBe('beta');
-    expect(await page.evaluate(() => window.mdlite.workbench.tabs.map((tab) => tab.doc.text))).toEqual(['alpha', 'beta']);
+    expect(await page.evaluate(() => window.docdazi.workbench.tabs.map((tab) => tab.doc.text))).toEqual(['alpha', 'beta']);
 
     // Clicking the other pane makes it the one the shortcuts mean.
     await pane(page, 0).locator('.p-doc').click();
     await page.keyboard.press(`${mod}+3`);
     await expect(pane(page, 0).locator('.p-mode-label')).toHaveText('SOURCE');
     await expect(pane(page, 1).locator('.p-mode-label')).toHaveText('SPLIT');
-    await expect(page).toHaveTitle('a — MD Lite');
+    await expect(page).toHaveTitle('a — DocDazi');
 
     await page.keyboard.press(`${mod}+Alt+w`);
     await expect(page.locator('.p-main')).toHaveCount(1);
@@ -82,7 +82,7 @@ test.describe('1.2 two panes', () => {
     await page.keyboard.press(`${mod}+Alt+w`);
     await expect(page.locator('.p-main')).toHaveCount(1);
     await expect.poll(() => reading(page, 0)).toBe(before);
-    await page.evaluate(() => { const { workbench } = window.mdlite; workbench.moveTab(workbench.tabs.find((tab) => tab !== workbench.tab), { side: 'left' }); });
+    await page.evaluate(() => { const { workbench } = window.docdazi; workbench.moveTab(workbench.tabs.find((tab) => tab !== workbench.tab), { side: 'left' }); });
     await expect(page.locator('.p-main')).toHaveCount(2);
     await page.waitForTimeout(200);
     expect(await reading(page, 1)).toBe(before);
@@ -125,7 +125,7 @@ test.describe('1.2 two panes', () => {
     await page.mouse.move(from.x + 120, from.y, { steps: 4 });
     await page.mouse.up();
     expect(await width(0)).toBeGreaterThan(start + 100);
-    await expect.poll(() => page.evaluate(async () => (await window.mdlite.platform.invoke('get_prefs')).values.paneRatio)).toBeGreaterThan(0.55);
+    await expect.poll(() => page.evaluate(async () => (await window.docdazi.platform.invoke('get_prefs')).values.paneRatio)).toBeGreaterThan(0.55);
 
     await pane(page, 0).locator('.p-reader').evaluate((node) => { node.scrollTop = 900; });
     await page.keyboard.press(`${mod}+Shift+f`);
@@ -201,16 +201,16 @@ test.describe('1.3 dragging', () => {
     await app.write('/ws/one.md', 'one');
     await app.write('/ws/two.md', 'two');
     await app.open('/docs/a.md', 'alpha');
-    await page.evaluate(() => window.mdlite.workbench.openFolder('/ws'));
+    await page.evaluate(() => window.docdazi.workbench.openFolder('/ws'));
     await drag(page, page.locator('.tree-row', { hasText: 'one' }), await at(page.locator('.p-views'), 0.1));
     await expect(title(page, 0)).toHaveText('one');
     await expect(title(page, 1)).toHaveText('a');
     await expect(page.locator('.tab')).toHaveCount(2);
 
     const point = await at(pane(page, 1).locator('.p-views'), 0.5);
-    await page.evaluate((p) => window.mdlite.platform.dragOver(p), point);
+    await page.evaluate((p) => window.docdazi.platform.dragOver(p), point);
     await expect(pane(page, 1).locator('.p-drop')).toHaveText('Open here in a tab');
-    await page.evaluate((p) => window.mdlite.platform.drop(['/ws/two.md', '/ws/one.md'], p), point);
+    await page.evaluate((p) => window.docdazi.platform.drop(['/ws/two.md', '/ws/one.md'], p), point);
     await expect(titles(page, 0)).toHaveText(['a', 'two', 'one']);
     await expect(page.locator('.p-main')).toHaveCount(1);
     await expect(page.locator('.p-drop')).toHaveCount(0);
@@ -230,7 +230,7 @@ test.describe('1.1 1.4 windows', () => {
     await page.evaluate(async () => {
       const { createMemoryPlatform } = await import('/src/platform/memory.js');
       const { Workbench } = await import('/src/lib/workbench.svelte.js');
-      const { workbench, platform } = window.mdlite;
+      const { workbench, platform } = window.docdazi;
       window.other = new Workbench(createMemoryPlatform({ peer: platform, windowLabel: 'doc-other' }));
       await window.other.init();
       await workbench.moveToWindow(workbench.tab, { toLabel: 'doc-other' });
@@ -251,7 +251,7 @@ test.describe('1.1 1.4 windows', () => {
     await page.evaluate(async () => {
       const { createMemoryPlatform } = await import('/src/platform/memory.js');
       const { Workbench } = await import('/src/lib/workbench.svelte.js');
-      const { platform } = window.mdlite;
+      const { platform } = window.docdazi;
       window.other = new Workbench(createMemoryPlatform({ peer: platform, windowLabel: 'doc-other' }));
       await window.other.init();
       platform.state.underPointer = { windowLabel: 'doc-other', x: 300, y: 300 };
@@ -278,8 +278,8 @@ test.describe('1.1 1.4 windows', () => {
     await expect(pin).toHaveCount(1);
     await pin.click();
     await expect(pin).toHaveAttribute('aria-pressed', 'true');
-    expect(await page.evaluate(() => window.mdlite.platform.state.floating)).toBe(true);
+    expect(await page.evaluate(() => window.docdazi.platform.state.floating)).toBe(true);
     await pin.click();
-    expect(await page.evaluate(() => window.mdlite.platform.state.floating)).toBe(false);
+    expect(await page.evaluate(() => window.docdazi.platform.state.floating)).toBe(false);
   });
 });

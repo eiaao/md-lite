@@ -1,4 +1,4 @@
-//! Keeping MD Lite up to date (macOS Updater). The new installer is downloaded and checked while
+//! Keeping DocDazi up to date (macOS Updater). The new installer is downloaded and checked while
 //! the app is in use, and run once every window has closed. Only one signed with this project's
 //! key is accepted (tauri.conf.json, plugins.updater).
 

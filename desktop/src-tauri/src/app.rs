@@ -17,7 +17,7 @@ use tauri::async_runtime::{channel, Receiver, Sender};
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
-pub const TITLE: &str = "MD Lite CN";
+pub const TITLE: &str = "DocDazi";
 
 pub struct AppState {
     pub services: Arc<Services>,
@@ -99,12 +99,13 @@ pub fn resolve_args(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<S
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let dir = app.path().app_data_dir()?;
     // A previous instance may still be releasing the lock while it exits.
-    let mut started = services::start(&dir);
+    let start = || services::adopt_old_data(&dir).and_then(|()| services::start(&dir));
+    let mut started = start();
     for _ in 0..10 {
         match &started {
             Err(err) if err.code == "locked" => {
                 std::thread::sleep(std::time::Duration::from_millis(200));
-                started = services::start(&dir);
+                started = start();
             }
             _ => break,
         }
@@ -114,7 +115,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         Err(err) => {
             let handle = app.clone();
             app.dialog()
-                .message(format!("MD Lite CN 无法启动：数据目录正被使用或不可写。\nMD Lite CN cannot start.\n\n{err}"))
+                .message(format!("文档搭子无法启动：数据目录正被使用或不可写。\nDocDazi cannot start.\n\n{err}"))
                 .title(TITLE)
                 .kind(MessageDialogKind::Error)
                 .show(move |_| handle.exit(1));
@@ -141,13 +142,13 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let job = coordinator.clone();
     let debouncer = Debouncer::spawn(SESSION_DELAY, move || {
         if let Err(err) = job.lock().expect("coordinator").flush_session() {
-            eprintln!("MD Lite CN: could not save the session: {err}");
+            eprintln!("DocDazi: could not save the session: {err}");
         }
     });
     let emitter = app.clone();
     let watcher = Watcher::new(move |label, change| {
         if let Err(err) = emitter.emit_to(label, "file-changed", change) {
-            eprintln!("MD Lite CN: file-changed to {label}: {err}");
+            eprintln!("DocDazi: file-changed to {label}: {err}");
         }
     })?;
     app.manage(AppState {
@@ -204,7 +205,7 @@ pub fn focus(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label) {
         let shown = window.unminimize().and_then(|_| window.show()).and_then(|_| window.set_focus());
         if let Err(err) = shown {
-            eprintln!("MD Lite CN: focus {label}: {err}");
+            eprintln!("DocDazi: focus {label}: {err}");
         }
     }
 }
@@ -222,7 +223,7 @@ pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
                 return;
             }
             // Nobody asked for it now; it is found again next time.
-            eprintln!("MD Lite CN: update: {err}");
+            eprintln!("DocDazi: update: {err}");
         }
     }
     for effect in effects {
@@ -236,7 +237,7 @@ pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
                     ("lifecycle", serde_json::to_value(&event).expect("a lifecycle event serializes"))
                 };
                 if let Err(err) = app.emit_to(label.as_str(), name, payload) {
-                    eprintln!("MD Lite CN: {name} to {label}: {err}");
+                    eprintln!("DocDazi: {name} to {label}: {err}");
                 }
             }
             Effect::ReleaseWindow(label) => {
@@ -247,7 +248,7 @@ pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
             Effect::Destroy(label) => {
                 if let Some(window) = app.get_webview_window(&label) {
                     if let Err(err) = window.destroy() {
-                        eprintln!("MD Lite CN: destroy {label}: {err}");
+                        eprintln!("DocDazi: destroy {label}: {err}");
                     }
                 }
             }
@@ -256,7 +257,7 @@ pub fn run_effects(app: &AppHandle, effects: Vec<Effect>) {
             Effect::Exit => app.exit(0),
             Effect::OpenPaths(label, paths) => {
                 if let Err(err) = app.emit_to(label.as_str(), "open-paths", serde_json::json!({ "paths": paths })) {
-                    eprintln!("MD Lite CN: open-paths to {label}: {err}");
+                    eprintln!("DocDazi: open-paths to {label}: {err}");
                 }
                 focus(app, &label);
             }

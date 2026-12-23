@@ -37,7 +37,7 @@ fn text_of(path: &Path) -> Option<String> {
     };
     read().unwrap_or_else(|err| {
         // It may have moved since the folder was listed; the others are still searched.
-        eprintln!("MD Lite CN: {}: {err}", path.display());
+        eprintln!("DocDazi: {}: {err}", path.display());
         None
     })
 }

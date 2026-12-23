@@ -67,7 +67,7 @@
       </div>
     </div>
   {:else if versions}
-    <p class="picker-empty">{t('Todavía no hay versiones anteriores. MD Lite guarda una antes de cada guardado, cada pocos minutos.')}</p>
+    <p class="picker-empty">{t('Todavía no hay versiones anteriores. DocDazi guarda una antes de cada guardado, cada pocos minutos.')}</p>
   {/if}
   <div class="dialog-foot">
     <button onclick={() => dialog.close()}>{t('Cerrar')}</button><span class="spacer"></span>

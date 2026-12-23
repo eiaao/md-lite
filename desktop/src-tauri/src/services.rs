@@ -25,9 +25,47 @@ pub fn lock_data_dir(dir: &Path) -> AppResult<DataLock> {
     let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).map_err(|e| AppError::io_at(e, path.display()))?;
     match file.try_lock() {
         Ok(()) => Ok(DataLock(file)),
-        Err(TryLockError::WouldBlock) => Err(AppError::new("locked", format!("{} is held by another MD Lite CN process", path.display()))),
+        Err(TryLockError::WouldBlock) => Err(AppError::new("locked", format!("{} is held by another DocDazi process", path.display()))),
         Err(TryLockError::Error(err)) => Err(AppError::io_at(err, path.display())),
     }
+}
+
+/// What the app kept while it was called MD Lite CN, in a folder beside the present one. The first
+/// start under the new name copies it; the old folder stays as it was.
+pub fn adopt_old_data(dir: &Path) -> AppResult<()> {
+    let old = dir.with_file_name("io.github.eiaao.mdlite");
+    if dir.exists() || !old.exists() {
+        return Ok(());
+    }
+    // Held while copying, so MD Lite CN cannot change it; one that is running still has drafts to save.
+    let _held = lock_data_dir(&old).map_err(|err| match err.code {
+        "locked" => AppError::new("locked", "请先退出 MD Lite CN，再启动文档搭子，这样才能带过设置和标签页。\nQuit MD Lite CN first, so that its settings and tabs can come along."),
+        _ => err,
+    })?;
+    // Under another name until it is complete: a copy cut short starts over.
+    let partial = dir.with_extension("partial");
+    let copied = || -> io::Result<()> {
+        if partial.exists() {
+            fs::remove_dir_all(&partial)?;
+        }
+        copy_folder(&old, &partial)?;
+        fs::rename(&partial, dir)
+    };
+    copied().map_err(|e| AppError::io_at(e, old.display()))
+}
+
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else if entry.file_name() != "lock" {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 pub struct Started {
@@ -95,7 +133,7 @@ impl Services {
     /// be kept does not undo a save that went well.
     fn write_keeping(&self, file: &pathkey::Resolved, text: &str, format: Format, expected: &Expected) -> AppResult<Baseline> {
         let now = SystemTime::now();
-        let report = |err: AppError| eprintln!("MD Lite CN: no version kept of {}: {err}", file.path.display());
+        let report = |err: AppError| eprintln!("DocDazi: no version kept of {}: {err}", file.path.display());
         let replaced = match self.history.due(&file.key, now) {
             // A new file, or one that is not text, has nothing to keep.
             Ok(true) => disk::read_document(&file.path, None).ok().map(|read| read.text).filter(|old| old != text),
@@ -200,7 +238,7 @@ mod tests {
         let (b1, b2) = (t1.join().unwrap(), t2.join().unwrap());
         assert_eq!(fs::read_to_string(&target).unwrap(), second);
         assert_ne!(b1.file_id, b2.file_id);
-        let leftovers: Vec<_> = fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".mdlite-tmp")).collect();
+        let leftovers: Vec<_> = fs::read_dir(dir.path()).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".docdazi-tmp")).collect();
         assert!(leftovers.is_empty());
 
         // While the key's lock is held (an earlier write in progress), a write waits for it.
@@ -304,6 +342,35 @@ mod tests {
         drop(held);
         drop(first);
         assert!(start(&empty).is_ok(), "lock is released with its holder");
+    }
+
+    // The first start under the new name takes the old data along, once, and leaves it where it was.
+    #[test]
+    fn old_data_is_copied_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("io.github.eiaao.mdlite"), dir.path().join("io.github.eiaao.docdazi"));
+        adopt_old_data(&new).unwrap();
+        assert!(!new.exists(), "nothing to take along");
+
+        fs::create_dir_all(old.join("history/a")).unwrap();
+        fs::write(old.join("prefs.json"), "old").unwrap();
+        fs::write(old.join("history/a/1"), "text").unwrap();
+        let running = lock_data_dir(&old).unwrap();
+        assert_eq!(adopt_old_data(&new).unwrap_err().code, "locked");
+        assert!(!new.exists());
+        drop(running);
+
+        // Left by a copy that was cut short.
+        fs::create_dir(new.with_extension("partial")).unwrap();
+        fs::write(new.with_extension("partial").join("stale"), "").unwrap();
+        adopt_old_data(&new).unwrap();
+        assert_eq!(fs::read_to_string(new.join("history/a/1")).unwrap(), "text");
+        assert!(!new.join("stale").exists() && !new.join("lock").exists());
+        assert_eq!(fs::read_to_string(old.join("prefs.json")).unwrap(), "old");
+
+        fs::write(new.join("prefs.json"), "new").unwrap();
+        adopt_old_data(&new).unwrap();
+        assert_eq!(fs::read_to_string(new.join("prefs.json")).unwrap(), "new");
     }
 
     // S4: a layout change reaches session.json about 1.5 s later, without quitting.

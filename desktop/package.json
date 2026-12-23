@@ -1,8 +1,8 @@
 {
-  "name": "md-lite-desktop",
+  "name": "docdazi-desktop",
   "private": true,
-  "version": "0.4.2",
-  "description": "MD Lite for Windows and Linux",
+  "version": "0.1.0",
+  "description": "DocDazi for Windows and Linux",
   "license": "MIT",
   "type": "module",
   "scripts": {

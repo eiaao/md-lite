@@ -1,7 +1,7 @@
 export const welcome = {
   es: `# Un espacio para tus ideas.
 
-Menos interfaz. Más claridad. **MD Lite** lee y edita Markdown en una experiencia tranquila y ligera.
+Menos interfaz. Más claridad. **DocDazi** lee y edita Markdown en una experiencia tranquila y ligera.
 
 > [!TIP]
 > Pulsa **Ctrl+E** para editar este mismo texto y **Ctrl+/** para ver todos los atajos.
@@ -39,7 +39,7 @@ flowchart LR
 
 **Abierto por naturaleza.** Código abierto bajo licencia MIT. Consulta la especificación [GFM](https://github.github.com/gfm/).
 `,
-  'zh-Hans': `# 欢迎使用 MD Lite
+  'zh-Hans': `# 欢迎使用文档搭子
 
 按 **Ctrl+Shift+O** 打开项目文件夹，在左侧文件树中选一篇文档开始阅读。也可以按 **Ctrl+O** 打开文件，或直接把文件拖到窗口里。
 
@@ -84,7 +84,7 @@ flowchart LR
 `,
   en: `# A little space for your ideas.
 
-Less interface. More clarity. **MD Lite** reads and edits Markdown in a calm, lightweight experience.
+Less interface. More clarity. **DocDazi** reads and edits Markdown in a calm, lightweight experience.
 
 > [!TIP]
 > Press **Ctrl+E** to edit this very text and **Ctrl+/** to see every shortcut.

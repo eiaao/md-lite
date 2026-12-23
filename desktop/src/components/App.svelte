@@ -63,7 +63,7 @@
   $effect(() => {
     const doc = wb.doc;
     if (!wb.ready || !doc) return;
-    wb.act(wb.invoke('set_title', { windowLabel: wb.windowLabel, title: `${doc.dirty ? '• ' : ''}${titleOf(doc)} — MD Lite` }));
+    wb.act(wb.invoke('set_title', { windowLabel: wb.windowLabel, title: `${doc.dirty ? '• ' : ''}${titleOf(doc)} — ${t('DocDazi')}` }));
   });
 
   // ------------------------------------------------------------ actions

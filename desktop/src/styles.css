@@ -93,7 +93,7 @@ html { overflow: hidden; }
 .sidebar-head { display: flex; align-items: center; padding: 10px 10px 0; flex: none; }
 .sidebar-head .icon-button { width: 26px; height: 26px; color: var(--sidebar-text); }
 .sidebar-head #open-more { width: 18px; }
-.brand-mark { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: none; color: #e9fbf8; background: linear-gradient(145deg, #3fb3a8, #1d5f63 70%, #173c44); }
+.brand-mark { width: 24px; height: 24px; flex: none; }
 .brand-name { margin-left: 6px; font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; }
 @container (max-width: 225px) { .brand-name { display: none; } }
 

@@ -201,7 +201,7 @@ impl Runs {
     /// Runs `text`: the script `path`, or a code block when there is none.
     pub fn start(&self, id: &str, shell: Shell, text: &str, path: Option<&Path>, folder: &Path, say: impl Fn(Said) + Send + Sync + 'static) -> AppResult<()> {
         // A block goes through a file of its own: a command line has a length limit and quoting rules.
-        let scratch = std::env::temp_dir().join(format!("mdlite-run-{}", uuid::Uuid::new_v4()));
+        let scratch = std::env::temp_dir().join(format!("docdazi-run-{}", uuid::Uuid::new_v4()));
         let started = match path {
             Some(path) => spawn(command(shell, path, text)?, folder),
             None => {
@@ -212,7 +212,7 @@ impl Runs {
         let clean = move || {
             if scratch.exists() {
                 if let Err(err) = fs::remove_dir_all(&scratch) {
-                    eprintln!("MD Lite CN: {}: {err}", scratch.display());
+                    eprintln!("DocDazi: {}: {err}", scratch.display());
                 }
             }
         };

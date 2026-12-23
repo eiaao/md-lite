@@ -11,4 +11,4 @@ const workbench = new Workbench(platform, { createView: (wb) => new PaneView(wb)
 mount(App, { target: document.body, context: new Map([['wb', workbench]]) });
 
 // The browser preview exposes the model so end-to-end tests can drive and inspect it.
-if (!isTauri) window.mdlite = { workbench, platform, get view() { return workbench.view; } };
+if (!isTauri) window.docdazi = { workbench, platform, get view() { return workbench.view; } };

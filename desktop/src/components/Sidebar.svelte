@@ -1,6 +1,7 @@
 <script>
   import { getContext } from 'svelte';
   import { t } from '../i18n.svelte.js';
+  import mark from '../../../docs/brand/docdazi-mark.svg';
   import Icon from './Icon.svelte';
   import PopMenu from './PopMenu.svelte';
   import WorkspaceTree from './WorkspaceTree.svelte';
@@ -19,7 +20,7 @@
 
 <aside id="sidebar">
   <div class="sidebar-head">
-    <span class="brand-mark"><Icon name="book" size={13} /></span><span class="brand-name">MD Lite</span>
+    <img class="brand-mark" src={mark} alt=""><span class="brand-name">{t('DocDazi')}</span>
     <span class="spacer"></span>
     {@render action('open-button', 'folder', t('Abrir documento'), 'Ctrl+O', actions.openDialog)}
     <PopMenu id="open-more" icon="down" size={11} label={t('Más formas de abrir')}>

@@ -1,11 +1,11 @@
 import { test, expect, mod } from './fixtures.js';
 
-const prefs = (page) => page.evaluate(async () => (await window.mdlite.platform.invoke('get_prefs')).values);
+const prefs = (page) => page.evaluate(async () => (await window.docdazi.platform.invoke('get_prefs')).values);
 const tree = (page) => page.locator('#workspace-tree .tree-row');
 
 async function openFolder(app, page, files, folder = '/ws') {
   for (const [path, text] of Object.entries(files)) await app.write(path, text);
-  await page.evaluate((path) => window.mdlite.workbench.openFolder(path), folder);
+  await page.evaluate((path) => window.docdazi.workbench.openFolder(path), folder);
 }
 
 async function dragBy(page, locator, dx) {
@@ -22,7 +22,7 @@ test('2.1 the app speaks Simplified Chinese when it is chosen', async ({ app, pa
   await page.locator('#settings button[value="zh-Hans"]').click();
   await expect(page.locator('#settings h2')).toHaveText('偏好设置');
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-Hans');
-  await expect(page.locator('.p-doc h1')).toHaveText('欢迎使用 MD Lite');
+  await expect(page.locator('.p-doc h1')).toHaveText('欢迎使用文档搭子');
   await expect(page.locator('.p-stat-words')).toHaveText(/^\d+ 字$/);
   expect(app.errors).toEqual([]);
 });
@@ -54,7 +54,7 @@ test.describe('2.2 sidebar', () => {
 
   test('the menu opens files, folders and recent folders', async ({ app, page }) => {
     await openFolder(app, page, { '/a/docs/one.md': '1', '/b/docs/two.md': '2' }, '/a/docs');
-    await page.evaluate(() => window.mdlite.workbench.openFolder('/b/docs'));
+    await page.evaluate(() => window.docdazi.workbench.openFolder('/b/docs'));
     await page.locator('#open-more').click();
     const menu = page.locator('#open-more-menu');
     await expect(menu.locator('.recent-folder')).toHaveText(['docs — /b', 'docs — /a']);
@@ -101,14 +101,14 @@ test.describe('2.4 file tree', () => {
     expect(await prefs(page)).toMatchObject({ allFiles: true, showHidden: true });
     await tree(page).filter({ hasText: 'report.odt' }).click();
     await tree(page).filter({ hasText: 'setup.exe' }).click();
-    const opened = await page.evaluate(() => window.mdlite.platform.state.calls.filter(({ cmd }) => /open_with|reveal/.test(cmd)).map(({ cmd, args }) => [cmd, args.path]));
+    const opened = await page.evaluate(() => window.docdazi.platform.state.calls.filter(({ cmd }) => /open_with|reveal/.test(cmd)).map(({ cmd, args }) => [cmd, args.path]));
     expect(opened).toEqual([['open_with_system', '/ws/report.odt'], ['reveal_in_folder', '/ws/setup.exe']]);
     await expect(page.locator('.p-doc-title')).toHaveText('Welcome');
   });
 
   test('a folder with thousands of files draws only those on screen and scrolls to the last', async ({ app, page }) => {
-    await page.evaluate(() => { for (let i = 0; i < 6000; i++) window.mdlite.platform.writeFile(`/big/file ${i}.md`, 'x'); });
-    await page.evaluate(() => window.mdlite.workbench.openFolder('/big'));
+    await page.evaluate(() => { for (let i = 0; i < 6000; i++) window.docdazi.platform.writeFile(`/big/file ${i}.md`, 'x'); });
+    await page.evaluate(() => window.docdazi.workbench.openFolder('/big'));
     await expect(tree(page).first()).toHaveText('file 0');
     expect(await tree(page).count()).toBeLessThan(60);
     await page.locator('#workspace-tree').evaluate((node) => { node.scrollTop = node.scrollHeight; });
@@ -135,7 +135,7 @@ test('2.5 the star button is gone', async ({ page }) => {
 
 test('2.6 files show their Git state, and folders that something changed inside', async ({ app, page }) => {
   await page.evaluate(() => {
-    window.mdlite.platform.state.gitStatus = { entries: { 'sub/changed.md': 'modified', 'new.md': 'untracked', 'drafts/': 'ignored' }, dirtyFolders: ['sub'] };
+    window.docdazi.platform.state.gitStatus = { entries: { 'sub/changed.md': 'modified', 'new.md': 'untracked', 'drafts/': 'ignored' }, dirtyFolders: ['sub'] };
   });
   await openFolder(app, page, { '/ws/sub/changed.md': '1', '/ws/drafts/x.md': '2', '/ws/new.md': '3', '/ws/same.md': '4' });
   const row = (name) => tree(page).filter({ has: page.locator('.name', { hasText: new RegExp(`^${name}$`) }) });
@@ -152,7 +152,7 @@ test('2.7 an empty tab offers recent folders and files; a folder comes back with
   await openFolder(app, page, { '/p/alpha/one.md': 'one', '/p/alpha/two.md': 'two', '/p/beta/b.md': 'b' }, '/p/alpha');
   await app.open('/p/alpha/one.md');
   await app.open('/p/alpha/two.md', undefined, { newTab: true });
-  await page.evaluate(() => window.mdlite.workbench.openFolder('/p/beta'));
+  await page.evaluate(() => window.docdazi.workbench.openFolder('/p/beta'));
   const folders = page.locator('.p-empty .empty-folder');
   await expect(folders).toHaveText(['alpha/p']);
   await expect(page.locator('.p-empty button.empty-row .name')).toHaveText(['two.md', 'one.md']);
@@ -175,7 +175,7 @@ test('2.7 an empty tab offers recent folders and files; a folder comes back with
 test.describe('2.9 Git line marks', () => {
   /** Git finds these changes whatever the text is. */
   const answer = (page, changes) => page.evaluate((list) => {
-    window.mdlite.platform.state.gitLines = ({ text }) => ({ tracked: true, changes: text === null ? null : list });
+    window.docdazi.platform.state.gitLines = ({ text }) => ({ tracked: true, changes: text === null ? null : list });
   }, changes);
   const marks = (page) => page.locator('.git-mark').evaluateAll((nodes) => nodes.map((node) => {
     const { top, bottom } = node.getBoundingClientRect();
@@ -297,7 +297,7 @@ test.describe('2.10 outline', () => {
     await expect(active).toHaveText('Last');
     // The source has gone past its end to get there.
     const { top, line } = await page.evaluate(() => {
-      const { editor } = window.mdlite.view;
+      const { editor } = window.docdazi.view;
       return { top: editor.topLine(), line: editor.view.state.doc.lines - 4 };
     });
     expect(top).toBe(line);

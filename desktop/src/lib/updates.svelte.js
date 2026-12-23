@@ -53,6 +53,7 @@ export class Updates {
     this.phase = { name: 'checking' };
     try {
       const response = await fetch(`https://api.github.com/repos/${repository}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+      if (response.status === 404) { this.phase = { name: 'none' }; return; }
       if (!response.ok) throw new Error(`GitHub: ${response.status}`);
       const release = await response.json();
       await this.wb.prefs.update({ lastUpdateCheck: Date.now() });

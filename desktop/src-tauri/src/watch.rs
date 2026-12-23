@@ -76,7 +76,7 @@ fn report(changes: &mpsc::Receiver<Subscription>, subscriptions: &Mutex<Vec<Subs
             told.push(id);
             match disk::stat(Path::new(&sub.path)) {
                 Ok(baseline) => notify(&sub.window, FileChanged { path: sub.path.clone(), baseline }),
-                Err(err) => eprintln!("MD Lite CN: {}: {err}", sub.path),
+                Err(err) => eprintln!("DocDazi: {}: {err}", sub.path),
             }
         }
     }
@@ -94,7 +94,7 @@ impl Watcher {
             let event = match event {
                 Ok(event) if !event.kind.is_access() => event,
                 Ok(_) => return,
-                Err(err) => return eprintln!("MD Lite CN: file watcher: {err}"),
+                Err(err) => return eprintln!("DocDazi: file watcher: {err}"),
             };
             let hits: Vec<Subscription> = subs.lock().expect("watch").iter().filter(|s| event.paths.contains(&s.file)).cloned().collect();
             for sub in hits {
@@ -164,7 +164,7 @@ impl Watcher {
             if *count == 0 {
                 folders.remove(folder);
                 if let Err(err) = self.watcher.lock().expect("watch").unwatch(folder) {
-                    eprintln!("MD Lite CN: unwatch {}: {err}", folder.display());
+                    eprintln!("DocDazi: unwatch {}: {err}", folder.display());
                 }
             }
         }

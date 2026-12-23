@@ -111,6 +111,6 @@ pub fn run() {
             commands::just_updated
         ])
         .build(tauri::generate_context!())
-        .expect("error while starting MD Lite CN")
+        .expect("error while starting DocDazi")
         .run(app::run_event);
 }

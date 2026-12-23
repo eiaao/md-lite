@@ -191,7 +191,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> io::Result<Scratch> {
-        let path = std::env::temp_dir().join(format!("MDLite-git-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("DocDazi-git-{}", uuid::Uuid::new_v4()));
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut fs::DirBuilder::new(), 0o700).create(&path)?;
         // The user's own temporary folder on Windows is closed to others.
@@ -204,7 +204,7 @@ impl Scratch {
 impl Drop for Scratch {
     fn drop(&mut self) {
         if let Err(err) = fs::remove_dir_all(&self.0) {
-            eprintln!("MD Lite CN: {}: {err}", self.0.display());
+            eprintln!("DocDazi: {}: {err}", self.0.display());
         }
     }
 }

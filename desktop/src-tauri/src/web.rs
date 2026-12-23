@@ -24,7 +24,7 @@ fn failed(err: reqwest::Error) -> AppError {
 }
 
 pub async fn fetch(url: &str) -> AppResult<Page> {
-    let client = Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(20)).user_agent("MD-Lite").build().map_err(failed)?;
+    let client = Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(20)).user_agent("DocDazi").build().map_err(failed)?;
     fetch_with(&client, url).await
 }
 

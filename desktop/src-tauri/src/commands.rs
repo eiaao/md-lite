@@ -35,7 +35,7 @@ async fn blocking<T: Send + 'static>(services: &Arc<Services>, job: impl FnOnce(
 
 fn broadcast<T: Serialize + Clone>(app: &AppHandle, event: &str, payload: &T) {
     if let Err(err) = app.emit(event, payload) {
-        eprintln!("MD Lite CN: {event}: {err}");
+        eprintln!("DocDazi: {event}: {err}");
     }
 }
 
@@ -323,7 +323,7 @@ pub fn close_tab_in(app: AppHandle, window_label: String, tab_id: String) -> App
 /// A window that starts as `snapshot` says, next to `beside`, with a tab for it when one is moving there.
 fn new_window(app: &AppHandle, state: &AppState, label: &str, beside: &str, snapshot: Snapshot, adopt: Option<Adoption>) -> AppResult<()> {
     if !state.coordinator().accepts_windows() {
-        return Err(AppError::new("busy", "MD Lite CN is quitting"));
+        return Err(AppError::new("busy", "DocDazi is quitting"));
     }
     {
         let mut init = state.init.lock().expect("init");

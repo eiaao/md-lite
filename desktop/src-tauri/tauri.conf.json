@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MD Lite CN",
-  "version": "0.4.2",
-  "identifier": "io.github.eiaao.mdlite",
+  "productName": "DocDazi",
+  "version": "0.1.0",
+  "identifier": "io.github.eiaao.docdazi",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
@@ -31,7 +31,7 @@
     "targets": ["nsis", "appimage", "deb"],
     "category": "Productivity",
     "shortDescription": "A lightweight Markdown reader and editor",
-    "longDescription": "MD Lite CN reads and edits Markdown: GitHub Flavored Markdown, HTML, code highlighting, alerts, and Mermaid diagrams, without accounts or telemetry.",
+    "longDescription": "DocDazi reads and edits Markdown: GitHub Flavored Markdown, HTML, code highlighting, alerts, and Mermaid diagrams, without accounts or telemetry.",
     "copyright": "MIT License",
     "license": "MIT",
     "homepage": "https://github.com/eiaao/md-lite",

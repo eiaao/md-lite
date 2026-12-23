@@ -766,6 +766,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "docdazi"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chardetng",
+ "chrono",
+ "encoding_rs",
+ "notify",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tempfile",
+ "unicode-normalization",
+ "uuid",
+ "webview2-com",
+ "windows",
+ "windows-core",
+ "windows-sys 0.59.0",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "dom_query"
 version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1993,35 +2022,6 @@ dependencies = [
  "log",
  "tendril",
  "web_atoms",
-]
-
-[[package]]
-name = "md-lite"
-version = "0.4.2"
-dependencies = [
- "base64 0.22.1",
- "chardetng",
- "chrono",
- "encoding_rs",
- "notify",
- "percent-encoding",
- "reqwest",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tempfile",
- "unicode-normalization",
- "uuid",
- "webview2-com",
- "windows",
- "windows-core",
- "windows-sys 0.59.0",
- "xxhash-rust",
 ]
 
 [[package]]

@@ -268,7 +268,7 @@ pub fn write_document(path: &Path, text: &str, format: impl Into<Format>, expect
 pub fn atomic_replace(target: &Path, mut bytes: impl Read, before_replace: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     let dir = target.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent folder"))?;
     // Without the target's name, which may already be as long as the file system allows.
-    let temporary = dir.join(format!(".{}.mdlite-tmp", uuid::Uuid::new_v4().simple()));
+    let temporary = dir.join(format!(".{}.docdazi-tmp", uuid::Uuid::new_v4().simple()));
     let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
     let result = (|| {
         io::copy(&mut bytes, &mut file)?;
@@ -316,13 +316,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("x.md");
         fs::write(&target, "old").unwrap();
-        fs::write(dir.path().join(".x.md.mdlite-tmp"), "someone else's").unwrap();
+        fs::write(dir.path().join(".x.md.docdazi-tmp"), "someone else's").unwrap();
         fs::write(dir.path().join("notes.txt"), "keep").unwrap();
         write_document(&target, "new", LineEnding::Lf, &Expected::Any).unwrap();
-        assert_eq!(fs::read_to_string(dir.path().join(".x.md.mdlite-tmp")).unwrap(), "someone else's");
+        assert_eq!(fs::read_to_string(dir.path().join(".x.md.docdazi-tmp")).unwrap(), "someone else's");
         assert_eq!(fs::read_to_string(dir.path().join("notes.txt")).unwrap(), "keep");
         assert_eq!(fs::read_to_string(&target).unwrap(), "new");
-        assert_eq!(names(dir.path()), [".x.md.mdlite-tmp", "notes.txt", "x.md"]);
+        assert_eq!(names(dir.path()), [".x.md.docdazi-tmp", "notes.txt", "x.md"]);
     }
 
     // 1.6: a long log shows its last 2 MB from the start of a line, whatever its size, and the
