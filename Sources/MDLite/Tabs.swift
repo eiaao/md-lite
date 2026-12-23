@@ -203,7 +203,7 @@ struct TabStrip: View {
                     Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                .help(bench.focusedStore.t("Nueva pestaña") + " · ⌘T")
+                .tip(bench.focusedStore.t("Nueva pestaña") + " · ⌘T")
                 .accessibilityLabel(bench.focusedStore.t("Nueva pestaña"))
                 Spacer(minLength: 0)
                 // Every tab with its folder, for when the names get short. Pinned to the end of the strip
@@ -212,14 +212,14 @@ struct TabStrip: View {
                     Image(systemName: "list.bullet").font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                .help(bench.focusedStore.t("Todas las pestañas") + " · ⇧⌘\\")
+                .tip(bench.focusedStore.t("Todas las pestañas") + " · ⇧⌘\\")
                 .accessibilityLabel(bench.focusedStore.t("Todas las pestañas"))
                 if bench.panes.count == 2 {
                     Button { bench.closePane(pane) } label: {
                         Image(systemName: "xmark.rectangle").font(.system(size: 12)).frame(width: 28, height: 26).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
-                    .help(bench.focusedStore.t("Cerrar panel: sus pestañas pasan al otro") + " · ⌥⌘W")
+                    .tip(bench.focusedStore.t("Cerrar panel: sus pestañas pasan al otro") + " · ⌥⌘W")
                     .accessibilityLabel(bench.focusedStore.t("Cerrar panel"))
                 }
             }

@@ -280,7 +280,7 @@ struct ViewerZoomButtons: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13)).frame(width: 30, height: 28).contentShape(Rectangle())
         }
-        .help(label).accessibilityLabel(label)
+        .tip(label).accessibilityLabel(label)
     }
 }
 

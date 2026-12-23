@@ -162,6 +162,9 @@ struct AppCommands: Commands {
         }
         CommandGroup(after: .textEditing) {
             Divider()
+            Button(t("Copiar todo el texto")) { store?.copyAll() }.keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(store?.canCopyAll != true)
+            Divider()
             Button(t("Buscar…")) { store?.find(.showFindInterface) }.keyboardShortcut("f")
             Button(t("Buscar siguiente")) { store?.find(.nextMatch) }.keyboardShortcut("g")
             Button(t("Buscar anterior")) { store?.find(.previousMatch) }.keyboardShortcut("g", modifiers: [.command, .shift])

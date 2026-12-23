@@ -450,6 +450,7 @@ final class ReaderStore: ObservableObject {
         remoteURL = nil
         lastWritten = nil
         lastBytes = nil
+        logWindow = nil
         encoding = .utf8
     }
 
@@ -679,6 +680,43 @@ final class ReaderStore: ObservableObject {
         if let text = NSPasteboard.general.string(forType: .string), !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             readPastedText(text)
         } else { presentPasteEditor() }
+    }
+
+    /// True for a moment after copying, while the toolbar button shows a check mark.
+    @Published private(set) var justCopied = false
+    private var copiedReset: DispatchWorkItem?
+    /// Only the end of a long log is read, so only that can be copied.
+    var showsOnlyLogEnd: Bool { logWindow != nil }
+    /// While a link downloads, the tab names the new page but still holds the old text.
+    var canCopyAll: Bool { kind.viewer == nil && !isBlank && !isLoadingRemote }
+
+    /// Puts the whole source on the clipboard, with unsaved edits, whatever the mode or the selection.
+    /// An empty document leaves the clipboard alone.
+    func copyAll(to board: NSPasteboard = .general) {
+        guard canCopyAll, !source.isEmpty else { NSSound.beep(); return }
+        board.clearContents()
+        board.setString(source, forType: .string)
+        justCopied = true
+        copiedReset?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.justCopied = false }
+        copiedReset = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
+    }
+
+    /// Copies a file from its context menu: the text of the tab that has it open, or else what is on disk.
+    func copyAll(of url: URL, to board: NSPasteboard = .general) {
+        let file = url.standardizedFileURL
+        if let open = ([self] + DocumentRouter.shared.all).first(where: { $0.fileURL?.standardizedFileURL == file }) {
+            open.copyAll(to: board)
+            return
+        }
+        guard let text = DocumentActions.source(of: url) else {
+            error = String(format: t("No se pudo copiar %@. Solo se copian archivos de texto de hasta 5 MB."), url.lastPathComponent)
+            return
+        }
+        guard !text.isEmpty else { NSSound.beep(); return }
+        board.clearContents()
+        board.setString(text, forType: .string)
     }
 
     /// Dismisses the innermost sheet, popover, or tab (Command-W).

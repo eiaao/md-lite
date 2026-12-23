@@ -40,7 +40,7 @@ struct ShortcutsView: View {
                 (store.t("Cerrar panel"), "⌥ ⌘ W")
             ]),
             (store.t("Edición"), [
-                (store.t("Deshacer"), "⌘ Z"), (store.t("Rehacer"), "⇧ ⌘ Z"), (store.t("Buscar"), "⌘ F"),
+                (store.t("Deshacer"), "⌘ Z"), (store.t("Rehacer"), "⇧ ⌘ Z"), (store.t("Copiar todo el texto"), "⇧ ⌘ C"), (store.t("Buscar"), "⌘ F"),
                 (store.t("Buscar siguiente / anterior"), "⌘ G ⇧⌘G"), (store.t("Continuar lista o cita"), "↩"),
                 (store.t("Sangrar / quitar sangría"), "⇥ ⇧⇥"), (store.t("Abrir enlace en el editor"), "⌘ " + store.t("clic"))
             ]),

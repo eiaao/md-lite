@@ -364,6 +364,7 @@ struct DocumentColumn: View {
                     toolButton("arrow.up.left.and.arrow.down.right", label: store.t("Modo enfoque") + " · ⇧⌘F") { store.toggleFocus() }
                     if store.kind.viewer == nil {
                         toolButton("magnifyingglass", label: store.t("Buscar · ⌘F")) { store.find(.showFindInterface) }
+                        toolButton(store.justCopied ? "checkmark" : "doc.on.doc", label: copyLabel, active: store.justCopied) { store.copyAll() }
                     } else if let file = store.fileURL {
                         toolButton("arrow.up.forward.app", label: store.t("Abrir con la aplicación predeterminada")) { NSWorkspace.shared.open(file) }
                     }
@@ -380,6 +381,11 @@ struct DocumentColumn: View {
             if store.kind.viewer?.zooms == true { ViewerZoomButtons(store: store).chromeGlass(cornerRadius: 16) }
             if isLastPane { globalControls }
         }
+    }
+
+    private var copyLabel: String {
+        if store.justCopied { return store.t("Copiado") }
+        return store.t(store.showsOnlyLogEnd ? "Copiar la parte cargada, el final del registro" : "Copiar todo el texto") + " · ⇧⌘C"
     }
 
     /// File name; hover shows the full path, a click shows where it lives.
@@ -412,15 +418,15 @@ struct DocumentColumn: View {
             HStack(spacing: 0) {
                 Button { store.zoom(-1) } label: {
                     Text("A−").font(.system(size: 12, weight: .medium)).frame(width: 30, height: 28)
-                }.disabled(store.fontSize <= 12).help(store.t("Reducir texto") + " · ⌘−")
+                }.disabled(store.fontSize <= 12).tip(store.t("Reducir texto") + " · ⌘−")
                     .accessibilityLabel(store.t("Reducir texto"))
                 Button { store.resetZoom() } label: {
                     Text("\(Int(store.fontSize))").font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(.secondary).frame(width: 22, height: 28)
-                }.help(store.t("Tamaño original") + " · ⌘0").accessibilityLabel(store.t("Tamaño original"))
+                }.tip(store.t("Tamaño original") + " · ⌘0").accessibilityLabel(store.t("Tamaño original"))
                 Button { store.zoom(1) } label: {
                     Text("A+").font(.system(size: 14, weight: .medium)).frame(width: 30, height: 28)
-                }.disabled(store.fontSize >= 28).help(store.t("Aumentar texto") + " · ⌘+")
+                }.disabled(store.fontSize >= 28).tip(store.t("Aumentar texto") + " · ⌘+")
                     .accessibilityLabel(store.t("Aumentar texto"))
             }.buttonStyle(.plain).padding(.horizontal, 2).padding(.vertical, 2).chromeGlass(cornerRadius: 16)
             }
@@ -438,7 +444,7 @@ struct DocumentColumn: View {
                     // without telling SwiftUI, and the button would then need two clicks to show it again.
                     .onDisappear { store.showQuickSettings = false }
             }
-            .help(store.t("Tipografía y apariencia"))
+            .tip(store.t("Tipografía y apariencia"))
             .accessibilityLabel(store.t("Preferencias"))
     }
 
@@ -473,7 +479,7 @@ struct DocumentColumn: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("\(label) · \(keys)")
+        .tip("\(label) · \(keys)")
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -483,7 +489,7 @@ struct DocumentColumn: View {
             Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(active ? store.accentColor : Color.primary.opacity(0.72))
                 .frame(width: 28, height: 28).background(active ? store.accentColor.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
-        }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+        }.buttonStyle(.plain).tip(label).accessibilityLabel(label)
     }
 
     private var remoteBanner: some View {
@@ -601,7 +607,7 @@ struct FormatBar: View {
         Button { store.format(action) } label: {
             Text(title).font(.system(size: 11.5, weight: .semibold, design: .rounded)).frame(width: 28, height: 26).contentShape(Rectangle())
         }
-        .buttonStyle(FormatButtonStyle()).help(help).accessibilityLabel(help)
+        .buttonStyle(FormatButtonStyle()).tip(help).accessibilityLabel(help)
     }
 
     private func button(_ symbol: String, _ help: String, _ action: FormatAction) -> some View {
@@ -612,7 +618,7 @@ struct FormatBar: View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 12, weight: .medium)).frame(width: 28, height: 26).contentShape(Rectangle())
         }
-        .buttonStyle(FormatButtonStyle()).help(help).accessibilityLabel(help)
+        .buttonStyle(FormatButtonStyle()).tip(help).accessibilityLabel(help)
     }
 }
 
@@ -905,7 +911,7 @@ private struct FocusExitButton: View {
         .foregroundStyle(.secondary)
         .opacity(hovering ? 1 : 0.35)
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
-        .help(store.t("Salir del enfoque") + " · ⇧⌘F · esc")
+        .tip(store.t("Salir del enfoque") + " · ⇧⌘F · esc")
         .accessibilityLabel(store.t("Salir del enfoque"))
         .padding(.top, 10).padding(.trailing, 14)
     }

@@ -89,7 +89,7 @@ struct Sidebar: View {
                 .focused($focusedAction, equals: "Más formas de abrir")
                 .tint(focusedAction == "Más formas de abrir" ? store.accentColor : palette.text)
                 .fixedSize()
-                .help(store.t("Abrir desde un archivo, un enlace o una carpeta"))
+                .tip(store.t("Abrir desde un archivo, un enlace o una carpeta"))
                 .accessibilityLabel(store.t("Más formas de abrir"))
                 headerAction("Nueva nota", symbol: "square.and.pencil", keys: "⌘N", action: store.newNote)
                 headerAction("Pegar", symbol: "doc.on.clipboard", keys: "⇧⌘V", action: store.presentPasteEditor)
@@ -178,7 +178,7 @@ struct Sidebar: View {
         }
         .focused($focusedAction, equals: key)
         .buttonStyle(SidebarRowStyle(palette: palette))
-        .help("\(title) · \(keys)").accessibilityLabel(title)
+        .tip("\(title) · \(keys)").accessibilityLabel(title)
     }
 }
 
@@ -316,7 +316,7 @@ struct FileMenu: View {
     }
 }
 
-/// Favorite, Finder tags, reveal and copy path for a file.
+/// Favorite, Finder tags, reveal, copy text and copy path for a file.
 struct FileExtras: View {
     let url: URL
     let store: ReaderStore
@@ -350,6 +350,9 @@ struct FileExtras: View {
         Divider()
         Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
         Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(url.deletingLastPathComponent()) }
+        if FileTypes.viewer(of: url) == nil {
+            Button(store.t("Copiar todo el texto")) { store.copyAll(of: url) }
+        }
         Button(store.t("Copiar ruta")) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.path, forType: .string)
@@ -503,6 +506,7 @@ private struct WorkspaceHeader: View {
         HStack(spacing: 6) {
             Image(systemName: "folder").font(.system(size: 10.5))
             Text(folder.lastPathComponent.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(1.1).lineLimit(1)
+                .help(folder.path)
             Spacer(minLength: 0)
             Menu {
                 Picker(store.t("Filtrar archivos"), selection: $prefs.workspaceFilter.allFiles) {
@@ -521,15 +525,14 @@ private struct WorkspaceHeader: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .tint(active ? store.accentColor : palette.label)
-            .help(store.t("Filtrar archivos"))
+            .tip(store.t("Filtrar archivos"))
             .accessibilityLabel(store.t("Filtrar archivos"))
             Button { bench.refreshWorkspace() } label: { Image(systemName: "arrow.clockwise").font(.system(size: 10)) }
-                .buttonStyle(.plain).help(store.t("Actualizar carpeta"))
+                .buttonStyle(.plain).tip(store.t("Actualizar carpeta"))
             Button { bench.switchFolder(to: nil) } label: { Image(systemName: "xmark").font(.system(size: 10)) }
-                .buttonStyle(.plain).help(store.t("Cerrar carpeta"))
+                .buttonStyle(.plain).tip(store.t("Cerrar carpeta"))
         }
         .foregroundStyle(palette.label).padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 4)
-        .help(folder.path)
         .contextMenu {
             Button(store.t("Mostrar en Finder")) { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
             Button(store.t("Abrir en Terminal")) { TerminalLauncher.open(folder) }
@@ -807,7 +810,7 @@ private struct OutlineList: View {
                         Image(systemName: collapsed.isEmpty ? "rectangle.compress.vertical" : "rectangle.expand.vertical").font(.system(size: 10.5))
                     }
                     .buttonStyle(.plain).foregroundStyle(palette.label)
-                    .help(collapsed.isEmpty ? store.t("Contraer todo") : store.t("Expandir todo"))
+                    .tip(collapsed.isEmpty ? store.t("Contraer todo") : store.t("Expandir todo"))
                     .accessibilityLabel(collapsed.isEmpty ? store.t("Contraer todo") : store.t("Expandir todo"))
                 }
                 if items.count > 1 {
@@ -815,7 +818,7 @@ private struct OutlineList: View {
                         Image(systemName: "line.3.horizontal.decrease").font(.system(size: 11))
                     }
                     .buttonStyle(.plain).foregroundStyle(showFilter ? store.accentColor : palette.label)
-                    .help(store.t("Filtrar títulos")).accessibilityLabel(store.t("Filtrar títulos"))
+                    .tip(store.t("Filtrar títulos")).accessibilityLabel(store.t("Filtrar títulos"))
                 }
             }
             .padding(.horizontal, 8).padding(.top, 8).padding(.bottom, 6)
