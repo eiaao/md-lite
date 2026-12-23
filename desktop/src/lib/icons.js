@@ -15,6 +15,7 @@ export const icons = {
   link: '<path d="M6.8 9.2a2.8 2.8 0 0 0 4 0l2-2a2.8 2.8 0 0 0-4-4l-.7.7"/><path d="M9.2 6.8a2.8 2.8 0 0 0-4 0l-2 2a2.8 2.8 0 0 0 4 4l.7-.7"/>',
   list: '<path d="M6 4h7.5M6 8h7.5M6 12h7.5"/><circle cx="3" cy="4" r=".7" fill="currentColor"/><circle cx="3" cy="8" r=".7" fill="currentColor"/><circle cx="3" cy="12" r=".7" fill="currentColor"/>',
   listNumbered: '<path d="M6.5 4h7M6.5 8h7M6.5 12h7M2.5 2.8h1v3M2.3 9.5h1.6l-1.6 2.7h1.7"/>',
+  done: '<path d="m3.5 8.4 3 3 6-6.8"/>',
   check: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.2"/><path d="m5.3 8.2 1.8 1.8 3.6-4"/>',
   quote: '<path d="M3 4.5h4v4H4.5L3 11.5ZM9 4.5h4v4h-2.5L9 11.5Z"/>',
   braces: '<path d="M5.5 2.5c-1.5 0-2 .6-2 2v1.6c0 1-.5 1.6-1.5 1.9 1 .3 1.5.9 1.5 1.9v1.6c0 1.4.5 2 2 2M10.5 2.5c1.5 0 2 .6 2 2v1.6c0 1 .5 1.6 1.5 1.9-1 .3-1.5.9-1.5 1.9v1.6c0 1.4-.5 2-2 2"/>',

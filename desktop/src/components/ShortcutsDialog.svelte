@@ -7,7 +7,7 @@
     ['Archivo', [['Nueva pestaña', 'Ctrl T'], ['Cerrar pestaña', 'Ctrl W'], ['Cambiar de pestaña', 'Ctrl ⇥'], ['Todas las pestañas', 'Ctrl ⇧ \\'], ['Nueva nota', 'Ctrl N'], ['Nueva ventana', 'Ctrl ⇧ N'], ['Abrir', 'Ctrl O'],
       ['Abrir carpeta de trabajo', 'Ctrl ⇧ O'], ['Abrir enlace…', 'Ctrl L'], ['Abrir rápido…', 'Ctrl Alt P'], ['Buscar en la carpeta…', 'Ctrl Alt ⇧ F'], ['Guardar', 'Ctrl S'], ['Guardar como…', 'Ctrl ⇧ S'],
       ['Pegar Markdown', 'Ctrl ⇧ V'], ['Volver a cargar', 'Ctrl R'], ['Imprimir…', 'Ctrl P'], ['Abrir en Terminal', 'Ctrl Alt O'], ['Ejecutar', 'Ctrl Alt R'], ['Preferencias', 'Ctrl ,']]],
-    ['Edición', [['Deshacer', 'Ctrl Z'], ['Rehacer', 'Ctrl Y'], ['Buscar', 'Ctrl F'], ['Buscar siguiente / anterior', 'F3 ⇧F3'],
+    ['Edición', [['Deshacer', 'Ctrl Z'], ['Rehacer', 'Ctrl Y'], ['Copiar todo el texto', 'Ctrl ⇧ C'], ['Buscar', 'Ctrl F'], ['Buscar siguiente / anterior', 'F3 ⇧F3'],
       ['Continuar lista o cita', '↵'], ['Sangrar / quitar sangría', '⇥ ⇧⇥']]],
     ['Formato', [['Negrita', 'Ctrl B'], ['Cursiva', 'Ctrl I'], ['Tachado', 'Ctrl ⇧ X'], ['Código en línea', 'Ctrl ⇧ K'], ['Enlace', 'Ctrl K'],
       ['Título 1, 2, 3', 'Ctrl Alt 1–3'], ['Texto normal', 'Ctrl Alt 0'], ['Lista', 'Ctrl ⇧ 7'], ['Lista numerada', 'Ctrl ⇧ 9'],

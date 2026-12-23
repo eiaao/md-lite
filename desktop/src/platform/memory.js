@@ -207,6 +207,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       if (/[\u0000-\u0008\u000e-\u001a]/.test(file.text)) throw fail('not-text');
       return { text: file.text, lineEnding: file.lineEnding, encoding: file.encoding, baseline: baseline(file), size: file.text.length, tail: null };
     },
+    read_text({ path }) { return this.read_document({ path }).text; },
     write_document({ path, text, lineEnding, encoding, expected }) {
       checkEncoding(text, encoding);
       check(path, expected);

@@ -118,8 +118,8 @@
         <hr>
         <button role="menuitemcheckbox" aria-checked={prefs.showHidden} onclick={() => filter({ showHidden: !prefs.showHidden })}><span>{t('Mostrar archivos ocultos')}</span></button>
       </PopMenu>
-      <button class="icon-button tiny" id="workspace-refresh" title={t('Actualizar carpeta')} aria-label={t('Actualizar carpeta')} onclick={() => wb.act(wb.refreshWorkspace())}><Icon name="refresh" size={13} /></button>
-      <button class="icon-button tiny" id="workspace-close" title={t('Cerrar carpeta')} aria-label={t('Cerrar carpeta')} onclick={() => wb.act(wb.closeFolder())}><Icon name="close" size={13} /></button>
+      <button class="icon-button tiny" id="workspace-refresh" title="" data-tip={t('Actualizar carpeta')} aria-label={t('Actualizar carpeta')} onclick={() => wb.act(wb.refreshWorkspace())}><Icon name="refresh" size={13} /></button>
+      <button class="icon-button tiny" id="workspace-close" title="" data-tip={t('Cerrar carpeta')} aria-label={t('Cerrar carpeta')} onclick={() => wb.act(wb.closeFolder())}><Icon name="close" size={13} /></button>
     </div>
     <!-- Kept while searching: it comes back with its open folders and place. -->
     <div class="tree-area">

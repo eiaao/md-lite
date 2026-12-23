@@ -72,10 +72,10 @@
     <span class="spacer"></span>
     {#if parents.size}
       {const label = $derived(collapsed.size ? t('Expandir todo') : t('Contraer todo'))}
-      <button class="p-collapse-all icon-button tiny" title={label} aria-label={label} onclick={toggleAll}><Icon name={collapsed.size ? 'expand' : 'collapse'} size={12} /></button>
+      <button class="p-collapse-all icon-button tiny" data-tip={label} aria-label={label} onclick={toggleAll}><Icon name={collapsed.size ? 'expand' : 'collapse'} size={12} /></button>
     {/if}
     {#if outline.length}
-      <button class="p-outline-search icon-button tiny" class:active={filtering} aria-pressed={filtering} title={t('Filtrar títulos')} aria-label={t('Filtrar títulos')} onclick={() => { filtering = !filtering; if (!filtering) query = ''; }}><Icon name="search" size={12} /></button>
+      <button class="p-outline-search icon-button tiny" class:active={filtering} aria-pressed={filtering} data-tip={t('Filtrar títulos')} aria-label={t('Filtrar títulos')} onclick={() => { filtering = !filtering; if (!filtering) query = ''; }}><Icon name="search" size={12} /></button>
     {/if}
   </div>
   {#if filtering || outline.length > 14}

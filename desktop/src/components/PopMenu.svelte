@@ -11,7 +11,7 @@
   }
 </script>
 
-<button {id} class="icon-button tiny" class:active bind:this={button} popovertarget="{id}-menu" aria-haspopup="menu" title={label} aria-label={label}><Icon name={icon} {size} /></button>
+<button {id} class="icon-button tiny" class:active bind:this={button} popovertarget="{id}-menu" aria-haspopup="menu" title="" data-tip={label} aria-label={label}><Icon name={icon} {size} /></button>
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
 <div id="{id}-menu" class="menu" popover="auto" role="menu" bind:this={menu} ontoggle={(event) => { if (event.newState === 'open') place(); }} onclick={() => menu.hidePopover()}>
   {@render children()}

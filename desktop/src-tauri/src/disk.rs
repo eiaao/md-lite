@@ -198,6 +198,15 @@ pub fn read_document(path: &Path, known: Option<&Known>) -> AppResult<ReadResult
     })
 }
 
+/// The whole text of a file that is not open, to copy it: of a long log too, not only its end.
+pub fn read_text(path: &Path) -> AppResult<String> {
+    let at = |e| AppError::io_at(e, path.display());
+    pathkey::require_file(path)?;
+    let bytes = read_limited(&mut File::open(path).map_err(at)?).map_err(at)?.ok_or_else(|| AppError::new("too-large", path.display().to_string()))?;
+    let (text, _) = encoding::decode(&bytes).ok_or_else(|| AppError::new("not-text", path.display().to_string()))?;
+    Ok(text.replace("\r\n", "\n"))
+}
+
 /// The file as it is now, or `None` when it does not exist.
 pub fn stat(path: &Path) -> AppResult<Option<Baseline>> {
     let at = |e| AppError::io_at(e, path.display());
@@ -339,6 +348,27 @@ mod tests {
         let read = read_document(&short, None).unwrap();
         assert_eq!(read.tail, None);
         assert_eq!(read.text, "a\nb\n");
+    }
+
+    // Copied from its menu a long log is whole, unlike in its tab; the limit and the encodings are the same.
+    #[test]
+    fn read_text_gives_the_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("long.log");
+        let lines = "0123456789\n".repeat(200_000);
+        fs::write(&log, lines.replace('\n', "\r\n")).unwrap();
+        assert!(read_document(&log, None).unwrap().tail.is_some());
+        assert!(read_text(&log).unwrap() == lines);
+
+        let gbk = dir.path().join("gbk.txt");
+        let text = "这是一个用国标编码保存的中文文件，内容足够长。\n";
+        fs::write(&gbk, Encoding::Gbk.encode(text).unwrap()).unwrap();
+        assert_eq!(read_text(&gbk).unwrap(), text);
+
+        fs::write(&log, vec![b'a'; MAX_TEXT as usize + 1]).unwrap();
+        assert_eq!(read_text(&log).unwrap_err().code, "too-large");
+        fs::write(&log, b"a\0b").unwrap();
+        assert_eq!(read_text(&log).unwrap_err().code, "not-text");
     }
 
     // W2: CRLF reads as `\n` and writes back byte for byte.

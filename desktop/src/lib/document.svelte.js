@@ -35,7 +35,7 @@ export class Document {
   /** How the file is stored (encoding.rs). It is saved the way it was found. */
   encoding = $state('utf-8');
   /** The part of a long log `text` is (`{ start, end }` in bytes); null when it is the whole file. */
-  tail = null;
+  tail = $state.raw(null);
   baseline = null;
   /** Version in the recovery record on disk; null when there is none. */
   recoveryVersion = null;

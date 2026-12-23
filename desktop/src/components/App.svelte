@@ -22,6 +22,7 @@
   import Presentation from './Presentation.svelte';
   import UpdateDialog from './UpdateDialog.svelte';
   import Toast from './Toast.svelte';
+  import HoverTip from './HoverTip.svelte';
 
   const wb = getContext('wb');
   const view = $derived(wb.view);
@@ -178,6 +179,7 @@
       if (key === 's') return run(() => wb.act(wb.saveAs()));
       if (key === 'o') return run(actions.openFolder);
       if (key === 'v') return run(openPaste);
+      if (key === 'c') return run(() => wb.act(wb.copyAll()));
       if (key === 'f') return run(() => { wb.focusMode = !wb.focusMode; });
       if (mode === 'read') {
         const shiftFormats = { x: 'strikethrough', k: 'code', 7: 'bulletList', 9: 'numberedList', l: 'taskList', m: 'codeBlock' };
@@ -318,4 +320,5 @@
 {#if wb.presenting}<Presentation />{/if}
 {#if wb.updates.open}<UpdateDialog />{/if}
 <Toast />
+<HoverTip />
 <div id="freeze" hidden={wb.ready && !wb.frozen && !wb.switching}></div>

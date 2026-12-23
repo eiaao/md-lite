@@ -20,7 +20,7 @@
   {#each groups as group, g}
     {#if g}<span class="sep"></span>{/if}
     {#each group as [action, glyph, label, keys] (action)}
-      <button data-format={action} title={keys ? `${t(label)} · ${keys}` : t(label)} aria-label={t(label)}
+      <button data-format={action} data-tip={keys ? `${t(label)} · ${keys}` : t(label)} aria-label={t(label)}
         onmousedown={(event) => event.preventDefault()} onclick={() => view.format(action)}>
         {#if text[glyph]}{glyph}{:else if glyph === 'B'}<b>B</b>{:else if glyph === 'I'}<i>I</i>{:else if glyph === 'S'}<s>S</s>{:else}<Icon name={glyph} />{/if}
       </button>

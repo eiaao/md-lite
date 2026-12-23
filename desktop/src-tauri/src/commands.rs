@@ -83,6 +83,12 @@ pub async fn read_document(app: AppHandle, state: State<'_, AppState>, path: Str
     Ok(read)
 }
 
+/// The whole text of a file, to copy it without opening it.
+#[tauri::command]
+pub async fn read_text(state: State<'_, AppState>, path: String) -> AppResult<String> {
+    blocking(&state.services, move |s| s.read_text(&path)).await
+}
+
 /// A picture the web view has no decoder for, as PNG.
 #[tauri::command]
 pub async fn picture_png(state: State<'_, AppState>, path: String) -> AppResult<tauri::ipc::Response> {

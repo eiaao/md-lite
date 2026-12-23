@@ -84,6 +84,13 @@ impl Services {
         disk::read_document(&file.path, known)
     }
 
+    pub fn read_text(&self, path: &str) -> AppResult<String> {
+        let file = pathkey::resolve(path)?;
+        let lock = self.locks.get(&file.key);
+        let _guard = lock.lock().expect("path lock");
+        disk::read_text(&file.path)
+    }
+
     /// Writes the file, then keeps the text it replaced as an earlier version. A version that cannot
     /// be kept does not undo a save that went well.
     fn write_keeping(&self, file: &pathkey::Resolved, text: &str, format: Format, expected: &Expected) -> AppResult<Baseline> {

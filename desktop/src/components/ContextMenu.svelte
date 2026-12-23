@@ -3,6 +3,7 @@
   import { t } from '../i18n.svelte.js';
   import { kindOfName, viewerOf } from '../lib/fileTypes.js';
   import { contextMenu } from '../lib/contextMenu.svelte.js';
+  import { canCopyAll } from '../lib/workbench.svelte.js';
   const wb = getContext('wb');
   let menu = $state();
   const target = $derived(contextMenu.target);
@@ -70,6 +71,7 @@
     {@render item(t('Mover a una ventana nueva'), () => wb.moveToWindow(tab), 'Ctrl+Alt+N', wb.tabs.length < 2)}
     {@render item(t('Nueva ventana'), () => wb.newWindow(), 'Ctrl+Shift+N')}
     <hr>
+    {@render item(t('Copiar todo el texto'), () => wb.copyAll(tab), tab === wb.tab ? 'Ctrl+Shift+C' : '', !canCopyAll(tab.doc))}
     {#if path}
       {@render favorite(path)}
       {@render place(path)}
@@ -94,6 +96,7 @@
     {#if !viewerOf(kindOfName(path))}
       {@render paper({ path })}
       <hr>
+      {@render item(t('Copiar todo el texto'), () => wb.copyFile(path))}
     {/if}
     {@render favorite(path)}
     {@render place(path)}

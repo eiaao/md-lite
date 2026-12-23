@@ -38,6 +38,7 @@ pub fn run() {
             commands::release,
             commands::transfer_owner,
             commands::read_document,
+            commands::read_text,
             commands::picture_png,
             commands::write_document,
             commands::save_as,

@@ -14,7 +14,7 @@
 </script>
 
 {#snippet action(id, icon, label, keys, run)}
-  <button {id} class="icon-button" title="{label} · {keys}" aria-label={label} onclick={run}><Icon name={icon} /></button>
+  <button {id} class="icon-button" data-tip="{label} · {keys}" aria-label={label} onclick={run}><Icon name={icon} /></button>
 {/snippet}
 
 <aside id="sidebar">

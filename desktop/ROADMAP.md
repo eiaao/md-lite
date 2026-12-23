@@ -2,7 +2,7 @@
 
 目标：把 macOS 版（`Sources/MDLite`，Swift）的功能全部对齐到 `desktop/`（Tauri 2 + Svelte 5，Windows 为主，Linux 共用代码）。
 
-- 工作分支：`windows-sync`。基线 `main` 为 51837d0。
+- 工作分支：`windows-sync`。基线 `main` 为 a863e39。
 - **行为以 Swift 源码为准**，README 顶部的中文说明是最快的概览。每期开始前，先从对应 Swift 文件列出行为清单，作为该期验收清单。
 - 代码注释里的 `contract.md` 指本文“接口约定”一章，章节号（§1–§8）一致。
 
@@ -41,7 +41,7 @@ npx playwright install chromium
 
 7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
 
-第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。第 4 期：vitest 193、Playwright 109、cargo 108 全部通过。同步 51837d0 后：vitest 193、Playwright 110、cargo 107 全部通过。
+第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。第 4 期：vitest 193、Playwright 109、cargo 108 全部通过。同步 51837d0 后：vitest 193、Playwright 110、cargo 107 全部通过。同步 a863e39 后：vitest 197、Playwright 112、cargo 108 全部通过。
 
 ## 工作规则
 
@@ -243,6 +243,12 @@ npx playwright install chromium
 - TIFF 和 HEIC 由 `picture.rs` 用 Windows 自带的解码器转成 PNG；HEIC 需要系统装有 HEIF 扩展。Linux 上不支持。
 - `encoding.rs` 先按 UTF-16 BOM、UTF-8 判断，再由 chardetng 判断是不是中文，并要求重新编码后与原字节相同。文件内容与上次读写的相同时，沿用已知编码，不重新猜。
 
+## 复制全文与按钮提示（macOS a863e39）
+
+- **复制全文**：工具栏搜索旁的按钮（复制后显示 1.5 秒对勾）、Ctrl+Shift+C、文件和标签的右键菜单。复制整份原文，包含未保存的改动，与模式和选区无关。图片、PDF、音视频和空白标签页不提供。没有内容时不动剪贴板。
+- 右键复制的文件如果在本窗口打开着，复制标签里的文字，长日志只有已加载的末尾；否则从磁盘读整份，上限 5 MB。文件在另一个窗口打开时，也从磁盘读：自动保存前（约 1 秒）或有冲突时，拿不到那边未保存的改动。macOS 会取那边的文字。
+- **按钮提示**：工具栏、格式栏、标签栏、侧栏顶部、文件夹标题行和大纲标题行的按钮用 `data-tip`，由 `HoverTip.svelte` 统一显示：停留 0.4 秒出现，移到下一个按钮立即出现，点击、按键、滚动后消失。放在有 `title` 的元素里面的按钮要写 `title=""`，否则系统还会显示外层的提示。文件路径等其他提示仍用系统的 `title`。
+
 ## 快捷键：需要先定的冲突
 
 ⌘ 换成 Ctrl 后，这些不能直接照搬：
@@ -258,6 +264,8 @@ npx playwright install chromium
 第 3 期第一批已定：⌥⌘P、⌥⇧⌘F、⇧⌘\ 分别用 Ctrl+Alt+P、Ctrl+Alt+Shift+F、Ctrl+Shift+\。
 
 第 1 期已定：⌃⌘←/→、⌃⌘N、⌥⌘W 分别用 Ctrl+Alt+←/→、Ctrl+Alt+N、Ctrl+Alt+W。WebView2 把 AltGr 单独上报，不算 Ctrl+Alt，所以不影响输入字符（根据 Chromium 的行为推断，没有在这类键盘布局上实测）；在这些布局上快捷键可能不起作用，可以改用标签右键菜单。
+
+同步 a863e39 时已定：⇧⌘C（复制全文）用 Ctrl+Shift+C。
 
 ## 接口约定
 
@@ -296,6 +304,7 @@ npx playwright install chromium
   - `null` 只用于用户明确选择覆盖。
 - 写入：先确认可写，再写随机名临时文件，最后原子替换。保留换行符和 Unix 权限；符号链接写到它指向的文件，链接保留；只清理自己建的临时文件。同一文件的读写串行。
 - 基准里的 `mtimeNs`、`fileId` 是字符串，避免 JS 丢精度。
+- `read_text(path)` 只返回文字，供复制没打开的文件：长日志也给整份，超过 5 MB 返回 `too-large`。
 - `watch` / `unwatch` 发送 `file-changed { path, baseline }`，跟随符号链接。100 毫秒内的变化合并成一次。日志另外每秒轮询：写入方不关闭文件时，Windows 不会及时报告追加。
 
 ### §3 恢复（`recovery.rs`）

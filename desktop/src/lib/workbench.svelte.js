@@ -18,11 +18,17 @@ import { Updates } from './updates.svelte.js';
 import { Run, runnableShell, scriptShell } from './run.svelte.js';
 import changelog from '../../../CHANGELOG.md?raw';
 
+/** How long the copy button shows that it worked. */
+const COPIED = 1500;
+
 export class Tab {
   mode = $state('read');
   remote = $state(false);
   outline = $state.raw([]);
   blocked = $state(0);
+  /** For a moment after its text was copied. */
+  copied = $state(false);
+  copiedReset = null;
   collapsed = new SvelteSet();
   lastEditMode = 'edit';
   readerScroll = 0;
@@ -125,6 +131,9 @@ function openError(path, error) {
       : error?.message ?? String(error);
   return `${t('No se pudo abrir')} ${name}. ${reason}`;
 }
+
+/** While a page is read again, the tab still holds the old text. */
+export const canCopyAll = (doc) => !doc.viewer && doc.origin !== 'blank' && doc.page !== 'loading';
 
 export const encodingNames = { 'utf-8': 'UTF-8', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE', gbk: 'GBK', gb18030: 'GB18030' };
 
@@ -755,6 +764,32 @@ export class Workbench {
   async #openCopy(path) {
     this.act(this.refreshWorkspace());
     await this.openPath(path, { newTab: true });
+  }
+
+  /**
+   * Puts the whole source on the clipboard, with unsaved edits, whatever the mode or the selection.
+   * Of a long log only the end is here. Nothing to copy leaves the clipboard alone.
+   */
+  async copyAll(tab = this.tab) {
+    if (!canCopyAll(tab.doc) || !tab.doc.text) return;
+    await navigator.clipboard.writeText(tab.doc.text);
+    tab.copied = true;
+    clearTimeout(tab.copiedReset);
+    tab.copiedReset = setTimeout(() => { tab.copied = false; }, COPIED);
+  }
+
+  /** Copies a file from its menu: the text of its tab here, or else what is on disk. */
+  async copyFile(path) {
+    const open = this.tabs.find((tab) => tab.doc.path === path);
+    if (open) { await this.copyAll(open); return; }
+    let text;
+    try {
+      text = await this.invoke('read_text', { path });
+    } catch (error) {
+      if (!['too-large', 'not-text'].includes(error?.code)) throw error;
+      throw new Error(t('No se pudo copiar %s. Solo se copian archivos de texto de hasta 5 MB.', fileName(path)));
+    }
+    if (text) await navigator.clipboard.writeText(text);
   }
 
   toggleFavorite(path) { return this.invoke('toggle_favorite', { path }); }
