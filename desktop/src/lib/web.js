@@ -2,7 +2,7 @@
 // The page itself is read by Rust (web.rs).
 
 import { t } from '../i18n.svelte.js';
-import { fileName, kindOf, kindOfName } from './fileTypes.js';
+import { fileName, kindOf, kindOfName, viewerOf } from './fileTypes.js';
 
 export const isWeb = (href) => /^https?:/i.test(href);
 
@@ -39,12 +39,15 @@ export function webTitle(link) {
 
 /** By its name; without one a page is Markdown, unless it is markup itself (a feed, HTML). */
 export function webKind(link, text) {
-  return kindOfName(webName(link)) ?? (/^\s*<(\?xml|!doctype|html)/i.test(text) ? kindOf('', text) : 'markdown');
+  const kind = kindOfName(webName(link));
+  // Only text is read from the web, whatever the address ends in.
+  if (viewerOf(kind)) return 'markdown';
+  return kind ?? (/^\s*<(\?xml|!doctype|html)/i.test(text) ? kindOf('', text) : 'markdown');
 }
 
 export function webError(error) {
   if (error.code === 'http-status') return t('El servidor respondió %d.', error.message);
-  if (error.code === 'too-large') return t('Elige un archivo de texto UTF-8 de hasta 5 MB.');
+  if (error.code === 'too-large') return t('Elige un archivo de texto de hasta 5 MB.');
   if (error.code === 'not-text') return t('El enlace no lleva a un archivo de texto.');
   return error.message;
 }

@@ -1,7 +1,7 @@
 //! The working folder's file tree (macOS WorkspaceScanner). What a file name says about its kind
 //! comes from the front end (`fileTypes.js`); here only files it does not know are looked into.
 
-use crate::disk::is_text;
+use crate::encoding::starts_as_text;
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -10,7 +10,8 @@ use std::io::{self, Read};
 use std::path::Path;
 
 /// Never text, whatever their first bytes look like.
-const BINARY: [&str; 48] = [
+const BINARY: [&str; 49] = [
+    "rtf",
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif", "ico", "psd", "pdf", "mp3", "wav", "flac", "m4a", "aac", "ogg", "wma", "mp4",
     "m4v", "mov", "avi", "mkv", "webm", "wmv", "zip", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "tar", "jar", "cab", "ttf", "otf", "ttc", "woff",
     "woff2", "dmg", "iso", "img", "vhd", "vhdx",
@@ -20,7 +21,8 @@ const SAMPLE: usize = 4096;
 
 /// Documents, images and media that the system opens in a viewer. Anything else (programs,
 /// scripts, shortcuts, unknown files) is only shown in its folder.
-const SYSTEM_OPEN: [&str; 33] = [
+const SYSTEM_OPEN: [&str; 42] = [
+    "ico", "heif", "aac", "m4v", "webm", "ogg", "opus", "oga", "psd",
     "pdf", "txt", "md", "markdown", "csv", "tsv", "rtf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "epub",
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "avif", "mp3", "wav", "flac", "m4a", "mp4", "mov",
 ];
@@ -83,15 +85,7 @@ impl Names {
 fn has_text(path: &Path) -> io::Result<bool> {
     let mut bytes = Vec::with_capacity(SAMPLE);
     File::open(path)?.take(SAMPLE as u64).read_to_end(&mut bytes)?;
-    // The sample may end inside a character.
-    if bytes.len() == SAMPLE {
-        if let Err(err) = std::str::from_utf8(&bytes) {
-            if err.error_len().is_none() {
-                bytes.truncate(err.valid_up_to());
-            }
-        }
-    }
-    Ok(is_text(&bytes))
+    Ok(starts_as_text(&bytes, bytes.len() == SAMPLE))
 }
 
 fn open_action(path: &Path, name: &str, kind: FileType, names: &Names) -> io::Result<OpenAction> {
@@ -300,18 +294,6 @@ mod tests {
         let names = |hidden| tree(dir.path(), false, hidden).into_iter().map(|n| n.name).collect::<Vec<_>>();
         assert_eq!(names(false), ["9.md", "10.md", "a.md"]);
         assert_eq!(names(true), ["9.md", "10.md", "a.md", "secret.md"]);
-    }
-
-    #[test]
-    fn a_character_cut_by_the_sample_is_still_text() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("long");
-        for lead in 0..3 {
-            fs::write(&path, "x".repeat(lead) + &"你".repeat(3000)).unwrap();
-            assert!(has_text(&path).unwrap(), "{lead}");
-        }
-        fs::write(&path, [b'a', 0xff, b'b']).unwrap();
-        assert!(!has_text(&path).unwrap());
     }
 
     #[test]

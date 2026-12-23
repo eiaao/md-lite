@@ -2,7 +2,8 @@
   import { getContext } from 'svelte';
   import { t, currentLanguage } from '../i18n.svelte.js';
   import Icon from './Icon.svelte';
-  import { isProse, labelOf } from '../lib/fileTypes.js';
+  import { extensionOf, iconOf, isProse, labelOf } from '../lib/fileTypes.js';
+  import { encodingNames } from '../lib/workbench.svelte.js';
   import { wordCount } from '../lib/words.js';
   const wb = getContext('wb');
   const pane = getContext('pane');
@@ -21,13 +22,15 @@
 </script>
 
 <footer class="p-status">
-  <span class="muted"><Icon name="text" /></span>
-  {#if isProse(doc?.kind ?? 'markdown')}
+  <span class="muted"><Icon name={doc?.viewer ? iconOf(doc.kind) : 'text'} /></span>
+  {#if doc?.viewer}
+    <span class="p-stat-kind">{extensionOf(doc.path).toUpperCase()}</span><span>·</span><span class="p-stat-viewed">{pane.selected.viewed}</span>
+  {:else if isProse(doc?.kind ?? 'markdown')}
     <span class="p-stat-words">{words} {t('palabras')}</span><span>·</span><span class="p-stat-minutes">{Math.max(1, Math.ceil(words / 220))} {t('min de lectura')}</span><span>·</span>
   {:else}
     <span class="p-stat-lines">{lines} {t('líneas')}</span><span>·</span><span class="p-stat-kind">{labelOf(doc.kind)}</span><span>·</span>
   {/if}
-  <span class="p-stat-progress">{Math.round(view.progress * 100)}%</span>
+  {#if !doc?.viewer}<span class="p-stat-progress">{Math.round(view.progress * 100)}%</span>{/if}
   <span class="spacer"></span>
   {#if pane.selected?.lines.tracked}
     <button class="p-git-toggle" class:active={wb.prefs.values.lineChanges} aria-pressed={wb.prefs.values.lineChanges}
@@ -38,8 +41,10 @@
     <button class="p-update" title={t('Reinicia MD Lite y vuelve a abrir tus documentos. Si no, se instala al salir.')} onclick={() => wb.act(wb.updates.install())}>{t('Actualizar a %s', wb.updates.ready)}</button>
   {/if}
   {#if doc?.link}<span class="p-source" title={doc.link}>{new URL(doc.link).host} · {t('Solo lectura')}</span>{/if}
-  <span class="p-save-state">{saveState}</span>
-  <span class="accent-dot"></span>
-  <span class="p-mode-label">{modeLabel}</span>
-  <span>UTF-8</span>
+  {#if !doc?.viewer}
+    <span class="p-save-state">{saveState}</span>
+    <span class="accent-dot"></span>
+    <span class="p-mode-label">{modeLabel}</span>
+    <span class="p-encoding">{encodingNames[doc?.encoding ?? 'utf-8']}</span>
+  {/if}
 </footer>

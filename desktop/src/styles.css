@@ -294,8 +294,8 @@ html { overflow: hidden; }
 #app .p-divider { flex: 0 0 7px; margin: 0 -3px; cursor: col-resize; position: relative; z-index: 2; }
 #app .p-divider::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: var(--rule); }
 #app .p-divider:hover::after { background: var(--accent); }
-#app .p-reader::-webkit-scrollbar, #app .p-editor ::-webkit-scrollbar { width: 10px; height: 10px; }
-#app .p-reader::-webkit-scrollbar-thumb, #app .p-editor ::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
+#app .p-reader::-webkit-scrollbar, #app :is(.p-editor, .p-viewer) ::-webkit-scrollbar { width: 10px; height: 10px; }
+#app .p-reader::-webkit-scrollbar-thumb, #app :is(.p-editor, .p-viewer) ::-webkit-scrollbar-thumb { background: var(--rule); border-radius: 10px; border: 3px solid transparent; background-clip: padding-box; }
 #app .p-reader::-webkit-scrollbar-thumb:hover { background-color: var(--faint); }
 
 /* Git line marks: a bar beside changed lines, a small triangle where lines were taken out. */
@@ -497,6 +497,22 @@ html { overflow: hidden; }
 .markdown .math-block pre { margin: 0; font-size: 0.86em; color: var(--muted); }
 .markdown .math-block.failed { display: flex; flex-direction: column; padding: 14px 16px; text-align: left; background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 10px; }
 .math-block.failed .diagram-note { color: var(--caution); }
+
+/* ------------------------------------------------------------ files that are looked at */
+
+#app .p-viewer { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: var(--paper); }
+/* Not display: none, which would lose the place in it. */
+#app .p-viewer.behind { visibility: hidden; z-index: -1; }
+.p-viewer .picture { position: absolute; inset: 0; overflow: auto; display: grid; place-content: safe center; }
+.p-viewer .picture img { display: block; max-width: none; height: auto; }
+.p-viewer .pdf { position: absolute; inset: 0; overflow: auto; background: var(--hover); padding-top: 12px; }
+.p-viewer .pdf .page { box-sizing: content-box; box-shadow: 0 1px 4px rgba(0,0,0,0.2); }
+.p-viewer video { max-width: 100%; max-height: 100%; outline: none; }
+.p-viewer audio { width: min(520px, calc(100% - 48px)); }
+.viewer-failed { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px; text-align: center; color: var(--muted); font-size: 13px; }
+.viewer-failed button { padding: 4px 12px; border-radius: 7px; border: 1px solid var(--rule); }
+.p-viewer-zoom button { display: grid; place-items: center; }
+.drawing img { display: block; margin: 0 auto; max-width: 100%; height: auto; }
 
 /* ------------------------------------------------------------ running, documents from the web */
 

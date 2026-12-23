@@ -29,6 +29,7 @@
   !insertmacro ${ACTION} "xml"
   !insertmacro ${ACTION} "plist"
   !insertmacro ${ACTION} "svg"
+  !insertmacro ${ACTION} "ipynb"
   !insertmacro ${ACTION} "py"
   !insertmacro ${ACTION} "rb"
   !insertmacro ${ACTION} "pl"

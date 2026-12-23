@@ -49,6 +49,13 @@ export const icons = {
   terminal: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="m4.8 6 2.2 2-2.2 2M8.6 10.2h2.8"/>',
   copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8a1.3 1.3 0 0 0-1.3 1.3v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7"/>',
   globe: '<circle cx="8" cy="8" r="5.8"/><path d="M2.2 8h11.6M8 2.2c4 3.6 4 8 0 11.6-4-3.6-4-8 0-11.6Z"/>',
+  image: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><circle cx="5.4" cy="6.2" r="1.1"/><path d="m2.4 11.6 3.4-3 2.2 1.9 2.7-2.9 2.9 3"/>',
+  pdf: '<path d="M4 1.8h5l3 3v9.4H4Z"/><path d="M9 1.8v3h3M6 7.8h1.6M6 10.2h4M6 12.2h4"/>',
+  media: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M6.6 5.8v4.4L10.2 8Z"/>',
+  zoomIn: '<circle cx="7" cy="7" r="4.3"/><path d="m10.3 10.3 3.3 3.3M7 5.2v3.6M5.2 7h3.6"/>',
+  zoomOut: '<circle cx="7" cy="7" r="4.3"/><path d="m10.3 10.3 3.3 3.3M5.2 7h3.6"/>',
+  fit: '<path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/>',
+  external: '<path d="M9 2.5h4.5V7M13.5 2.5 7.5 8.5"/><path d="M11.5 9.5v4h-9v-9h4"/>',
   split: '<rect x="2" y="3" width="12" height="10" rx="1.6"/><path d="M8 3v10"/>',
 };
 export const icon = (name, size = 16) => `<svg viewBox="0 0 16 16" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] ?? ''}</svg>`;

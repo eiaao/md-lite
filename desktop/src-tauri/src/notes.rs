@@ -2,12 +2,13 @@
 //! mention one, new notes, copies, and images kept beside a document
 //! (macOS FolderSearch, WikiLinks, DocumentActions, ReaderStore.saveImage).
 
-use crate::disk::{atomic_replace, is_text, LineEnding};
+use crate::disk::{atomic_replace, Format};
+use crate::encoding;
 use crate::error::{AppError, AppResult};
 use crate::pathkey;
 use serde::Serialize;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
 
@@ -32,7 +33,7 @@ fn text_of(path: &Path) -> Option<String> {
             return Ok(None);
         }
         let bytes = fs::read(path)?;
-        Ok(if is_text(&bytes) { String::from_utf8(bytes).ok() } else { None })
+        Ok(encoding::decode(&bytes).map(|(text, _)| text))
     };
     read().unwrap_or_else(|err| {
         // It may have moved since the folder was listed; the others are still searched.
@@ -143,12 +144,12 @@ pub fn mentions(path: &str, files: &[String], beside: bool) -> AppResult<Vec<Hit
     Ok(hits)
 }
 
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    OpenOptions::new().write(true).create_new(true).open(path)?.write_all(bytes)
+fn write_new(path: &Path, bytes: &mut dyn Read) -> io::Result<()> {
+    io::copy(bytes, &mut OpenOptions::new().write(true).create_new(true).open(path)?).map(|_| ())
 }
 
 /// Writes to the first free name of `name(1)`, `name(2)`, … in `folder`.
-fn write_free(folder: &Path, name: impl Fn(u32) -> String, bytes: &[u8]) -> AppResult<PathBuf> {
+fn write_free(folder: &Path, name: impl Fn(u32) -> String, bytes: &mut dyn Read) -> AppResult<PathBuf> {
     for number in 1.. {
         let path = folder.join(name(number));
         match write_new(&path, bytes) {
@@ -164,7 +165,7 @@ pub fn create_note(path: &str, text: &str) -> AppResult<()> {
     let path = pathkey::normalize(path)?;
     let at = |e| AppError::io_at(e, path.display());
     fs::create_dir_all(folder_of(&path)?).map_err(at)?;
-    write_new(&path, text.as_bytes()).map_err(at)
+    write_new(&path, &mut text.as_bytes()).map_err(at)
 }
 
 fn folder_of(path: &Path) -> AppResult<&Path> {
@@ -172,22 +173,23 @@ fn folder_of(path: &Path) -> AppResult<&Path> {
 }
 
 /// "name copy.md", "name copy 2.md", … beside the file; with `text` when the document has edits.
-pub fn duplicate(path: &str, word: &str, text: Option<&str>, line_ending: LineEnding) -> AppResult<String> {
+pub fn duplicate(path: &str, word: &str, text: Option<&str>, format: impl Into<Format>) -> AppResult<String> {
     let path = pathkey::normalize(path)?;
-    let bytes = match text {
-        Some(text) => line_ending.encode(text),
-        None => fs::read(&path).map_err(|e| AppError::io_at(e, path.display()))?,
+    let mut bytes: Box<dyn Read> = match text {
+        Some(text) => Box::new(io::Cursor::new(format.into().encode(text)?)),
+        None => Box::new(File::open(&path).map_err(|e| AppError::io_at(e, path.display()))?),
     };
     let (stem, extension) = (stem(&path), path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default());
     let name = |n| if n == 1 { format!("{stem} {word}{extension}") } else { format!("{stem} {word} {n}{extension}") };
-    Ok(write_free(folder_of(&path)?, name, &bytes)?.to_string_lossy().into_owned())
+    Ok(write_free(folder_of(&path)?, name, &mut bytes)?.to_string_lossy().into_owned())
 }
 
-/// Saves a copy where the user chose, over what is there.
+/// Saves a copy where the user chose. A file already there is replaced only by a finished copy, so
+/// one copied onto itself, however its name is spelled, stays what it was.
 pub fn copy(from: &str, to: &str) -> AppResult<()> {
     let (from, to) = (pathkey::normalize(from)?, pathkey::normalize(to)?);
-    let bytes = fs::read(&from).map_err(|e| AppError::io_at(e, from.display()))?;
-    atomic_replace(&to, &bytes, || Ok(())).map_err(|e| AppError::io_at(e, to.display()))
+    let file = File::open(&from).map_err(|e| AppError::io_at(e, from.display()))?;
+    atomic_replace(&to, file, || Ok(())).map_err(|e| AppError::io_at(e, to.display()))
 }
 
 /// A name for `assets/` that works in links as it is.
@@ -204,11 +206,11 @@ fn slug(name: &str) -> String {
     if slug.is_empty() { "image".into() } else { slug.into() }
 }
 
-fn into_assets(document: &Path, name: &str, extension: &str, bytes: &[u8]) -> AppResult<String> {
+fn into_assets(document: &Path, name: &str, extension: &str, mut bytes: &[u8]) -> AppResult<String> {
     let folder = folder_of(document)?.join("assets");
     fs::create_dir_all(&folder).map_err(|e| AppError::io_at(e, folder.display()))?;
     let (slug, extension) = (slug(name), extension.to_lowercase());
-    let path = write_free(&folder, |n| if n == 1 { format!("{slug}.{extension}") } else { format!("{slug}-{n}.{extension}") }, bytes)?;
+    let path = write_free(&folder, |n| if n == 1 { format!("{slug}.{extension}") } else { format!("{slug}-{n}.{extension}") }, &mut bytes)?;
     Ok(format!("assets/{}", path.file_name().unwrap_or_default().to_string_lossy()))
 }
 
@@ -231,6 +233,8 @@ pub fn add_image(doc_path: &str, image: &str) -> AppResult<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk::LineEnding;
+    use crate::encoding::Encoding;
 
     fn folder(files: &[(&str, &str)]) -> (tempfile::TempDir, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
@@ -293,6 +297,17 @@ mod tests {
         // Onto itself nothing is lost.
         copy(&files[0], &files[0]).unwrap();
         assert_eq!(fs::read_to_string(&files[0]).unwrap(), "disk");
+        let gone = dir.path().join("gone.md").to_string_lossy().into_owned();
+        assert_eq!(copy(&gone, &files[0]).unwrap_err().code, "not-found");
+        assert_eq!(fs::read_to_string(&files[0]).unwrap(), "disk");
+    }
+
+    #[test]
+    fn search_reads_gbk() {
+        let (dir, _) = folder(&[]);
+        let path = dir.path().join("a.txt");
+        fs::write(&path, Encoding::Gbk.encode("姓名\n李四,上海\n").unwrap()).unwrap();
+        assert_eq!(search(&[path.to_string_lossy().into_owned()], "李四")[0].line, 1);
     }
 
     #[test]

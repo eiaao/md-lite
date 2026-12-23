@@ -2,7 +2,8 @@
 //! validation: they are checked once here, as Tauri deserializes them.
 
 use crate::app::{self, Adoption, AppState};
-use crate::disk::{Baseline, Expected, LineEnding, ReadResult};
+use crate::disk::{self, Baseline, Expected, Format, Known, LineEnding, ReadResult};
+use crate::encoding::Encoding;
 use crate::error::{AppError, AppResult};
 use crate::folder::{self, Filter, Names, Node};
 use crate::git;
@@ -10,6 +11,7 @@ use crate::history::Version;
 use crate::lifecycle::{QuitReason, Reply};
 use crate::notes::{self, Hit};
 use crate::pathkey;
+use crate::picture;
 use crate::print;
 use crate::recovery::{self, RecoveryEntry, RecoveryRecord};
 use crate::registry::ClaimResult;
@@ -66,9 +68,26 @@ pub fn transfer_owner(state: State<'_, AppState>, key: String, from_label: Strin
 
 // 2. Reading and writing
 
+fn allow_asset(app: &AppHandle, path: &Path) -> AppResult<()> {
+    app.asset_protocol_scope().allow_file(path).map_err(|e| AppError::new("io", e.to_string()))
+}
+
+/// A file that is looked at comes without text; the asset protocol serves it from then on.
 #[tauri::command]
-pub async fn read_document(state: State<'_, AppState>, path: String) -> AppResult<ReadResult> {
-    blocking(&state.services, move |s| s.read_document(&path)).await
+pub async fn read_document(app: AppHandle, state: State<'_, AppState>, path: String, known: Option<Known>) -> AppResult<ReadResult> {
+    let file = pathkey::normalize(&path)?;
+    let read = blocking(&state.services, move |s| s.read_document(&path, known.as_ref())).await?;
+    if disk::is_viewed(&file) {
+        allow_asset(&app, &file)?;
+    }
+    Ok(read)
+}
+
+/// A picture the web view has no decoder for, as PNG.
+#[tauri::command]
+pub async fn picture_png(state: State<'_, AppState>, path: String) -> AppResult<tauri::ipc::Response> {
+    let png = blocking(&state.services, move |_| picture::as_png(&pathkey::normalize(&path)?)).await?;
+    Ok(tauri::ipc::Response::new(png))
 }
 
 #[derive(Serialize)]
@@ -77,8 +96,8 @@ pub struct Written {
 }
 
 #[tauri::command]
-pub async fn write_document(state: State<'_, AppState>, path: String, text: String, line_ending: LineEnding, expected: Expected) -> AppResult<Written> {
-    blocking(&state.services, move |s| s.write_document(&path, &text, line_ending, &expected).map(|baseline| Written { baseline })).await
+pub async fn write_document(state: State<'_, AppState>, path: String, text: String, line_ending: LineEnding, encoding: Encoding, expected: Expected) -> AppResult<Written> {
+    blocking(&state.services, move |s| s.write_document(&path, &text, Format { line_ending, encoding }, &expected).map(|baseline| Written { baseline })).await
 }
 
 #[tauri::command]
@@ -91,9 +110,10 @@ pub async fn save_as(
     tab_id: String,
     text: String,
     line_ending: LineEnding,
+    encoding: Encoding,
     expected: Expected,
 ) -> AppResult<SaveAsResult> {
-    blocking(&state.services, move |s| s.save_as(from_key.as_deref(), &path, &window_label, &tab_id, &text, line_ending, &expected)).await
+    blocking(&state.services, move |s| s.save_as(from_key.as_deref(), &path, &window_label, &tab_id, &text, Format { line_ending, encoding }, &expected)).await
 }
 
 #[tauri::command]
@@ -418,7 +438,7 @@ pub fn resolve_asset(app: AppHandle, doc_path: String, src: String) -> AppResult
     if !path.is_file() {
         return Err(AppError::new("not-found", path.display().to_string()));
     }
-    app.asset_protocol_scope().allow_file(&path).map_err(|e| AppError::new("io", e.to_string()))?;
+    allow_asset(&app, &path)?;
     Ok(path.to_string_lossy().into_owned())
 }
 
@@ -532,8 +552,8 @@ pub fn create_note(path: String, text: String) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub async fn duplicate_file(state: State<'_, AppState>, path: String, word: String, text: Option<String>, line_ending: LineEnding) -> AppResult<String> {
-    blocking(&state.services, move |_| notes::duplicate(&path, &word, text.as_deref(), line_ending)).await
+pub async fn duplicate_file(state: State<'_, AppState>, path: String, word: String, text: Option<String>, line_ending: LineEnding, encoding: Encoding) -> AppResult<String> {
+    blocking(&state.services, move |_| notes::duplicate(&path, &word, text.as_deref(), Format { line_ending, encoding })).await
 }
 
 #[tauri::command]

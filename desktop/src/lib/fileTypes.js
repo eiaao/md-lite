@@ -1,6 +1,7 @@
 // How a file is shown (FileTypes.swift, TextDetection.swift). Markdown is rendered; everything
 // else is shown as it is, styled for its kind. A kind is a string, so it can be kept in a
-// recovery record: markdown, text, csv, tsv, log, or code:<language>.
+// recovery record: markdown, text, csv, tsv, log, svg, notebook, code:<language>, or view:<viewer>
+// for a file that is not text and is only looked at.
 
 const markdown = new Set(['md', 'markdown', 'mdown', 'mkd']);
 
@@ -10,7 +11,7 @@ const code = {
   json: 'json', jsonc: 'json', geojson: 'json',
   yaml: 'yaml', yml: 'yaml',
   toml: 'ini', ini: 'ini', conf: 'ini', cfg: 'ini', env: 'ini', properties: 'ini',
-  xml: 'xml', plist: 'xml', svg: 'xml',
+  xml: 'xml', plist: 'xml',
   py: 'python', rb: 'ruby', pl: 'perl', r: 'r',
   js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
   ts: 'typescript', tsx: 'typescript',
@@ -31,9 +32,20 @@ const names = {
   '.zshrc': 'shell', '.bashrc': 'shell', '.bash_profile': 'shell', '.profile': 'shell',
 };
 
+/** What the web view shows, or Rust turns into something it does (picture.rs); `VIEWED` in disk.rs is the same list. */
+const viewers = {
+  image: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'ico', 'tif', 'tiff', 'heic', 'heif'],
+  pdf: ['pdf'],
+  media: ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'mp4', 'm4v', 'mov', 'webm'],
+};
+const viewerKinds = Object.fromEntries(Object.entries(viewers).flatMap(([viewer, extensions]) => extensions.map((extension) => [extension, `view:${viewer}`])));
+
+/** Opened with their own application: Windows has nothing to show them here. */
+export const isOffice = (path) => /\.(docx?|xlsx?|pptx?|rtf|od[tsp])$/i.test(path);
+
 /** The same rules as `kindOfName`, for the folder scan (folder.rs): it looks into any other file. */
 export const knownNames = {
-  extensions: [...markdown, 'csv', 'tsv', 'log', 'txt', 'text', ...Object.keys(code)],
+  extensions: [...markdown, 'csv', 'tsv', 'log', 'txt', 'text', 'svg', 'ipynb', ...Object.keys(viewerKinds), ...Object.keys(code)],
   names: Object.keys(names),
   prefixes: ['.env', 'dockerfile'],
 };
@@ -58,6 +70,9 @@ export function kindOfName(path) {
   if (markdown.has(extension)) return 'markdown';
   if (extension === 'csv' || extension === 'tsv' || extension === 'log') return extension;
   if (extension === 'txt' || extension === 'text') return 'text';
+  if (extension === 'svg') return 'svg';
+  if (extension === 'ipynb') return 'notebook';
+  if (Object.hasOwn(viewerKinds, extension)) return viewerKinds[extension];
   if (Object.hasOwn(code, extension)) return `code:${code[extension]}`;
   if (Object.hasOwn(names, name)) return `code:${names[name]}`;
   // ".env.local", "Dockerfile.dev" and friends (also in knownNames).
@@ -115,12 +130,25 @@ export function kindOf(path, text) {
   return match ? `code:${match[0]}` : 'text';
 }
 
-export const languageOf = (kind) => (kind.startsWith('code:') ? kind.slice(5) : null);
+/** Highlighting language for the editor and the page. */
+export const languageOf = (kind) => ({ svg: 'xml', notebook: 'json' }[kind] ?? (kind.startsWith('code:') ? kind.slice(5) : null));
+
+/** 'image', 'pdf' or 'media' for a file that is not text; otherwise null. */
+export const viewerOf = (kind) => (kind?.startsWith('view:') ? kind.slice(5) : null);
+
+/** Logs are only read, and viewed files have no text at all. */
+export const isReadOnly = (kind) => kind === 'log' || !!viewerOf(kind);
+
+export function fileSize(bytes) {
+  const power = Math.min(3, Math.floor(Math.log2(Math.max(1, bytes)) / 10));
+  return `${(bytes / 1024 ** power).toFixed(power ? 1 : 0)} ${['B', 'KB', 'MB', 'GB'][power]}`;
+}
 
 /** Short label for the status bar, "SQL" or "CSV"; null for Markdown. */
 export function labelOf(kind) {
   if (kind === 'markdown') return null;
-  return kind === 'text' ? 'TXT' : (languageOf(kind) ?? kind).toUpperCase();
+  if (kind === 'notebook') return 'IPYNB';
+  return kind === 'text' ? 'TXT' : (kind.startsWith('code:') ? kind.slice(5) : kind).toUpperCase();
 }
 
 /** Prose is counted in words, everything else in lines. */
@@ -128,12 +156,12 @@ export const isProse = (kind) => kind === 'markdown' || kind === 'text';
 
 export function iconOf(kind) {
   if (kind.startsWith('code:')) return 'code';
-  return { text: 'text', csv: 'table', tsv: 'table', log: 'list' }[kind] ?? 'file';
+  return { text: 'text', csv: 'table', tsv: 'table', log: 'list', svg: 'image', notebook: 'book', 'view:image': 'image', 'view:pdf': 'pdf', 'view:media': 'media' }[kind] ?? 'file';
 }
 
-/** Code, data and documents from the web have no live Markdown editor; logs are only read. */
+/** Code, data and documents from the web have no live Markdown editor. */
 export function allowedMode(kind, mode, web = false) {
-  if (kind === 'log') return 'read';
+  if (isReadOnly(kind)) return 'read';
   return (web || kind !== 'markdown') && mode === 'edit' ? 'source' : mode;
 }
 

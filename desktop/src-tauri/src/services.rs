@@ -1,7 +1,7 @@
 //! The write services behind the commands, without Tauri: startup with the data directory lock,
 //! file ownership plus disk access, recovery, and the shared store.
 
-use crate::disk::{self, Baseline, Expected, KeyLocks, LineEnding, ReadResult};
+use crate::disk::{self, Baseline, Expected, Format, KeyLocks, Known, ReadResult};
 use crate::error::{AppError, AppResult};
 use crate::history::History;
 use crate::lifecycle::SessionSink;
@@ -77,39 +77,39 @@ impl Services {
         Ok(self.registry.claim_open(&pathkey::resolve(path)?, window, tab, request))
     }
 
-    pub fn read_document(&self, path: &str) -> AppResult<ReadResult> {
+    pub fn read_document(&self, path: &str, known: Option<&Known>) -> AppResult<ReadResult> {
         let file = pathkey::resolve(path)?;
         let lock = self.locks.get(&file.key);
         let _guard = lock.lock().expect("path lock");
-        disk::read_document(&file.path)
+        disk::read_document(&file.path, known)
     }
 
     /// Writes the file, then keeps the text it replaced as an earlier version. A version that cannot
     /// be kept does not undo a save that went well.
-    fn write_keeping(&self, file: &pathkey::Resolved, text: &str, line_ending: LineEnding, expected: &Expected) -> AppResult<Baseline> {
+    fn write_keeping(&self, file: &pathkey::Resolved, text: &str, format: Format, expected: &Expected) -> AppResult<Baseline> {
         let now = SystemTime::now();
         let report = |err: AppError| eprintln!("MD Lite CN: no version kept of {}: {err}", file.path.display());
         let replaced = match self.history.due(&file.key, now) {
             // A new file, or one that is not text, has nothing to keep.
-            Ok(true) => disk::read_document(&file.path).ok().map(|read| read.text).filter(|old| old != text),
+            Ok(true) => disk::read_document(&file.path, None).ok().map(|read| read.text).filter(|old| old != text),
             Ok(false) => None,
             Err(err) => {
                 report(err.into());
                 None
             }
         };
-        let baseline = disk::write_document(&file.path, text, line_ending, expected)?;
+        let baseline = disk::write_document(&file.path, text, format, expected)?;
         if let Some(old) = replaced {
             self.history.keep(&file.key, &old, now).unwrap_or_else(report);
         }
         Ok(baseline)
     }
 
-    pub fn write_document(&self, path: &str, text: &str, line_ending: LineEnding, expected: &Expected) -> AppResult<Baseline> {
+    pub fn write_document(&self, path: &str, text: &str, format: impl Into<Format>, expected: &Expected) -> AppResult<Baseline> {
         let file = pathkey::resolve(path)?;
         let lock = self.locks.get(&file.key);
         let _guard = lock.lock().expect("path lock");
-        let baseline = self.write_keeping(&file, text, line_ending, expected)?;
+        let baseline = self.write_keeping(&file, text, format.into(), expected)?;
         self.registry.refresh_id(&file.key, baseline.file_id.clone());
         Ok(baseline)
     }
@@ -122,7 +122,7 @@ impl Services {
         window: &str,
         tab: &str,
         text: &str,
-        line_ending: LineEnding,
+        format: impl Into<Format>,
         expected: &Expected,
     ) -> AppResult<SaveAsResult> {
         let file = pathkey::resolve(path)?;
@@ -130,7 +130,7 @@ impl Services {
         let written = {
             let lock = self.locks.get(&file.key);
             let _guard = lock.lock().expect("path lock");
-            self.write_keeping(&file, text, line_ending, expected)
+            self.write_keeping(&file, text, format.into(), expected)
         };
         match (slot, written) {
             (SaveAsSlot::Reserved { key }, Ok(baseline)) => {
@@ -165,6 +165,7 @@ impl Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::disk::LineEnding;
     use crate::lifecycle::Coordinator;
     use crate::session::{tests::snapshot, Debouncer, SESSION_DELAY};
     use std::sync::{Arc, Mutex};

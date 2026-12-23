@@ -1,11 +1,15 @@
 // A document as a page: on screen (view.svelte.js), as slides, on paper and in an exported file.
 
-import { renderFile, renderMarkdown } from '../render.js';
+import { renderFile, renderMarkdown, renderSource } from '../render.js';
+import { fitDrawing } from './drawing.js';
 
 /** `doc` is `{ text, kind, link }`; the result is that of `renderMarkdown`. */
 export function renderDocument({ text, kind, link }, options) {
-  return kind === 'markdown' ? renderMarkdown(text, { ...options, base: link }) : renderFile(text, kind, options);
+  return kind === 'markdown' ? renderMarkdown(text, { ...options, base: link }) : renderFile(text, kind, { ...options, base: link });
 }
+
+/** Settles when an SVG file is drawn at its size, or shown as written. */
+export const drawFile = (root, { text, kind }) => (kind === 'svg' ? fitDrawing(root, () => renderSource(text, kind)) : null);
 
 /** The address each local image is shown from, by document and reference. */
 const known = new Map();

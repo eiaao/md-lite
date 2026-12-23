@@ -4,7 +4,7 @@
 import { renderDiagrams } from '../render.js';
 import { currentLanguage } from '../i18n.svelte.js';
 import { renderMath } from './math.js';
-import { renderDocument, resolveImages } from './page.js';
+import { drawFile, renderDocument, resolveImages } from './page.js';
 import css from './export.css?raw';
 
 /** Where Letter paper is the usual one; A4 everywhere else. */
@@ -20,7 +20,7 @@ async function onPaper(wb, { title, remote, ...doc }, use) {
   // The name the print dialog offers for a file.
   document.title = title;
   try {
-    await Promise.all([renderMath(page), renderDiagrams(page, false), resolveImages(page, doc.path, wb)]);
+    await Promise.all([renderMath(page), renderDiagrams(page, false), resolveImages(page, doc.path, wb), drawFile(page, doc)]);
     await Promise.all([...page.querySelectorAll('img[src]')].map((image) => {
       image.loading = 'eager';
       // A picture that cannot be shown leaves its text, as on screen.
@@ -46,7 +46,7 @@ export async function toHTML({ title, ...doc }) {
   // Still in the parser's own document, so nothing in it loads.
   const page = fragment.ownerDocument.createElement('article');
   page.append(fragment);
-  await Promise.all([renderMath(page), renderDiagrams(page, false)]);
+  await Promise.all([renderMath(page), renderDiagrams(page, false), drawFile(page, doc)]);
   for (const button of page.querySelectorAll('.codehead button')) button.remove();
   for (const image of page.querySelectorAll('img[data-local]')) image.setAttribute('src', image.dataset.local);
   for (const box of page.querySelectorAll('input.task')) { box.toggleAttribute('checked', box.checked); box.disabled = true; }

@@ -89,20 +89,20 @@ test('2.3 typing finds files by name or path; Enter opens the first, Escape brin
 
 test.describe('2.4 file tree', () => {
   test('shows supported or all files, hidden ones or not, and opens each the way it can', async ({ app, page }) => {
-    await openFolder(app, page, { '/ws/one.md': '1', '/ws/report.pdf': '', '/ws/setup.exe': '', '/ws/build/out.md': 'x', '/ws/.env': 'A=1' });
+    await openFolder(app, page, { '/ws/one.md': '1', '/ws/report.odt': '', '/ws/setup.exe': '', '/ws/build/out.md': 'x', '/ws/.env': 'A=1' });
     await expect(tree(page)).toHaveText(['one']);
     await page.locator('#workspace-filter').click();
     await page.getByRole('menuitemradio', { name: 'All Files' }).click();
     // Generated folders start closed.
-    await expect(tree(page)).toHaveText(['build', 'one', 'report.pdf', 'setup.exe']);
+    await expect(tree(page)).toHaveText(['build', 'one', 'report.odt', 'setup.exe']);
     await page.locator('#workspace-filter').click();
     await page.getByRole('menuitemcheckbox', { name: 'Show Hidden Files' }).click();
-    await expect(tree(page)).toHaveText(['build', '.env', 'one', 'report.pdf', 'setup.exe']);
+    await expect(tree(page)).toHaveText(['build', '.env', 'one', 'report.odt', 'setup.exe']);
     expect(await prefs(page)).toMatchObject({ allFiles: true, showHidden: true });
-    await tree(page).filter({ hasText: 'report.pdf' }).click();
+    await tree(page).filter({ hasText: 'report.odt' }).click();
     await tree(page).filter({ hasText: 'setup.exe' }).click();
     const opened = await page.evaluate(() => window.mdlite.platform.state.calls.filter(({ cmd }) => /open_with|reveal/.test(cmd)).map(({ cmd, args }) => [cmd, args.path]));
-    expect(opened).toEqual([['open_with_system', '/ws/report.pdf'], ['reveal_in_folder', '/ws/setup.exe']]);
+    expect(opened).toEqual([['open_with_system', '/ws/report.odt'], ['reveal_in_folder', '/ws/setup.exe']]);
     await expect(page.locator('.p-doc-title')).toHaveText('Welcome');
   });
 

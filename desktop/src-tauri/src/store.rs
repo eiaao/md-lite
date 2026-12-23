@@ -36,7 +36,7 @@ pub fn load_json<T: DeserializeOwned + Default>(path: &Path) -> io::Result<T> {
 
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
-    atomic_replace(path, &bytes, || Ok(()))
+    atomic_replace(path, &bytes[..], || Ok(()))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

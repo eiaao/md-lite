@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allowedMode, extensionOf, kindOf, kindOfName, labelOf, markdownTable, parseDelimited, prettyJSON } from '../../src/lib/fileTypes.js';
+import { allowedMode, extensionOf, fileSize, kindOf, kindOfName, labelOf, markdownTable, parseDelimited, prettyJSON } from '../../src/lib/fileTypes.js';
 import { renderFile } from '../../src/render.js';
 
 // Mirrors FileTypesTests.swift and TextDetectionTests.swift.
@@ -7,7 +7,8 @@ describe('1.5 kinds', () => {
   it.each([
     ['README.md', 'markdown'], ['schema.SQL', 'code:sql'], ['deploy.sh', 'code:shell'], ['config.yml', 'code:yaml'], ['Cargo.toml', 'code:ini'],
     ['notes.txt', 'text'], ['people.csv', 'csv'], ['people.tsv', 'tsv'], ['server.log', 'log'], ['Dockerfile', 'code:dockerfile'],
-    ['Dockerfile.dev', 'code:dockerfile'], ['Makefile', 'code:makefile'], ['.env.local', 'code:ini'], ['photo.jpg', null], ['archive.zip', null],
+    ['Dockerfile.dev', 'code:dockerfile'], ['Makefile', 'code:makefile'], ['.env.local', 'code:ini'], ['photo.JPG', 'view:image'], ['archive.zip', null],
+    ['a.pdf', 'view:pdf'], ['a.mp4', 'view:media'], ['a.svg', 'svg'], ['a.ipynb', 'notebook'], ['a.docx', null], ['a.rtf', null],
     ['constructor', null], ['a.constructor', null],
   ])('%s is %s', (name, kind) => expect(kindOfName('C:\\work.d\\' + name)).toBe(kind));
 
@@ -23,10 +24,42 @@ describe('1.5 kinds', () => {
 
   it('modes, labels and extensions', () => {
     expect(allowedMode('log', 'split')).toBe('read');
+    expect(allowedMode('view:pdf', 'source')).toBe('read');
+    expect(allowedMode('svg', 'edit')).toBe('source');
     expect(allowedMode('code:sql', 'edit')).toBe('source');
     expect(allowedMode('markdown', 'edit')).toBe('edit');
-    expect(['code:sql', 'text', 'tsv', 'markdown'].map(labelOf)).toEqual(['SQL', 'TXT', 'TSV', null]);
+    expect(['code:sql', 'text', 'tsv', 'svg', 'notebook', 'markdown'].map(labelOf)).toEqual(['SQL', 'TXT', 'TSV', 'SVG', 'IPYNB', null]);
+    expect([0, 1023, 1536, 5 * 1024 ** 3].map(fileSize)).toEqual(['0 B', '1023 B', '1.5 KB', '5.0 GB']);
     expect(['a/b.c/Makefile', '.env', 'x.tar.GZ'].map(extensionOf)).toEqual(['', '', 'GZ']);
+  });
+});
+
+// Mirrors testNotebookReadsAsADocument and testTasksInANotebookAreNotToggled.
+describe('notebooks', () => {
+  const notebook = {
+    metadata: { language_info: { name: 'python' } },
+    cells: [
+      { cell_type: 'markdown', source: ['# Report\n', 'Some *text*.\n\n- [ ] task'] },
+      { cell_type: 'code', source: "print('```')", outputs: [
+        { output_type: 'stream', text: ['line one\n', 'line two\n'] },
+        { output_type: 'display_data', data: { 'image/png': 'iVBO\nRw0=', 'text/plain': '<Figure>', 'application/json': {} } },
+        { output_type: 'error', traceback: ['\u001b[31mValueError\u001b[0m: bad'] },
+      ] },
+    ],
+  };
+
+  it('reads as a document that leads nowhere in the file', () => {
+    const { fragment, outline } = renderFile(JSON.stringify(notebook), 'notebook', { canRun: true });
+    expect(fragment.querySelector('h1').textContent).toBe('Report');
+    expect([...fragment.querySelectorAll('pre')].map((pre) => pre.textContent)).toEqual(["print('```')\n", 'line one\nline two\n', 'ValueError: bad\n']);
+    expect(fragment.querySelector('img').getAttribute('src')).toBe('data:image/png;base64,iVBORw0=');
+    expect(fragment.querySelector('input.task').disabled).toBe(true);
+    expect(fragment.querySelectorAll('[data-line], .run')).toHaveLength(0);
+    expect(outline).toEqual([]);
+  });
+
+  it('is shown as written when it is not one', () => {
+    for (const text of ['{"a": 1}', 'broken', '{"cells":[{"cell_type":"code"}]}']) expect(renderFile(text, 'notebook').fragment.querySelector('code').textContent).toBe(text);
   });
 });
 

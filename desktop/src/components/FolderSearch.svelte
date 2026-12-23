@@ -17,7 +17,7 @@
 
   const search = merged(async () => {
     const wanted = words;
-    const hits = await wb.invoke('search_files', { files: wb.folder?.files ?? [], query: wanted });
+    const hits = await wb.invoke('search_files', { files: wb.folder?.texts ?? [], query: wanted });
     found = { words: wanted, hits };
     selected = 0;
   });

@@ -14,6 +14,7 @@
   import Outline from './Outline.svelte';
   import RunPanel from './RunPanel.svelte';
   import WebPage from './WebPage.svelte';
+  import Viewer from './Viewer.svelte';
   let { pane, actions } = $props();
   const wb = getContext('wb');
   // Keyed by pane in App.svelte: a Pane component never changes panes.
@@ -107,6 +108,9 @@
     </div>
     <!-- Over the views, which keep their places. -->
     {#if blank}<EmptyTab {actions} />{/if}
+    {#each pane.tabs.filter((item) => item.doc.viewer) as item (item.tabId)}
+      {#key item.doc.version}<Viewer tab={item} shown={item === tab} />{/key}
+    {/each}
     {#if doc?.link && doc.page !== 'ready'}<WebPage {doc} />{/if}
     <!-- One per document: folds and the filter belong to the document they were made in. -->
     {#if outline}{#key tab}<Outline />{/key}{/if}

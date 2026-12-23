@@ -1,6 +1,6 @@
 // The working folder: its file tree, the search in it, and what Git says about its files.
 
-import { knownNames } from './fileTypes.js';
+import { kindOfName, knownNames, viewerOf } from './fileTypes.js';
 import { merged } from './merged.js';
 
 export const folderName = (path) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -47,6 +47,9 @@ export class Folder {
 
   /** Every file that can be read here, in the tree's order. */
   files = $derived(readerFiles(this.tree));
+
+  /** Those with text in them, to search and to link to. */
+  texts = $derived(this.files.filter((path) => !viewerOf(kindOfName(path))));
 
   contains(path) { return path.startsWith(this.path) && /^[\\/]/.test(path.slice(this.path.length)); }
 

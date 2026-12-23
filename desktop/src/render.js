@@ -40,6 +40,8 @@ import scala from 'highlight.js/lib/languages/scala';
 import { HIGHLIGHT_LIMIT, languageOf, markdownTable, prettyJSON } from './lib/fileTypes.js';
 import { wikiPlugin } from './lib/wiki.js';
 import { mathBlock, mathPlugin } from './lib/math.js';
+import { drawing } from './lib/drawing.js';
+import { notebookMarkdown } from './lib/notebook.js';
 import { runnableShell } from './lib/run.svelte.js';
 import { t } from './i18n.svelte.js';
 
@@ -163,17 +165,28 @@ function plainText(text, kind) {
   return plain;
 }
 
+/** The text of a file in a box of its own. */
+export function renderSource(text, kind, canRun = false) {
+  const language = languageOf(kind);
+  const body = (language === 'json' ? prettyJSON(text) : text).replace(/\n+$/, '');
+  return codeBox(body, body.length < HIGHLIGHT_LIMIT ? language : null, language, canRun);
+}
+
+/** The lines of what this Markdown was made from are not lines of the file: nothing in it leads there. */
+function renderNotebook(markdown, options) {
+  const page = renderMarkdown(markdown, options);
+  for (const node of page.fragment.querySelectorAll('[data-line]')) { delete node.dataset.line; delete node.dataset.end; }
+  for (const task of page.fragment.querySelectorAll('input.task')) task.disabled = true;
+  return { ...page, outline: [] };
+}
+
 /** A file that is not Markdown, shown as it is. Same result as `renderMarkdown`; it has no outline. */
-export function renderFile(text, kind, { canRun = false } = {}) {
+export function renderFile(text, kind, { canRun = false, allowRemote = false, base = null } = {}) {
+  const notebook = kind === 'notebook' ? notebookMarkdown(text) : null;
+  if (notebook !== null) return renderNotebook(notebook, { allowRemote, base });
   if (kind === 'csv' || kind === 'tsv') return { ...renderMarkdown(markdownTable(text, kind === 'csv' ? ',' : '\t')), outline: [] };
   const fragment = document.createDocumentFragment();
-  const language = languageOf(kind);
-  if (language) {
-    const body = (language === 'json' ? prettyJSON(text) : text).replace(/\n+$/, '');
-    fragment.append(codeBox(body, body.length < HIGHLIGHT_LIMIT ? language : null, language, canRun));
-  } else {
-    fragment.append(plainText(text, kind));
-  }
+  fragment.append(kind === 'svg' ? drawing(text) : languageOf(kind) ? renderSource(text, kind, canRun) : plainText(text, kind));
   return { fragment, outline: [], blocked: 0 };
 }
 

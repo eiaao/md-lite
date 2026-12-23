@@ -15,8 +15,8 @@ export class LineChanges {
   }
 
   refresh = merged(async () => {
-    const { path, version, text, tail } = this.doc;
-    if (!path) return;
+    const { path, version, text, tail, viewer } = this.doc;
+    if (!path || viewer) return;
     const shown = this.#wb.prefs.values.lineChanges;
     const { tracked, changes } = await this.#wb.invoke('git_lines', { path, text: shown ? text : null, tail });
     // Saved under another name meanwhile: that asks again.

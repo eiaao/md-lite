@@ -3,7 +3,7 @@
 
 import { createEditor, serializeState } from '../editor.js';
 import { outlineOf, renderDiagrams } from '../render.js';
-import { renderDocument, resolveImages } from './page.js';
+import { drawFile, renderDocument, resolveImages } from './page.js';
 import { renderMath } from './math.js';
 import { allowedMode } from './fileTypes.js';
 import { blockMarks } from './lineChanges.svelte.js';
@@ -240,6 +240,7 @@ export class PaneView {
     else if (keepScroll) this.reader.scrollTop = scroll;
     resolveImages(this.article, tab.doc.path, this.wb);
     renderDiagrams(this.article, this.dark);
+    drawFile(this.article, tab.doc);
     this.#markPage();
   }
 
@@ -383,6 +384,8 @@ export class PaneView {
       return height > this.reader.clientHeight / 2 ? top + Math.min(share, 1) * height : top;
     }
     if (kind === 'csv' || kind === 'tsv') return ([...this.article.querySelectorAll('tr')].at(line) ?? this.article).getBoundingClientRect().top;
+    // A drawing or a document: its lines are not on the page.
+    if (kind === 'svg' || kind === 'notebook') return this.article.getBoundingClientRect().top;
     // Its first character, in the block of lines it belongs to: the ones around it may have a guessed height.
     const walker = document.createTreeWalker(this.article.querySelector('.plain, .codeblock code'), NodeFilter.SHOW_TEXT);
     let before = line;
@@ -514,7 +517,7 @@ export class PaneView {
   // ---------------------------------------------------------------- find
 
   showFind() {
-    if (this.shown.doc.origin === 'blank') return;
+    if (this.shown.doc.origin === 'blank' || this.shown.doc.viewer) return;
     if (this.shown.mode !== 'read') { this.editor.find(); return; }
     this.findOpen = true;
     this.findRequests++;

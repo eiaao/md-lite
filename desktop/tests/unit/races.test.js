@@ -209,7 +209,7 @@ describe('dialogs and autosave', () => {
     expect(tab.doc.dirty).toBe(true);
     vi.advanceTimersByTime(AUTOSAVE_DELAY);
     await until(() => platform.file('/docs/n.md').text === 'two', 'autosave to the new file');
-    expect(tab.doc.dirty).toBe(false);
+    await until(() => !tab.doc.dirty, 'the document is clean');
   });
 });
 

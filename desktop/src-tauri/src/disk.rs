@@ -1,13 +1,14 @@
-//! Reading and writing documents (contract section 2): text check, baselines, private temporary
+//! Reading and writing documents (contract section 2): encodings, baselines, private temporary
 //! files, permissions, line endings, and one lock per path key.
 
+use crate::encoding::{self, Encoding};
 use crate::error::{AppError, AppResult};
 use crate::git::Tail;
 use crate::pathkey;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
@@ -60,19 +61,58 @@ impl<'de> Deserialize<'de> for Expected {
 pub struct ReadResult {
     pub text: String,
     pub line_ending: LineEnding,
+    pub encoding: Encoding,
     pub baseline: Baseline,
     pub size: u64,
     /// The text is only this end of a long log.
     pub tail: Option<Tail>,
 }
 
-/// TextDetection.swift `decodeText`, over the whole file: valid UTF-8, not a PDF or binary plist,
-/// and no control bytes other than tab, line feed, form feed, carriage return and escape.
-pub fn is_text(bytes: &[u8]) -> bool {
-    !bytes.starts_with(b"%PDF-")
-        && !bytes.starts_with(b"bplist00")
-        && !bytes.iter().any(|&b| b < 0x20 && ![9, 10, 12, 13, 27].contains(&b))
-        && std::str::from_utf8(bytes).is_ok()
+/// Files that are looked at and never read as text (`viewers` in fileTypes.js).
+const VIEWED: [&str; 25] = [
+    "png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "ico", "tif", "tiff", "heic", "heif", "pdf", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "mp4", "m4v",
+    "mov", "webm", "oga",
+];
+
+pub fn is_viewed(path: &Path) -> bool {
+    path.extension().is_some_and(|e| VIEWED.contains(&e.to_string_lossy().to_lowercase().as_str()))
+}
+
+/// How text goes to disk.
+#[derive(Debug, Clone, Copy)]
+pub struct Format {
+    pub line_ending: LineEnding,
+    pub encoding: Encoding,
+}
+
+impl From<LineEnding> for Format {
+    fn from(line_ending: LineEnding) -> Self {
+        Format { line_ending, encoding: Encoding::Utf8 }
+    }
+}
+
+impl Format {
+    /// `text`, which has `\n`, as it goes to disk. When the encoding lacks some of its characters the
+    /// error names those that have them, first those whose file could be opened again.
+    pub fn encode(self, text: &str) -> AppResult<Vec<u8>> {
+        let text = match self.line_ending {
+            LineEnding::Lf => std::borrow::Cow::Borrowed(text),
+            LineEnding::Crlf => text.replace('\n', "\r\n").into(),
+        };
+        self.encoding.encode(&text).ok_or_else(|| {
+            let holding: Vec<_> = [Encoding::Utf8, Encoding::Gb18030].into_iter().filter_map(|e| Some((e, e.encode(&text)?.len() as u64))).collect();
+            let fits = holding.iter().any(|(_, size)| *size <= MAX_TEXT);
+            AppError::unencodable(holding.into_iter().filter(|(_, size)| !fits || *size <= MAX_TEXT).map(|(e, _)| e).collect())
+        })
+    }
+}
+
+/// What a document last read or wrote. While the bytes are the same they are not interpreted again:
+/// a second guess at the encoding could differ.
+#[derive(Debug, Deserialize)]
+pub struct Known {
+    pub hash: String,
+    pub encoding: Encoding,
 }
 
 pub fn hash(bytes: &[u8]) -> String {
@@ -90,16 +130,6 @@ fn read_limited(file: &mut File) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
     file.take(MAX_TEXT + 1).read_to_end(&mut bytes)?;
     Ok((bytes.len() as u64 <= MAX_TEXT).then_some(bytes))
-}
-
-impl LineEnding {
-    /// `text`, which has `\n`, as it goes to disk.
-    pub fn encode(self, text: &str) -> Vec<u8> {
-        match self {
-            LineEnding::Lf => text.as_bytes().to_vec(),
-            LineEnding::Crlf => text.replace('\n', "\r\n").into_bytes(),
-        }
-    }
 }
 
 pub fn is_log(path: &Path) -> bool {
@@ -124,23 +154,35 @@ fn read_log_tail(file: &mut File, path: &Path) -> io::Result<Option<(Vec<u8>, Ta
     Ok(Some((bytes, Tail { start, end })))
 }
 
-pub fn read_document(path: &Path) -> AppResult<ReadResult> {
+/// A viewed file can be a long film, so its content is not read: size and time stand for it.
+fn viewed_baseline(file: &File) -> io::Result<Baseline> {
+    let baseline = baseline_of(file, &[])?;
+    Ok(Baseline { hash: format!("{}-{}", baseline.size, baseline.mtime_ns), ..baseline })
+}
+
+pub fn read_document(path: &Path, known: Option<&Known>) -> AppResult<ReadResult> {
     let at = |e| AppError::io_at(e, path.display());
     pathkey::require_file(path)?;
     let mut file = File::open(path).map_err(at)?;
+    if is_viewed(path) {
+        let baseline = viewed_baseline(&file).map_err(at)?;
+        return Ok(ReadResult { text: String::new(), line_ending: LineEnding::Lf, encoding: Encoding::Utf8, size: baseline.size, baseline, tail: None });
+    }
     let (bytes, tail) = match read_log_tail(&mut file, path).map_err(at)? {
         Some((bytes, tail)) => (bytes, Some(tail)),
         None => {
             let bytes = read_limited(&mut file).map_err(at)?.ok_or_else(|| AppError::new("too-large", path.display().to_string()))?;
-            if !is_text(&bytes) {
-                return Err(AppError::new("not-text", path.display().to_string()));
-            }
             (bytes, None)
         }
     };
     let baseline = baseline_of(&file, &bytes).map_err(at)?;
-    // Lossless except for a log's tail, which may hold anything.
-    let text = String::from_utf8_lossy(&bytes);
+    let same = known.filter(|known| known.hash == baseline.hash).and_then(|known| Some((known.encoding.decode(&bytes)?, known.encoding)));
+    let (text, encoding) = match same.or_else(|| encoding::decode(&bytes)) {
+        Some(decoded) => decoded,
+        // A log's tail may hold anything.
+        None if tail.is_some() => (String::from_utf8_lossy(&bytes).into_owned(), Encoding::Utf8),
+        None => return Err(AppError::new("not-text", path.display().to_string())),
+    };
     let first_newline = text.find('\n');
     let line_ending = match first_newline {
         Some(i) if i > 0 && text.as_bytes()[i - 1] == b'\r' => LineEnding::Crlf,
@@ -149,6 +191,7 @@ pub fn read_document(path: &Path) -> AppResult<ReadResult> {
     Ok(ReadResult {
         text: text.replace("\r\n", "\n"),
         line_ending,
+        encoding,
         size: baseline.size,
         baseline,
         tail,
@@ -163,6 +206,9 @@ pub fn stat(path: &Path) -> AppResult<Option<Baseline>> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(at(err)),
     };
+    if is_viewed(path) {
+        return Ok(Some(viewed_baseline(&file).map_err(at)?));
+    }
     // The same bytes `read_document` hashes, or an unchanged long log would look changed.
     let bytes = match read_log_tail(&mut file, path).map_err(at)? {
         Some((bytes, _)) => bytes,
@@ -175,9 +221,10 @@ pub fn stat(path: &Path) -> AppResult<Option<Baseline>> {
     Ok(Some(baseline_of(&file, &bytes).map_err(at)?))
 }
 
-/// Writes `text` (with `\n` turned back into `line_ending`) after checking the disk against
-/// `expected`. The caller holds the path key's lock.
-pub fn write_document(path: &Path, text: &str, line_ending: LineEnding, expected: &Expected) -> AppResult<Baseline> {
+/// Writes `text` in `format` after checking the disk against `expected`. The caller holds the path
+/// key's lock.
+pub fn write_document(path: &Path, text: &str, format: impl Into<Format>, expected: &Expected) -> AppResult<Baseline> {
+    let bytes = format.into().encode(text)?;
     // A symbolic link stays a link: the file it points to is the one replaced, even when that
     // file is gone ("keep mine" after it was deleted).
     let path = &match fs::canonicalize(path) {
@@ -201,8 +248,7 @@ pub fn write_document(path: &Path, text: &str, line_ending: LineEnding, expected
     if disk.is_some() {
         OpenOptions::new().write(true).open(path).map_err(|e| AppError::io_at(e, path.display()))?;
     }
-    let bytes = line_ending.encode(text);
-    atomic_replace(path, &bytes, || Ok(())).map_err(|e| AppError::io_at(e, path.display()))?;
+    atomic_replace(path, &bytes[..], || Ok(())).map_err(|e| AppError::io_at(e, path.display()))?;
     let file = File::open(path).map_err(|e| AppError::io_at(e, path.display()))?;
     baseline_of(&file, &bytes).map_err(|e| AppError::io_at(e, path.display()))
 }
@@ -210,13 +256,13 @@ pub fn write_document(path: &Path, text: &str, line_ending: LineEnding, expected
 /// Writes `bytes` to a temporary file created with `create_new` beside `target`, copies the
 /// target's permissions (Unix), and renames it over the target. Only that temporary file is
 /// ever removed. `before_replace` runs between writing and renaming (a seam for tests).
-pub fn atomic_replace(target: &Path, bytes: &[u8], before_replace: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+pub fn atomic_replace(target: &Path, mut bytes: impl Read, before_replace: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     let dir = target.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent folder"))?;
     // Without the target's name, which may already be as long as the file system allows.
     let temporary = dir.join(format!(".{}.mdlite-tmp", uuid::Uuid::new_v4().simple()));
     let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
     let result = (|| {
-        file.write_all(bytes)?;
+        io::copy(&mut bytes, &mut file)?;
         #[cfg(unix)]
         match fs::metadata(target) {
             Ok(meta) => file.set_permissions(meta.permissions())?,
@@ -282,7 +328,7 @@ mod tests {
         }
         bytes.extend_from_slice(b"\xff last\n");
         fs::write(&log, &bytes).unwrap();
-        let read = read_document(&log).unwrap();
+        let read = read_document(&log, None).unwrap();
         assert!(read.tail.is_some() && read.text.starts_with("line ") && read.text.ends_with(" last\n"));
         assert!(read.text.len() as u64 <= LOG_TAIL + 8);
         assert_eq!(read.baseline.size, bytes.len() as u64);
@@ -290,7 +336,7 @@ mod tests {
 
         let short = dir.path().join("short.log");
         fs::write(&short, "a\nb\n").unwrap();
-        let read = read_document(&short).unwrap();
+        let read = read_document(&short, None).unwrap();
         assert_eq!(read.tail, None);
         assert_eq!(read.text, "a\nb\n");
     }
@@ -302,7 +348,7 @@ mod tests {
         let target = dir.path().join("crlf.md");
         let original = b"# Title\r\n\r\nline one\r\nline two\r\n".to_vec();
         fs::write(&target, &original).unwrap();
-        let read = read_document(&target).unwrap();
+        let read = read_document(&target, None).unwrap();
         assert_eq!(read.line_ending, LineEnding::Crlf);
         assert_eq!(read.text, "# Title\n\nline one\nline two\n");
         write_document(&target, &read.text, read.line_ending, &Expected::Baseline(read.baseline)).unwrap();
@@ -318,7 +364,7 @@ mod tests {
         let target = dir.path().join("run.sh");
         fs::write(&target, "echo hi\n").unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o755)).unwrap();
-        let read = read_document(&target).unwrap();
+        let read = read_document(&target, None).unwrap();
         write_document(&target, "echo bye\n", read.line_ending, &Expected::Baseline(read.baseline)).unwrap();
         assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o755);
     }
@@ -329,7 +375,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("a.md");
         fs::write(&target, "mine").unwrap();
-        let read = read_document(&target).unwrap();
+        let read = read_document(&target, None).unwrap();
         fs::write(&target, "theirs, longer").unwrap();
         let err = write_document(&target, "edited", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap_err();
         assert_eq!(err.code, "conflict");
@@ -344,8 +390,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("a.md");
         fs::write(&target, "same").unwrap();
-        let read = read_document(&target).unwrap();
-        atomic_replace(&target, b"same", || Ok(())).unwrap();
+        let read = read_document(&target, None).unwrap();
+        atomic_replace(&target, &b"same"[..], || Ok(())).unwrap();
         write_document(&target, "edited", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap();
         assert_eq!(fs::read_to_string(&target).unwrap(), "edited");
     }
@@ -370,7 +416,7 @@ mod tests {
         let (done, answer) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let claimed = pathkey::resolve(&pipe.to_string_lossy()).unwrap_err().code;
-            done.send((claimed, read_document(&pipe).unwrap_err().code)).unwrap();
+            done.send((claimed, read_document(&pipe, None).unwrap_err().code)).unwrap();
         });
         let codes = answer.recv_timeout(std::time::Duration::from_secs(3)).expect("does not block");
         assert_eq!(codes, ("not-a-file", "not-a-file"));
@@ -382,7 +428,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("a.md");
         fs::write(&target, "aaaa").unwrap();
-        let read = read_document(&target).unwrap();
+        let read = read_document(&target, None).unwrap();
         let mtime = fs::metadata(&target).unwrap().modified().unwrap();
         fs::write(&target, "bbbb").unwrap();
         File::options().write(true).open(&target).unwrap().set_modified(mtime).unwrap();
@@ -397,7 +443,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("ro.md");
         fs::write(&target, "keep").unwrap();
-        let read = read_document(&target).unwrap();
+        let read = read_document(&target, None).unwrap();
         let mut permissions = fs::metadata(&target).unwrap().permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&target, permissions).unwrap();
@@ -414,7 +460,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("group.md");
         fs::write(&target, "keep").unwrap();
-        let read = read_document(&target).unwrap();
+        let read = read_document(&target, None).unwrap();
         fs::set_permissions(&target, fs::Permissions::from_mode(0o464)).unwrap();
         let err = write_document(&target, "new", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap_err();
         assert_eq!(err.code, "permission-denied");
@@ -445,7 +491,7 @@ mod tests {
         let link = dir.path().join("link.md");
         fs::write(&real, "old").unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let read = read_document(&link).unwrap();
+        let read = read_document(&link, None).unwrap();
         write_document(&link, "new", LineEnding::Lf, &Expected::Baseline(read.baseline)).unwrap();
         assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert_eq!(fs::read_to_string(&real).unwrap(), "new");
@@ -473,23 +519,71 @@ mod tests {
         let mut bytes = "text line\n".repeat(500).into_bytes();
         bytes.push(0);
         fs::write(&late, &bytes).unwrap();
-        assert_eq!(read_document(&late).unwrap_err().code, "not-text");
+        assert_eq!(read_document(&late, None).unwrap_err().code, "not-text");
 
         let big = dir.path().join("big.md");
         fs::write(&big, vec![b'a'; MAX_TEXT as usize + 1]).unwrap();
-        assert_eq!(read_document(&big).unwrap_err().code, "too-large");
+        assert_eq!(read_document(&big, None).unwrap_err().code, "too-large");
         let edge = dir.path().join("edge.md");
         fs::write(&edge, vec![b'a'; MAX_TEXT as usize]).unwrap();
-        assert!(read_document(&edge).is_ok());
+        assert!(read_document(&edge, None).is_ok());
+    }
+
+    const GBK: Format = Format { line_ending: LineEnding::Crlf, encoding: Encoding::Gbk };
+
+    #[test]
+    fn a_gbk_file_is_saved_in_gbk_and_its_own_save_is_not_guessed_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("说明.txt");
+        fs::write(&target, Encoding::Gbk.encode("姓名\r\n张三\r\n").unwrap()).unwrap();
+        let read = read_document(&target, None).unwrap();
+        assert_eq!((read.text.as_str(), read.encoding, read.line_ending), ("姓名\n张三\n", Encoding::Gbk, LineEnding::Crlf));
+        // On its own this is valid UTF-8 for another letter (D2 BB), or nothing at all (DE AD BE EF).
+        for text in ["一\n", "蕲撅"] {
+            let baseline = write_document(&target, text, GBK, &Expected::Any).unwrap();
+            let known = Known { hash: baseline.hash, encoding: Encoding::Gbk };
+            let again = read_document(&target, Some(&known)).unwrap();
+            assert_eq!((again.text.as_str(), again.encoding), (text, Encoding::Gbk));
+        }
+        // Other bytes are looked at anew.
+        fs::write(&target, "你好").unwrap();
+        let known = Known { hash: "old".into(), encoding: Encoding::Gbk };
+        assert_eq!(read_document(&target, Some(&known)).unwrap().encoding, Encoding::Utf8);
     }
 
     #[test]
-    fn text_detection_follows_text_detection_swift() {
-        assert!(is_text(b"tab\tff\x0cesc\x1b\r\n"));
-        assert!(!is_text(b"%PDF-1.7"));
-        assert!(!is_text(b"bplist00"));
-        assert!(!is_text(b"bell\x07"));
-        assert!(!is_text(&[0xff, 0xfe]));
+    fn characters_outside_gbk_name_the_encodings_that_have_them_and_write_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("a.txt");
+        fs::write(&target, "kept").unwrap();
+        let err = write_document(&target, "你好😀", GBK, &Expected::Any).unwrap_err();
+        assert_eq!((err.code, err.encodings), ("unencodable", Some(vec![Encoding::Utf8, Encoding::Gb18030])));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "kept");
+        // In UTF-8 this would be too large to open again.
+        let long = "启动成功，等待连接\n".repeat(200_000) + "😀";
+        assert_eq!(GBK.encode(&long).unwrap_err().encodings, Some(vec![Encoding::Gb18030]));
+    }
+
+    #[test]
+    fn a_long_gbk_log_shows_its_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("server.log");
+        fs::write(&log, Encoding::Gbk.encode(&("启动成功，等待连接\n".repeat(120_000) + "最后一行\n")).unwrap()).unwrap();
+        let read = read_document(&log, None).unwrap();
+        assert!(read.tail.is_some() && read.text.starts_with("启动") && read.text.ends_with("等待连接\n最后一行\n"));
+        assert_eq!(read.encoding, Encoding::Gbk);
+    }
+
+    #[test]
+    fn viewed_files_are_not_read_whatever_their_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let film = dir.path().join("film.MP4");
+        File::create(&film).unwrap().set_len(3 * MAX_TEXT).unwrap();
+        let read = read_document(&film, None).unwrap();
+        assert_eq!((read.text.as_str(), read.size), ("", 3 * MAX_TEXT));
+        assert_eq!(stat(&film).unwrap().unwrap(), read.baseline);
+        File::options().write(true).open(&film).unwrap().set_len(5).unwrap();
+        assert_ne!(stat(&film).unwrap().unwrap().hash, read.baseline.hash);
     }
 
     #[test]

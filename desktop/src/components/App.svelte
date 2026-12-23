@@ -112,6 +112,7 @@
   }
 
   function zoom(delta) {
+    if (wb.doc.viewer) { if (delta) wb.tab.viewer?.zoom(delta); else wb.tab.viewer?.fit(); return; }
     const size = wb.prefs.values.fontSize;
     wb.act(wb.prefs.update({ fontSize: delta === 0 ? 17 : Math.min(28, Math.max(12, size + delta)) }));
   }
@@ -189,7 +190,7 @@
       case 'o': return run(actions.openDialog);
       case 'n': return run(actions.newNote);
       case 'l': return run(openLink);
-      case 'p': return run(() => { if (wb.doc.origin !== 'blank') wb.act(wb.print({ tab: wb.tab })); });
+      case 'p': return run(() => { if (wb.doc.origin !== 'blank' && !wb.doc.viewer) wb.act(wb.print({ tab: wb.tab })); });
       case 's': return run(() => wb.act(wb.save()));
       case 'r': return run(() => wb.act(wb.reload()));
       case 'q': return run(() => wb.act(wb.invoke('request_quit')));

@@ -1,6 +1,7 @@
 <script>
   import { getContext } from 'svelte';
   import { t } from '../i18n.svelte.js';
+  import { kindOfName, viewerOf } from '../lib/fileTypes.js';
   import { contextMenu } from '../lib/contextMenu.svelte.js';
   const wb = getContext('wb');
   let menu = $state();
@@ -59,7 +60,7 @@
       {@render item(t('Historial de versiones…'), () => wb.showHistory(tab), '', tab.doc.readOnly)}
     {/if}
     <hr>
-    {#if tab.doc.origin !== 'blank'}
+    {#if tab.doc.origin !== 'blank' && !tab.doc.viewer}
       {@render paper({ tab })}
       {@render item(t('Presentar'), () => wb.present(tab), 'Ctrl+Alt+Enter', tab.doc.kind !== 'markdown')}
       <hr>
@@ -90,8 +91,10 @@
     {@render item(t('Guardar una copia como…'), () => wb.saveCopy(path))}
     {@render item(t('Duplicar'), () => wb.duplicate(path))}
     <hr>
-    {@render paper({ path })}
-    <hr>
+    {#if !viewerOf(kindOfName(path))}
+      {@render paper({ path })}
+      <hr>
+    {/if}
     {@render favorite(path)}
     {@render place(path)}
     {@render terminal(wb.folderOf({ path }))}

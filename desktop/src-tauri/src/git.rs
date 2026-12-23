@@ -3,6 +3,7 @@
 //! the repository nor the user's configuration can start other programs or change the output: no
 //! file system monitor, no attribute files, no external diff or text conversion.
 
+use crate::encoding;
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -294,7 +295,11 @@ pub fn lines(path: &Path, text: Option<&str>, tail: Option<Tail>) -> AppResult<L
         let tracked = answer(command(&folder).args(["rev-parse", "--verify", "--quiet", &object])).map_err(at)?.is_some();
         return Ok(Lines { tracked, changes: None });
     };
-    let Some(base) = answer(command(&folder).args(["show", &object])).map_err(at)? else { return Ok(Lines::default()) };
+    let Some(mut base) = answer(command(&folder).args(["show", &object])).map_err(at)? else { return Ok(Lines::default()) };
+    // Two texts are compared as UTF-8, whatever each is stored in.
+    if tail.is_none() {
+        base = encoding::decode(&base).map_or(base, |(text, _)| text.into_bytes());
+    }
     let current = tail.map_or(Current::Text(text), |tail| Current::Log(&real, tail));
     Ok(Lines { tracked: true, changes: diff(&base, &current).map_err(at)? })
 }

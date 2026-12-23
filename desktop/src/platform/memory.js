@@ -2,7 +2,7 @@
 // It keeps files, ownership, recovery records, preferences and the close/quit coordinator the
 // way the native side does, and lets a test hold any command to prove the order of operations.
 
-import { kindOfName } from '../lib/fileTypes.js';
+import { kindOfName, viewerOf } from '../lib/fileTypes.js';
 import { fold } from '../lib/folder.svelte.js';
 
 const MAX_SIZE = 5_000_000;
@@ -72,13 +72,13 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     justUpdated: false,
   };
 
-  function put(path, text, { lineEnding = 'lf', data = null } = {}) {
+  function put(path, text, { lineEnding = 'lf', encoding = 'utf-8', data = null } = {}) {
     const old = disk.get(path);
-    disk.set(path, { text, lineEnding, data, mtime: core.clock++, fileId: old?.fileId ?? core.ids++ });
+    disk.set(path, { text, lineEnding, encoding, data, mtime: core.clock++, fileId: old?.fileId ?? core.ids++ });
   }
   for (const [path, text] of Object.entries(files)) put(path, text);
 
-  const baseline = (file) => ({ fileId: String(file.fileId), size: file.text.length, mtimeNs: String(file.mtime), hash: hash(file.text) });
+  const baseline = (file) => ({ fileId: String(file.fileId), size: file.text.length || (file.data?.length ?? 0), mtimeNs: String(file.mtime), hash: hash(file.text + (file.data ?? '')) });
   const matches = (file, expected) => file && (
     (String(file.fileId) === expected.fileId && file.text.length === expected.size && String(file.mtime) === expected.mtimeNs) || hash(file.text) === expected.hash);
 
@@ -97,6 +97,11 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
   function openWindow(options) {
     if (!core.openWindow) throw fail('io', { message: 'The browser preview has a single window.' });
     core.openWindow(options);
+  }
+
+  /** Of the encodings the tests use, only GBK lacks characters: here, those beyond the first plane. */
+  function checkEncoding(text, encoding) {
+    if (encoding === 'gbk' && /[\u{10000}-\u{10ffff}]/u.test(text)) throw fail('unencodable', { encodings: ['utf-8', 'gb18030'] });
   }
 
   function check(path, expected) {
@@ -139,7 +144,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       const parts = path.slice(folder.length + 1).split('/');
       if (!showHidden && parts.some((part) => part.startsWith('.'))) continue;
       const file = disk.get(path);
-      const open = kindOfName(path) || (!file.data && !/\.(exe|pdf|png)$/i.test(path)) ? 'reader' : /\.exe$/i.test(path) ? 'reveal' : 'system';
+      const open = kindOfName(path) || (!file.data && !/\.(exe|odt)$/i.test(path)) ? 'reader' : /\.exe$/i.test(path) ? 'reveal' : 'system';
       if (!allFiles && (open !== 'reader' || parts.slice(0, -1).includes('build'))) continue;
       let node = root;
       let at = folder;
@@ -196,22 +201,25 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     },
     read_document({ path }) {
       const file = disk.get(path);
+      if (file && viewerOf(kindOfName(path))) return { text: '', lineEnding: 'lf', encoding: 'utf-8', baseline: baseline(file), size: baseline(file).size, tail: null };
       if (!file || file.data) throw fail(file ? 'not-text' : 'not-found');
       if (file.text.length > MAX_SIZE) throw fail('too-large');
       if (/[\u0000-\u0008\u000e-\u001a]/.test(file.text)) throw fail('not-text');
-      return { text: file.text, lineEnding: file.lineEnding, baseline: baseline(file), size: file.text.length, tail: null };
+      return { text: file.text, lineEnding: file.lineEnding, encoding: file.encoding, baseline: baseline(file), size: file.text.length, tail: null };
     },
-    write_document({ path, text, lineEnding, expected }) {
+    write_document({ path, text, lineEnding, encoding, expected }) {
+      checkEncoding(text, encoding);
       check(path, expected);
-      put(path, text, { lineEnding });
+      put(path, text, { lineEnding, encoding });
       return { baseline: baseline(disk.get(path)) };
     },
-    save_as({ fromKey, path, windowLabel: label, tabId, text, lineEnding, expected }) {
+    save_as({ fromKey, path, windowLabel: label, tabId, text, lineEnding, encoding, expected }) {
+      checkEncoding(text, encoding);
       const key = normalize(path);
       const entry = registry.get(key);
       if (entry && !(entry.state === 'owned' && entry.tabId === tabId)) throw fail(entry.state === 'owned' ? 'owned' : 'busy');
       check(path, expected);
-      put(path, text, { lineEnding });
+      put(path, text, { lineEnding, encoding });
       if (fromKey && fromKey !== key) registry.delete(fromKey);
       registry.set(key, { state: 'owned', windowLabel: label, tabId });
       return { key, baseline: baseline(disk.get(path)) };
@@ -290,7 +298,8 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
       put(copy, text ?? disk.get(path).text);
       return copy;
     },
-    copy_file({ from, to }) { put(to, disk.get(from).text); fileChanged(to); },
+    copy_file({ from, to }) { const { text, ...options } = disk.get(from); put(to, text, options); fileChanged(to); },
+    picture_png({ path }) { throw fail('io', { message: path }); },
     save_image({ docPath, extension, data }) {
       const path = freeName((n) => `${dirname(docPath)}/assets/pasted${n > 1 ? `-${n}` : ''}.${extension}`);
       put(path, '', { data: `data:image/${extension};base64,${data}` });

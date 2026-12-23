@@ -6,7 +6,7 @@ import { Document } from './document.svelte.js';
 import { Prefs, Recent } from './prefs.svelte.js';
 import { t, currentLanguage } from '../i18n.svelte.js';
 import { welcome } from '../welcome.js';
-import { allowedMode, extensionOf, fileName, isImage, kindOf } from './fileTypes.js';
+import { allowedMode, extensionOf, fileName, isImage, isOffice, kindOf } from './fileTypes.js';
 import { print, toHTML, writePDF } from './paper.js';
 import { dropTargetAt } from './drop.js';
 import { Folder, folderName } from './folder.svelte.js';
@@ -38,6 +38,11 @@ export class Tab {
   readingPlace = null;
   /** Where to go when the tab is on screen: `{ line, exact }`; `exact` is a line to look at, not where reading stopped. */
   goTo = null;
+  /** What shows a file that is not text (Viewer.svelte), once it does: `{ zoom(steps), fit() }`; and what it says of the file. */
+  viewer = $state.raw(null);
+  viewed = $state('');
+  /** The page of a PDF at the top. */
+  viewedPage = 1;
   /** The last script or code block run from here (run.svelte.js), while its output is shown. */
   run = $state.raw(null);
 
@@ -95,7 +100,7 @@ export const offersOutline = (tab) => !!tab && tab.doc.origin !== 'blank' && tab
 const isPlaceholder = (tab) => (tab.doc.origin === 'welcome' || tab.doc.origin === 'blank') && reusable(tab);
 
 /** What a tab takes to another window besides its document. */
-const VIEW_FIELDS = ['mode', 'lastEditMode', 'remote', 'readerScroll', 'followsEnd', 'editorScroll', 'readingPlace'];
+const VIEW_FIELDS = ['mode', 'lastEditMode', 'remote', 'readerScroll', 'followsEnd', 'editorScroll', 'readingPlace', 'viewedPage'];
 
 /** The file name offered by Save As and used for recovered drafts. */
 export function suggestedName(doc) {
@@ -110,13 +115,18 @@ function saveExtension(doc) {
   return extensionOf(doc.path ?? doc.recoveredFrom ?? (doc.link ? webName(doc.link) : '.txt'));
 }
 
+/** What a document keeps of a file that was read. */
+const fieldsOf = ({ text, lineEnding, encoding, baseline, tail }) => ({ text, lineEnding, encoding, baseline, tail });
+
 function openError(path, error) {
   const name = path.split(/[\\/]/).pop();
-  const reason = error?.code === 'too-large' ? t('Elige un archivo de texto UTF-8 de hasta 5 MB.')
-    : error?.code === 'not-text' ? t('El archivo no es texto.')
+  const reason = error?.code === 'too-large' ? t('Elige un archivo de texto de hasta 5 MB.')
+    : error?.code === 'not-text' ? t('No es un archivo de texto en UTF-8, UTF-16, GBK o GB18030.')
       : error?.message ?? String(error);
   return `${t('No se pudo abrir')} ${name}. ${reason}`;
 }
+
+export const encodingNames = { 'utf-8': 'UTF-8', 'utf-16le': 'UTF-16 LE', 'utf-16be': 'UTF-16 BE', gbk: 'GBK', gb18030: 'GB18030' };
 
 export class Workbench {
   panes = $state([]);
@@ -200,6 +210,7 @@ export class Workbench {
     const doc = new Document({
       platform: this.platform, windowLabel: this.windowLabel, notify: this.notify,
       onReplace: (replaced) => this.textReplaced(this.tabs.find((tab) => tab.doc === replaced)),
+      chooseEncoding: (changed, encodings) => this.#chooseEncoding(changed, encodings),
       onSaved: () => { if (this.folder) this.act(this.folder.refreshGit()); },
       ...fields,
     });
@@ -208,6 +219,17 @@ export class Workbench {
     const tab = new Tab(doc, { mode, remote: remote ?? this.prefs.values.remote, scroll });
     tab.lines = new LineChanges(doc, this);
     return tab;
+  }
+
+  /** Asked when a text has characters its file's encoding lacks, such as an emoji in GBK. Null: the file stays as it is. */
+  async #chooseEncoding(doc, encodings) {
+    const question = t('“%s” tiene caracteres que no existen en %s', titleOf(doc), encodingNames[doc.encoding]);
+    const detail = t('UTF-8 sirve en casi todas partes. GB18030 sigue siendo legible para los programas chinos, salvo los más antiguos.');
+    const [first, second] = encodings;
+    const saveIn = (encoding) => t('Guardar en %s', encodingNames[encoding]);
+    if (!second) return (await this.platform.confirm(`${question}\n\n${detail}`, saveIn(first), t('Cancelar'))) ? first : null;
+    const answer = await this.platform.ask3(question, detail, { yes: saveIn(first), no: saveIn(second), cancel: t('Cancelar') });
+    return { yes: first, no: second }[answer] ?? null;
   }
 
   changelogTab(fields) { return this.makeTab({ origin: 'changelog', text: changelog.replaceAll('\r\n', '\n'), ...fields }); }
@@ -485,6 +507,7 @@ export class Workbench {
     // A tab on its way out still owns its file; only what is left after that can be shown.
     await this.#operationsDone();
     if (await this.invoke('is_dir', { path })) { await this.#openFolder(path); return; }
+    if (isOffice(path)) { await this.invoke('open_with_system', { path }); return; }
     if (dropped && !side && before === undefined && isImage(path)) {
       const { selected } = this.panes.includes(pane) ? pane : this.pane;
       if (selected.doc.kind === 'markdown' && !selected.doc.link && !isPlaceholder(selected)) { await this.#insertImage(selected, path); return; }
@@ -498,8 +521,7 @@ export class Workbench {
     const tabId = crypto.randomUUID();
     const loaded = await this.#load(path, tabId, { line });
     if (!loaded) return;
-    const { text, lineEnding, baseline, tail } = loaded.result;
-    const tab = this.makeTab({ origin: 'file', text, path, key: loaded.key, baseline, lineEnding, tail, tabId });
+    const tab = this.makeTab({ origin: 'file', ...fieldsOf(loaded.result), path, key: loaded.key, tabId });
     // A log opens at its end.
     const stopped = tab.doc.readOnly ? null : await this.invoke('get_position', { path });
     if (line !== null) tab.goTo = { line, exact: true };
@@ -540,7 +562,7 @@ export class Workbench {
   async save(tab = this.tab) {
     if (!tab.doc.path) return this.saveAs(tab);
     if (tab.doc.readOnly) return true;
-    return (await tab.doc.save()) !== 'conflict';
+    return !['conflict', 'cancelled'].includes(await tab.doc.save());
   }
 
   /** Runs a whole tab operation; opens, closing the window and quitting wait for its end. */
@@ -556,7 +578,8 @@ export class Workbench {
     while (this.#operations.size) await Promise.allSettled(this.#operations);
   }
 
-  saveAs(tab = this.tab) { return this.#operate(() => this.#saveAs(tab)); }
+  /** The whole file is copied when it is only read: a viewed one has no text, and of a long log only the end is here. */
+  saveAs(tab = this.tab) { return tab.doc.readOnly && tab.doc.path ? this.saveCopy(tab.doc.path) : this.#operate(() => this.#saveAs(tab)); }
 
   async #saveAs(tab) {
     // There is no text yet.
@@ -564,7 +587,7 @@ export class Workbench {
     const extension = saveExtension(tab.doc);
     const path = await this.platform.saveDialog(suggestedName(tab.doc) + (extension && `.${extension}`), extension);
     if (!path) return false;
-    await tab.doc.saveAs(path);
+    if ((await tab.doc.saveAs(path)) !== 'saved') return false;
     tab.fitMode();
     // Relative images now resolve against the new folder.
     const { view } = this.paneOf(tab);
@@ -698,7 +721,7 @@ export class Workbench {
     if (!from) throw new Error(t('Guarda el documento o abre una carpeta para seguir sus enlaces.'));
     const pane = this.paneOf(tab);
     const names = noteNames(note);
-    const found = await this.invoke('first_file', { paths: names.map((name) => linkedPath(from, name)) }) ?? findNote(note, this.folder?.files ?? []);
+    const found = await this.invoke('first_file', { paths: names.map((name) => linkedPath(from, name)) }) ?? findNote(note, this.folder?.texts ?? []);
     if (found) { await this.openPath(found, { pane }); return; }
     const path = linkedPath(from, names[0]);
     const question = `${t('“%s” todavía no existe', noteTitle(note))}\n\n${t('¿Crear %s en %s?', names[0], folderName(linkedPath(from, '.')))}`;
@@ -711,8 +734,9 @@ export class Workbench {
   /** Copies a file beside itself, with the unsaved text when it is open here, and opens the copy. */
   async duplicate(path) {
     const doc = this.tabs.find((tab) => tab.doc.path === path)?.doc;
-    const copy = await this.invoke('duplicate_file', { path, word: t('copia'), text: doc?.dirty ? doc.text : null, lineEnding: doc?.lineEnding ?? 'lf' });
-    await this.#openCopy(copy);
+    const send = (encoding) => this.invoke('duplicate_file', { path, word: t('copia'), text: doc?.dirty ? doc.text : null, lineEnding: doc?.lineEnding ?? 'lf', encoding });
+    const stored = doc?.dirty ? await doc.storing(send) : { result: await send('utf-8') };
+    if (stored) await this.#openCopy(stored.result);
   }
 
   async saveCopy(path) {
@@ -839,7 +863,7 @@ export class Workbench {
     if (!path) return;
     if (format === 'pdf') await writePDF(this, doc, path);
     // The dialog has asked about a file that is there already.
-    else await this.invoke('write_document', { path, text: await toHTML(doc), lineEnding: 'lf', expected: null });
+    else await this.invoke('write_document', { path, text: await toHTML(doc), lineEnding: 'lf', encoding: 'utf-8', expected: null });
     this.notify(t('Exportado: %s', fileName(path)));
     this.act(this.refreshWorkspace());
   }
@@ -1005,9 +1029,8 @@ export class Workbench {
       if (disposition === 'restore-to-path') {
         const loaded = await this.#load(record.path, record.tabId, { restoring: true });
         if (loaded) {
-          const { lineEnding, baseline, tail } = loaded.result;
           await this.#install(record.path, loaded, { remember: false });
-          return this.makeTab({ origin: 'file', path: record.path, key: loaded.key, baseline, lineEnding, tail, ...draft });
+          return this.makeTab({ origin: 'file', ...fieldsOf(loaded.result), path: record.path, key: loaded.key, ...draft });
         }
       }
       return this.makeTab({ origin: 'note', recoveredFrom: record.path, ...draft });
@@ -1015,9 +1038,8 @@ export class Workbench {
     if (ref.path) {
       const loaded = await this.#load(ref.path, ref.tabId, { restoring: true });
       if (!loaded) return null;
-      const { text, lineEnding, baseline, tail } = loaded.result;
       await this.#install(ref.path, loaded, { remember: false });
-      return this.makeTab({ origin: 'file', text, path: ref.path, key: loaded.key, baseline, lineEnding, tail, tabId: ref.tabId, ...view });
+      return this.makeTab({ origin: 'file', ...fieldsOf(loaded.result), path: ref.path, key: loaded.key, tabId: ref.tabId, ...view });
     }
     if (ref.link) return this.makeTab({ origin: 'web', link: ref.link, tabId: ref.tabId, ...view });
     if (ref.origin === 'changelog') return this.changelogTab({ tabId: ref.tabId, ...view });

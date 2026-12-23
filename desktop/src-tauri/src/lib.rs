@@ -1,6 +1,7 @@
 mod app;
 mod commands;
 mod disk;
+mod encoding;
 mod error;
 mod folder;
 mod git;
@@ -8,6 +9,7 @@ mod history;
 mod lifecycle;
 mod notes;
 mod pathkey;
+mod picture;
 mod print;
 mod recovery;
 mod registry;
@@ -36,6 +38,7 @@ pub fn run() {
             commands::release,
             commands::transfer_owner,
             commands::read_document,
+            commands::picture_png,
             commands::write_document,
             commands::save_as,
             commands::stat_document,

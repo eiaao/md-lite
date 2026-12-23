@@ -38,7 +38,8 @@ export function createTauriPlatform() {
     },
     confirm(text, okLabel, cancelLabel) { return dialog.confirm(text, { okLabel, cancelLabel }); },
     async message(text, title) { await dialog.message(text, { title }); },
-    assetURL(path) { return convertFileSrc(path); },
+    /** `version` tells apart what a file held at different times. */
+    assetURL(path, version) { return convertFileSrc(path) + (version ? `?${version}` : ''); },
     /** Files dragged over the window: `over(point)`, `leave()`, `drop(paths, point)`, points as in the page. */
     onDrop({ over, leave, drop }) {
       current.onDragDropEvent(({ payload }) => {

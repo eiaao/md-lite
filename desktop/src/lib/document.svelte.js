@@ -2,7 +2,7 @@
 // Everything that touches the disk or the recovery record runs on the document's own chain,
 // one operation at a time, so a save, a save-as, a reload and a close never overlap.
 
-import { kindOf } from './fileTypes.js';
+import { isReadOnly, kindOf, viewerOf } from './fileTypes.js';
 import { webKind } from './web.js';
 
 export const AUTOSAVE_DELAY = 900;
@@ -32,6 +32,8 @@ export class Document {
   page = $state.raw(null);
   key = null;
   lineEnding = 'lf';
+  /** How the file is stored (encoding.rs). It is saved the way it was found. */
+  encoding = $state('utf-8');
   /** The part of a long log `text` is (`{ start, end }` in bytes); null when it is the whole file. */
   tail = null;
   baseline = null;
@@ -47,11 +49,14 @@ export class Document {
   #notify;
   #onReplace;
   #onSaved;
+  #chooseEncoding;
   #chain = Promise.resolve();
   #autosaveTimer = null;
   #recoveryIdle = null;
   #recoveryMax = null;
   #hasRecord = false;
+  /** The version for which the user chose no other encoding: it is not asked about again by itself. */
+  #unencoded = null;
   /** Another window has the document now; whatever is still queued here is void. */
   #movedAway = false;
   /** Counts the times the page was asked for: only the last answer is taken. */
@@ -59,13 +64,14 @@ export class Document {
   /** The newest change on disk not looked at yet; undefined when there is none. */
   #pendingChange;
 
-  constructor({ platform, windowLabel, notify, onReplace, onSaved = () => {}, docId = crypto.randomUUID(), tabId = crypto.randomUUID(),
-    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', tail = null, version = 0, dirty = false, recoveredFrom = null, link = null, moved = null }) {
+  constructor({ platform, windowLabel, notify, onReplace, onSaved = () => {}, chooseEncoding = async () => null, docId = crypto.randomUUID(), tabId = crypto.randomUUID(),
+    origin, kind = 'markdown', text = '', path = null, key = null, baseline = null, lineEnding = 'lf', encoding = 'utf-8', tail = null, version = 0, dirty = false, recoveredFrom = null, link = null, moved = null }) {
     this.#platform = platform;
     this.#windowLabel = windowLabel;
     this.#notify = notify;
     this.#onReplace = onReplace;
     this.#onSaved = onSaved;
+    this.#chooseEncoding = chooseEncoding;
     this.docId = docId;
     this.tabId = tabId;
     this.origin = origin;
@@ -75,6 +81,7 @@ export class Document {
     this.key = key;
     this.baseline = baseline;
     this.lineEnding = lineEnding;
+    this.encoding = encoding;
     this.tail = tail;
     this.version = version;
     this.recoveredFrom = recoveredFrom;
@@ -87,8 +94,10 @@ export class Document {
     if (moved) { Object.assign(this, moved); this.#hasRecord = this.recoveryVersion !== null; }
   }
 
-  /** Logs are only read. */
-  get readOnly() { return this.kind === 'log'; }
+  get readOnly() { return isReadOnly(this.kind); }
+
+  /** What shows a file that is not text (Viewer.svelte): its text here is empty. */
+  get viewer() { return viewerOf(this.kind); }
 
   /** The text is never typed in here: a log, or a document from the web. */
   get fixed() { return this.readOnly || !!this.link; }
@@ -170,13 +179,32 @@ export class Document {
     if (!this.dirty) { this.#hasRecord = false; this.#clearRecoveryTimers(); }
   }
 
+  /**
+   * Runs `store(encoding)`, and again with the encoding the user chooses when the file's own lacks
+   * some of the characters. Resolves to `{ encoding, result }`, or to null when they choose none.
+   */
+  async storing(store) {
+    let { encoding } = this;
+    for (;;) {
+      try {
+        return { encoding, result: await store(encoding) };
+      } catch (error) {
+        if (error?.code !== 'unencodable') throw error;
+        encoding = await this.#chooseEncoding(this, error.encodings);
+        if (!encoding) return null;
+      }
+    }
+  }
+
   /** Writes the text over the file. `expected` is the baseline the disk must still match. */
   async #write(expected) {
-    const version = this.version;
+    const { version, text, path, lineEnding } = this;
     this.saving = true;
     try {
-      const { baseline } = await this.#invoke('write_document', { path: this.path, text: this.text, lineEnding: this.lineEnding, expected });
-      this.baseline = baseline;
+      const stored = await this.storing((encoding) => this.#invoke('write_document', { path, text, lineEnding, encoding, expected }));
+      if (!stored) { this.#unencoded = version; return 'cancelled'; }
+      this.encoding = stored.encoding;
+      this.baseline = stored.result.baseline;
       this.savedVersion = version;
       this.conflict = null;
       this.missing = false;
@@ -229,9 +257,12 @@ export class Document {
         this.#hasRecord = true;
       }
       const { version, text } = this;
-      const { key, baseline } = await this.#invoke('save_as', {
-        fromKey: this.key, path, windowLabel: this.#windowLabel, tabId: this.tabId, text, lineEnding: this.lineEnding, expected,
-      });
+      const stored = await this.storing((encoding) => this.#invoke('save_as', {
+        fromKey: this.key, path, windowLabel: this.#windowLabel, tabId: this.tabId, text, lineEnding: this.lineEnding, encoding, expected,
+      }));
+      if (!stored) { this.#unencoded = version; return 'cancelled'; }
+      const { key, baseline } = stored.result;
+      this.encoding = stored.encoding;
       const previous = this.path;
       this.path = path;
       this.kind = kindOf(path, text);
@@ -256,7 +287,8 @@ export class Document {
     });
   }
 
-  #replace({ text, lineEnding, baseline, tail }) {
+  #replace({ text, lineEnding, encoding, baseline, tail }) {
+    this.encoding = encoding;
     this.tail = tail;
     this.text = text;
     this.kind = kindOf(this.path, text);
@@ -293,7 +325,8 @@ export class Document {
   reload() {
     this.#stopSaves();
     return this.queue(async () => {
-      this.#replace(await this.#invoke('read_document', { path: this.path }));
+      const known = { hash: this.baseline.hash, encoding: this.encoding };
+      this.#replace(await this.#invoke('read_document', { path: this.path, known }));
       await this.#forgetRecovery(this.version);
     });
   }
@@ -376,10 +409,10 @@ export class Document {
    */
   moveTo(send) {
     return this.queue(async () => {
-      const { docId, tabId, text, version, savedVersion, origin, kind, path, key, lineEnding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion, link } = this;
+      const { docId, tabId, text, version, savedVersion, origin, kind, path, key, lineEnding, encoding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion, link } = this;
       // A page still on its way is read there.
       const page = link && (this.page === 'ready' ? 'ready' : 'unread');
-      await send({ docId, tabId, text, moved: { version, savedVersion, origin, kind, path, key, lineEnding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion, link, page } });
+      await send({ docId, tabId, text, moved: { version, savedVersion, origin, kind, path, key, lineEnding, encoding, tail, baseline, conflict, missing, savedAt, recoveredFrom, recoveryVersion, link, page } });
       this.#movedAway = true;
       this.#request++;
       this.#stopSaves();
@@ -388,7 +421,7 @@ export class Document {
   }
 
   #resumeAutosave() {
-    if (this.path && this.dirty && !this.conflict && !this.frozen) this.#scheduleAutosave();
+    if (this.path && this.dirty && !this.conflict && !this.frozen && this.version !== this.#unencoded) this.#scheduleAutosave();
   }
 
   /** Back to work after a close, reload or quit that did not go through. */

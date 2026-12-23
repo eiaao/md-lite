@@ -17,6 +17,7 @@
   const last = $derived(wb.panes.at(-1) === pane || wb.focusMode);
   const blank = $derived(doc?.origin === 'blank');
   const extension = $derived(blank || doc?.link ? '' : doc?.path ? extensionOf(doc.path) : 'md');
+  const viewer = $derived(doc?.viewer);
   const script = $derived(!!doc && !!wb.scriptShellOf(doc));
   const slides = $derived(!!doc && hasSlides(doc));
   const outline = $derived(wb.prefs.values.outline);
@@ -39,9 +40,19 @@
   </div>
   <button class="p-run-button icon-button" hidden={!script} title="{t('Ejecutar')} · Ctrl+Alt+R" aria-label={t('Ejecutar')} onclick={() => wb.act(wb.runScript(tab))}><Icon name="play" /></button>
   <button class="p-present-button icon-button" hidden={!slides} title="{t('Presentar')} · Ctrl+Alt+Enter" aria-label={t('Presentar')} onclick={() => wb.present(tab)}><Icon name="present" /></button>
-  <button class="p-find-button icon-button" hidden={blank} title="{t('Buscar')} · Ctrl+F" aria-label={t('Buscar')} onclick={() => view.showFind()}><Icon name="search" /></button>
+  <button class="p-find-button icon-button" hidden={blank || !!viewer} title="{t('Buscar')} · Ctrl+F" aria-label={t('Buscar')} onclick={() => view.showFind()}><Icon name="search" /></button>
   <button class="p-outline-button icon-button" class:active={outline} hidden={!offersOutline(tab)} aria-pressed={outline} title={outlineLabel} aria-label={outlineLabel} onclick={() => wb.act(wb.prefs.update({ outline: !outline }))}><Icon name="outline" /></button>
-  <div class="zoom" hidden={!last}>
+  {#if viewer}
+    <button class="p-open-button icon-button" title={t('Abrir con la aplicación predeterminada')} aria-label={t('Abrir con la aplicación predeterminada')} onclick={() => wb.act(wb.invoke('open_with_system', { path: doc.path }))}><Icon name="external" /></button>
+  {/if}
+  {#if viewer === 'image' || viewer === 'pdf'}
+    <div class="zoom p-viewer-zoom">
+      {#each [['zoomOut', 'Reducir', 'Ctrl+−', () => tab.viewer?.zoom(-1)], ['fit', 'Ajustar a la ventana', 'Ctrl+0', () => tab.viewer?.fit()], ['zoomIn', 'Ampliar', 'Ctrl++', () => tab.viewer?.zoom(1)]] as [iconName, label, keys, run] (iconName)}
+        <button title="{t(label)} · {keys}" aria-label={t(label)} onclick={run}><Icon name={iconName} /></button>
+      {/each}
+    </div>
+  {/if}
+  <div class="zoom" hidden={!last || !!viewer}>
     <button class="p-zoom-out" title="{t('Reducir texto')} · Ctrl+−" onclick={() => actions.zoom(-1)}>A−</button><button class="p-zoom-reset" title="{t('Tamaño original')} · Ctrl+0" onclick={() => actions.zoom(0)}>{wb.prefs.values.fontSize}</button><button class="p-zoom-in" title="{t('Aumentar texto')} · Ctrl++" onclick={() => actions.zoom(1)}>A+</button>
   </div>
   <button class="p-pin-button icon-button" class:active={wb.floating} hidden={!last} aria-pressed={wb.floating} title={t('Mantener encima')} aria-label={t('Mantener encima')} onclick={() => wb.act(wb.setFloating(!wb.floating))}><Icon name="pin" /></button>

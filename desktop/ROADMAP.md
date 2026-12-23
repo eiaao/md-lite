@@ -2,7 +2,7 @@
 
 目标：把 macOS 版（`Sources/MDLite`，Swift）的功能全部对齐到 `desktop/`（Tauri 2 + Svelte 5，Windows 为主，Linux 共用代码）。
 
-- 工作分支：`windows-sync`。基线 `main` 为 aa0f621。
+- 工作分支：`windows-sync`。基线 `main` 为 d3d1ff4。
 - **行为以 Swift 源码为准**，README 顶部的中文说明是最快的概览。每期开始前，先从对应 Swift 文件列出行为清单，作为该期验收清单。
 - 代码注释里的 `contract.md` 指本文“接口约定”一章，章节号（§1–§8）一致。
 
@@ -15,6 +15,7 @@
 | 2 | 本仓库对 macOS 版的改动（中文、右侧大纲、Git 等） | 已实现，仓库所有者已在 Windows 上验收（2.1–2.11） |
 | 3a | 笔记与文件：3.1–3.7、3.13 | 已实现，仓库所有者已在 Windows 上验收 |
 | 3b | 网页、终端、演示、数学公式、导出、更新：3.8–3.12、3.14、3.15 | 已实现，仓库所有者已在 Windows 上验收；自动更新待填入正式公钥 |
+| 4 | 图片、PDF、音视频、SVG、Jupyter 笔记，GBK 和 UTF-16 编码（macOS f326ba4..d3d1ff4） | 已实现，仓库所有者已在 Windows 上验收 |
 
 第 0 期最后两批修复（4dcfce3、7f0ff84）没有再经代码审查。
 
@@ -40,7 +41,7 @@ npx playwright install chromium
 
 7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
 
-第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。
+第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。第 4 期：vitest 193、Playwright 109、cargo 108 全部通过。
 
 ## 工作规则
 
@@ -76,13 +77,13 @@ npx playwright install chromium
 
 ### 1.5–1.8 行为清单（已完成）
 
-- 类型由前端 `src/lib/fileTypes.js` 判断：先看扩展名和文件名，看不出再看内容。取值为 `markdown`、`text`、`csv`、`tsv`、`log`、`code:<语言>`。保存内容不会改变类型，重新读取和另存为会重新判断。
+- 类型由前端 `src/lib/fileTypes.js` 判断：先看扩展名和文件名，看不出再看内容。取值为 `markdown`、`text`、`csv`、`tsv`、`log`、`svg`、`notebook`、`code:<语言>`、`view:<image|pdf|media>`。保存内容不会改变类型，重新读取和另存为会重新判断。
 - 非 Markdown 没有编辑模式（Ctrl+2 进源码）、格式栏和大纲；状态栏显示行数和类型，纯文本仍显示字数。
 - CSV/TSV 显示为表格，最多 1000 行，超出时注明总数。代码超过 40 万字符不高亮。
 - 日志只读，也不会被 Ctrl+S 写回。超过 2 MB 只读末尾，从整行开始。停在末尾时跟随新行，往上滚就停止跟随，滚回末尾恢复。
 - 压缩成一行的 JSON 只在阅读时缩进，文件不变。
 - 打开对话框可多选，不按类型过滤；另存为沿用原扩展名。
-- 安装程序只把 `.md` 类设为默认打开，其他类型只出现在“打开方式”里（`src-tauri/open-with.nsh`，扩展名清单要与 `fileTypes.js` 一致）。
+- 安装程序只把 `.md` 类设为默认打开，其他类型只出现在“打开方式”里（`src-tauri/open-with.nsh`，扩展名清单要与 `fileTypes.js` 的文本类一致；只能查看的图片、PDF、音视频不登记，与 macOS 相同）。
 
 ### 1.1–1.4、1.9 行为清单（已完成）
 
@@ -219,6 +220,28 @@ npx playwright install chromium
 3. 发布时设置 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`，并打开 `bundle.createUpdaterArtifacts`。平时构建不需要私钥。
 4. 发布页要有 `latest.json` 和带 `.sig` 签名的安装包。
 
+## 第 4 期：更多文件类型和编码
+
+参考 `Viewers.swift`、`Notebook.swift`、`TextDetection.swift`、`MoreFileTypesTests.swift`。
+
+- **直接查看**：图片（PNG、JPG、GIF、WebP、AVIF、BMP、ICO、TIFF、HEIC）、PDF、音频（MP3、M4A、AAC、WAV、FLAC、OGG、Opus）、视频（MP4、M4V、MOV、WebM）。只读，不受 5 MB 限制，不参与文字搜索、版本历史、Git 行标记、导出和打印。第一次切到标签时才读取，之后保留缩放和位置。
+- 图片和 PDF 用工具栏按钮、Ctrl+加号/减号/0 或 Ctrl+滚轮缩放，图片双击切换实际大小。切到别的标签时音视频暂停。显示不了时说明原因，可用默认应用打开。文件变化后重新显示，PDF 留在原来那页。
+- **SVG** 阅读时是图形，**Jupyter 笔记**阅读时是文档，都在源码模式编辑。笔记里的代码不提供运行，任务框不能勾选。画不出或解析不了时按原文显示。
+- **编码**：UTF-8、带 BOM 的 UTF-16、GBK、GB18030，保存时保持原样，状态栏显示。GBK 存不下的字符，保存前询问改用 UTF-8 还是 GB18030；选“取消”则不保存，继续输入后再问。
+- 只读文件（包括日志）的“另存为”复制整个文件，并在新标签打开。
+
+与 macOS 不同：
+- **Office 文档**（Word、Excel、PPT、RTF、ODF）用默认应用打开。Windows 没有与“快速查看”对应的做法，应用内预览以后再定。
+- PSD、ICNS、AIFF、CAF 不能查看；Pages、Numbers、Keynote 在 Windows 上没有对应应用，因此也没有 `.key` 的判断。
+- 选编码时多一个“取消”。未保存的修改遇到外部改编码时，按外部修改冲突处理。
+- 查看中的标签移到另一个窗格或窗口时，缩放会复位，PDF 页码保留。
+
+实现要点：
+- 被查看的文件也是 `Document`，文字为空。Rust 的 `disk.rs`（`VIEWED`）与 `fileTypes.js`（`viewers`）的扩展名清单要一致。基准的 hash 是大小加时间，不读内容。`read_document` 成功后才允许 asset 协议访问那个文件。
+- PDF 用 PDF.js 显示，不用 WebView2 自带的阅读器：后者会吃掉应用的快捷键，也没有页数和缩放接口。字符映射表和标准字体放在 `dist/pdfjs`，没有内嵌字体的中文 PDF 靠它显示。CSP 不允许 WebAssembly，图片解码用脚本版。PDF 里的脚本不会运行。
+- TIFF 和 HEIC 由 `picture.rs` 用 Windows 自带的解码器转成 PNG；HEIC 需要系统装有 HEIF 扩展。Linux 上不支持。
+- `encoding.rs` 先按 UTF-16 BOM、UTF-8 判断，再由 chardetng 判断是不是中文，并要求重新编码后与原字节相同。文件内容与上次读写的相同时，沿用已知编码，不重新猜。
+
 ## 快捷键：需要先定的冲突
 
 ⌘ 换成 Ctrl 后，这些不能直接照搬：
@@ -244,7 +267,7 @@ npx playwright install chromium
 
 早期方案曾把文档状态放到 Rust，审查后放弃了，不要改回去。
 
-命令失败时返回 `{ code, message }`。错误码：not-found、permission-denied、already-exists、io、invalid-argument、not-a-file、not-an-image、locked、not-a-folder、not-text、too-large、conflict、owned、busy、stale。
+命令失败时返回 `{ code, message }`。错误码：not-found、permission-denied、already-exists、io、invalid-argument、not-a-file、not-an-image、locked、not-a-folder、not-text、too-large、unencodable（带 `encodings`，能存下这段文字的编码）、conflict、owned、busy、stale。
 
 `windowLabel` 是 `doc-<uuid>`，首个窗口也由 Rust 创建。`tabId`、`docId` 由前端生成，移动标签时不变。权限只开放给 `doc-*` 窗口，且只有 `core:default` 和 `dialog:default`；其余能力都走 Rust 命令。
 
@@ -265,7 +288,7 @@ npx playwright install chromium
 
 ### §2 读写（`disk.rs`、`watch.rs`）
 
-- `read_document` 返回 `{ text, lineEnding, baseline, size, tail }`。换行统一为 `\n`；非文本返回 `not-text`；超过 5 MB 返回 `too-large`；不是普通文件返回 `not-a-file`。`.log` 超过 2 MB 时只返回末尾，`tail` 为这一段的 `{ start, end }`（字节位置，其余情况为空），不受 5 MB 限制，基准的 hash 也只算这一段。
+- `read_document(path, known)` 返回 `{ text, lineEnding, encoding, baseline, size, tail }`；`known` 是上次读写的 `{ hash, encoding }`。写入类命令都带 `encoding`。换行统一为 `\n`；非文本返回 `not-text`；超过 5 MB 返回 `too-large`；不是普通文件返回 `not-a-file`。`.log` 超过 2 MB 时只返回末尾，`tail` 为这一段的 `{ start, end }`（字节位置，其余情况为空），不受 5 MB 限制，基准的 hash 也只算这一段。
 - `write_document(path, text, lineEnding, expected)`：
   - `expected` 是基准时，只按内容 hash 判断冲突，不看时间和大小。
   - `"absent"` 表示目标必须不存在。
@@ -352,13 +375,14 @@ npx playwright install chromium
 - 标题文字恰好是 DOM 属性名时（例如 `Links`、`Images`、`Part`），净化会去掉它的 id，指向它的页内链接不跳转。第 0 期就有。
 - 阅读模式下，原始 HTML 块没有行号，里面的改动不显示 Git 标记。
 - 所有标签列表里，其他窗口的标签不显示未保存标记（布局快照里没有这个状态）。
+- 标签多到一行放不下时，标签栏会出现较粗的滚动条，遮住一部分标签。
 - 从浏览器直接拖网址进来不起作用：Tauri 的拖放只接受文件，网址在它那一层就被拒绝。用 Ctrl+L 或粘贴。
 - 大写锁定打开时，在编辑器里按 Ctrl+Shift+F 会打开查找，而不是专注模式。第 0 期就有。
 
 少见，暂不处理：
 - Linux：跨窗口拖标签时不考虑窗口遮挡；Wayland 上取不到指针位置，不能跨窗口拖。
 - Linux 上，代码和文本类文件没有登记到“打开方式”。
-- UTF-16 日志（例如 PowerShell 5.1 用 `>` 生成的）按非文本拒绝，与 macOS 相同。
+- 超过 2 MB 的 UTF-16 日志只读末尾，读不到 BOM，会显示成乱码，与 macOS 相同。
 - 网络盘写入很慢时，恢复记录要排队，崩溃可能丢失超过 5 秒的编辑。
 - 多层悬空符号链接、经过符号链接的 `..` 路径，可能写到别的文件（Linux、macOS）。
 - 外部程序改名后又新建同名文件，或另存为到同一文件的硬链接，归属可能错位。

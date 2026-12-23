@@ -1,6 +1,6 @@
 <script>
   import { linkedPath } from '../lib/paths.js';
-  import { kindOfName } from '../lib/fileTypes.js';
+  import { isOffice, kindOfName } from '../lib/fileTypes.js';
   import { isWeb, webName } from '../lib/web.js';
   import { getContext } from 'svelte';
   import { t } from '../i18n.svelte.js';
@@ -49,7 +49,7 @@
     if (/^(https?:|mailto:)/i.test(href)) { await wb.invoke('open_external', { url: href }); return; }
     const path = pane.selected.doc.path;
     const file = decodeURIComponent(href.split('#')[0]);
-    if (path && kindOfName(file)) await wb.openPath(linkedPath(path, file), { pane });
+    if (path && (kindOfName(file) || isOffice(file))) await wb.openPath(linkedPath(path, file), { pane });
   }
 </script>
 

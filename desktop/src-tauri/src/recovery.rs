@@ -1,6 +1,7 @@
 //! Recovery records and Recovered drafts (contract section 3).
 
 use crate::disk::{self, atomic_replace, KeyLocks};
+use crate::encoding;
 use crate::error::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -73,7 +74,7 @@ impl RecoveryStore {
         let _guard = lock.lock().expect("recovery lock");
         let bytes = serde_json::to_vec(record).expect("records serialize");
         let path = self.record_path(&record.doc_id);
-        atomic_replace(&path, &bytes, before_replace).map_err(|e| AppError::io_at(e, path.display()))
+        atomic_replace(&path, &bytes[..], before_replace).map_err(|e| AppError::io_at(e, path.display()))
     }
 
     /// Deletes the record unless the one on disk is newer than `version`.
@@ -154,7 +155,7 @@ fn clean_name(name: &str) -> String {
 fn disk_text(path: &str) -> Option<(String, String)> {
     let bytes = fs::read(path).ok()?;
     let hash = disk::hash(&bytes);
-    let text = String::from_utf8(bytes).ok()?.replace("\r\n", "\n");
+    let text = encoding::decode(&bytes)?.0.replace("\r\n", "\n");
     Some((text, hash))
 }
 
