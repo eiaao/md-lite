@@ -167,8 +167,9 @@ struct DocumentColumn: View {
 
     private var paper: Color { colorScheme == .dark ? Color(red: 0.085, green: 0.095, blue: 0.11) : Color(red: 0.985, green: 0.981, blue: 0.967) }
     private var isFocused: Bool { bench.focusedPaneID == pane.id }
-    /// Tabs get their own row once there is more than one document in the window.
-    private var showTabRow: Bool { pane.tabs.count > 1 || bench.panes.count > 1 }
+    private var hasSeveralTabs: Bool { pane.tabs.count > 1 || bench.panes.count > 1 }
+    /// Every document has a tab, so it can be closed there; a lone empty tab needs none.
+    private var showTabRow: Bool { hasSeveralTabs || !store.isBlank }
     private var isLastPane: Bool { bench.panes.last === pane || store.focusMode }
     /// Markdown outline for rendered views (Reading, Editor, the right half of Split).
     private var offersOutline: Bool { !store.isBlank && store.kind.isMarkdown && store.mode != .source }
@@ -350,7 +351,7 @@ struct DocumentColumn: View {
         HStack(spacing: 8) {
             if !store.isBlank {
                 if !store.kind.isReadOnly {
-                    modeButtons(labels: !compact && !showTabRow, currentLabel: !compact)
+                    modeButtons(labels: !compact && !hasSeveralTabs, currentLabel: !compact)
                         .chromeGlass(cornerRadius: 16)
                 }
                 HStack(spacing: 0) {

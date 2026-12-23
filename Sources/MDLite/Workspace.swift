@@ -367,11 +367,15 @@ final class Workbench: ObservableObject {
         focus(store)
     }
 
-    /// Closes a tab after saving or asking. The last tab of the last pane closes the window.
+    /// Closes a tab after saving or asking. The last document of a window leaves an empty tab, so its
+    /// folder stays open; closing that empty tab closes the window.
     func close(_ store: ReaderStore) {
         guard let pane = pane(of: store), store.confirmDiscard() else { return }
         if panes.count == 1, pane.tabs.count == 1 {
-            window?.performClose(nil)
+            if store.isBlank { window?.performClose(nil); return }
+            let blank = makeStore()
+            pane.tabs = [blank]
+            focus(blank)
             return
         }
         let index = pane.tabs.firstIndex { $0 === store } ?? 0

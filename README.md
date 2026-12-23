@@ -20,7 +20,7 @@
 
 打开的文件已被 Git 跟踪时，会像 VS Code 一样在正文左侧标出与暂存区版本不同的地方：新增显示绿色竖条，修改显示蓝色竖条，删除的位置显示红色三角。比对由 Git 完成，行尾空格、换行符差异、文件末尾换行和纯空行的增删不算改动，缩进变化照常标出。编辑器和源码模式按行标记；阅读模式按块标记，段落、标题、列表项、代码块、表格或 front matter 里有任何改动，整块都会标出，删掉的块在下一块上沿显示三角。分栏模式两侧都有标记。纯文本和日志文件在阅读模式下按行标记，超过 2 MB 只显示末尾的日志，按显示的部分标出；代码和表格文件在阅读模式下会重新排版，不显示标记。标记不追求即时：停止输入约 1 秒后更新，暂存区在打开文件、文件在外部被改动和切回应用时重新读取（切回应用时只读取正在显示的标签页，其余标签页切过去时再读），`git add` 之后对应的标记会消失。全应用同时最多运行 2 个比对用的 Git 进程，其余排队。底部栏的「Git 变更」开关可以关闭或重新打开标记，默认打开，所有窗口共用并自动记住；关闭后不再比对。文件未被跟踪时不显示这个开关。
 
-左栏显示文件树和收藏。打开工作文件夹后，可在文件树上方按文件名或相对路径搜索。点击结果打开文件，回车打开第一项，在搜索框按 Esc 或点击清空按钮返回文件树。底部的反向链接、最近打开默认折叠，点击标题可分别展开。拖动侧栏右边缘即可调整宽度，松手后自动记住，双击分隔线恢复默认宽度。Markdown 文档在阅读、编辑和分栏模式下，正文右侧显示文档大纲（分栏时在右半边），点击标题跳转，正文让出位置并重新居中；源码模式不显示。工具栏右侧的列表按钮是大纲的开关，默认打开，所有窗口共用并自动记住。窗格宽度不足 600pt 或进入专注模式时大纲暂不显示，开关状态不变。在标签页上按鼠标中键可关闭该标签页，与点击关闭按钮相同：已有文件的改动会自动保存，未命名文档有改动时会询问是否保存。网址仍可打开，RSS 和 Atom 作为普通文本读取。
+左栏显示文件树和收藏。打开工作文件夹后，可在文件树上方按文件名或相对路径搜索。点击结果打开文件，回车打开第一项，在搜索框按 Esc 或点击清空按钮返回文件树。底部的反向链接、最近打开默认折叠，点击标题可分别展开。拖动侧栏右边缘即可调整宽度，松手后自动记住，双击分隔线恢复默认宽度。Markdown 文档在阅读、编辑和分栏模式下，正文右侧显示文档大纲（分栏时在右半边），点击标题跳转，正文让出位置并重新居中；源码模式不显示。工具栏右侧的列表按钮是大纲的开关，默认打开，所有窗口共用并自动记住。窗格宽度不足 600pt 或进入专注模式时大纲暂不显示，开关状态不变。在标签页上按鼠标中键可关闭该标签页，与点击关闭按钮相同：已有文件的改动会自动保存，未命名文档有改动时会询问是否保存。只打开一个文件时也显示标签页；关闭最后一个文件后，窗口和工作文件夹保留，显示空白标签页，此时再按 ⌘W 才关闭窗口。网址仍可打开，RSS 和 Atom 作为普通文本读取。
 
 以上说明以 macOS 版为准。Windows 版（[`desktop/`](desktop)）已有简体中文、文件树筛选与搜索、Git 状态和变更标记、最近的文件夹及其标签页、右侧大纲、快速打开、文件夹内搜索、Wiki 链接与反向链接、版本历史、收藏、打开网页文档、运行脚本和代码块、在终端中打开、演示、离线数学公式、导出 HTML / PDF 与打印、应用内更新，也能查看图片、PDF 和音视频，保持 GBK 与 UTF-16 编码。Office 文档用默认应用打开；PSD、ICNS、AIFF 等少数格式不能查看。快捷键一般把 ⌘ 换成 Ctrl，例外有：打开链接 Ctrl+L、在终端中打开 Ctrl+Alt+O、运行 Ctrl+Alt+R、演示 Ctrl+Alt+Enter；在资源管理器中定位代替 Finder。运行 Shell 代码需要 [Git for Windows](https://git-scm.com/download/win)。细节见 [ROADMAP](desktop/ROADMAP.md)。
 
@@ -105,7 +105,7 @@ Move a tab out with **⌃⌘N** (or *Move to New Window* in its menu) and it bec
 
 With many tabs open, the list button at the end of the tab strip (or **⇧⌘\\**) shows every tab in every window with its folder and path; type to filter and press Return to jump.
 
-**⌘W** always closes the innermost thing first: a sheet or popover, then About or Settings, then the tab (and its pane when it was the last one); the app stays open. Open a whole folder with **⇧⌘O** (or drop it on the window) to browse its Markdown files as a tree in the sidebar; hidden and generated folders such as `node_modules` are skipped, and ⌘-click opens a file in a new tab. Settings open with **⌘,**.
+**⌘W** always closes the innermost thing first: a sheet or popover, then About or Settings, then the tab (and its pane when it was the last one). Closing the last document leaves an empty tab and keeps the working folder open; closing that empty tab closes the window. The app stays open. Open a whole folder with **⇧⌘O** (or drop it on the window) to browse its Markdown files as a tree in the sidebar; hidden and generated folders such as `node_modules` are skipped, and ⌘-click opens a file in a new tab. Settings open with **⌘,**.
 
 Right-click a tab or any file in the sidebar to open it in a new tab or pane, save a copy, duplicate it, export it as HTML or PDF, print it, add it to Favorites, give it Finder tags and colors, reveal it in Finder, or copy its path. Hover a file to see its full path, or click the tab title for a breadcrumb.
 

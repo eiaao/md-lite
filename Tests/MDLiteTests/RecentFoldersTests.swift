@@ -135,6 +135,29 @@ final class FolderSwitchTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: folder("alpha").appendingPathComponent("one.md"), encoding: .utf8), "# alpha one, edited")
     }
 
+    func testClosingTheLastFileKeepsTheWindowAndItsFolder() {
+        let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        bench.attach(window)
+        let file = folder("alpha").appendingPathComponent("one.md")
+        bench.open(file)
+        bench.focusedStore.editorDidChange("# edited")
+
+        bench.close(bench.focusedStore)
+        XCTAssertTrue(DocumentRouter.shared.workbenches.contains { $0 === bench }, "the window stays")
+        XCTAssertEqual(bench.workspace?.lastPathComponent, "alpha")
+        XCTAssertEqual(bench.allStores.count, 1)
+        XCTAssertTrue(bench.focusedStore.isBlank)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "# edited", "closing still saves")
+
+        bench.open(file)
+        XCTAssertEqual(openFiles(bench), ["one.md"], "the empty tab takes the next file")
+        bench.close(bench.focusedStore)
+        bench.close(bench.focusedStore)
+        XCTAssertFalse(DocumentRouter.shared.workbenches.contains { $0 === bench }, "closing the empty tab closes the window")
+    }
+
     func testClosedWindowLeavesTheRouter() {
         let bench = Workbench(target: DocumentTarget(workspace: folder("alpha"), reopensFolderTabs: false))
         let window = NSWindow()
