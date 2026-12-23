@@ -205,8 +205,24 @@ test.describe('G4 tabs', () => {
     await expect(page.locator('.p-findbar')).toBeHidden();
     await expect(page.locator('.p-tabs .tab')).toHaveCount(2);
     await page.keyboard.press(`${mod}+w`);
+    await expect(page.locator('.p-tabs .tab-title')).toHaveText(['b']);
+    // The last document closes from its own tab, which leaves an empty one.
+    await page.locator('.tab-close').click();
     await expect(page.locator('.p-tabs')).toBeHidden();
-    await expect(page.locator('.p-doc-title')).toHaveText('b');
+    await expect(page.locator('.p-doc-title')).toHaveText('New tab');
+    await page.keyboard.press(`${mod}+w`);
+    await expect.poll(() => page.evaluate(() => window.mdlite.platform.state.closed)).toBe(true);
+  });
+
+  test('more tabs than fit: the one in front is in sight, the buttons stay, the wheel moves the others', async ({ app, page }) => {
+    for (let i = 0; i < 14; i++) await app.open(`/docs/t${i}.md`, 'x', { newTab: true });
+    const tab = (name) => page.locator('.p-tabs .tab', { has: page.getByText(name, { exact: true }) });
+    await expect(tab('t13')).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('.p-all-tabs')).toBeInViewport({ ratio: 1 });
+    await tab('t13').hover();
+    await page.mouse.wheel(0, -5000);
+    await expect(tab('t0')).toBeInViewport({ ratio: 1 });
+    await expect(tab('t13')).not.toBeInViewport();
   });
 
   test('G4 D9 middle click closes a tab through the save question', async ({ app, page }) => {

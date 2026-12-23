@@ -218,7 +218,7 @@ describe('closing tabs and panes', () => {
     platform.ask3 = vi.fn(async () => 'no');
     expect(await workbench.closeTab(draft)).toBe(true);
     expect(platform.recovery(draft.doc.docId)).toBeNull();
-    expect(workbench.tabs.map((tab) => tab.doc.origin)).toEqual(['welcome']);
+    expect(workbench.tabs.map((tab) => tab.doc.origin)).toEqual(['blank']);
   });
 
   it('D9 closing a pane moves its tabs into the other pane without closing documents', async () => {

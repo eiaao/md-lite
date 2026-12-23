@@ -332,9 +332,10 @@ pub async fn open_window(app: AppHandle, state: State<'_, AppState>, from: tauri
     new_window(&app, &state, &app::new_label(), from.label(), snapshot, None)
 }
 
+/// What the close button of the title bar does.
 #[tauri::command]
-pub async fn close_extra_window(app: AppHandle, state: State<'_, AppState>, window_label: String) -> AppResult<()> {
-    let effects = state.coordinator().close_extra(&window_label);
+pub async fn close_window(app: AppHandle, state: State<'_, AppState>, window_label: String) -> AppResult<()> {
+    let effects = state.coordinator().close_requested(&window_label);
     app::run_effects(&app, effects);
     Ok(())
 }

@@ -9,11 +9,17 @@
   let { pane } = $props();
   const wb = getContext('wb');
   const two = $derived(wb.panes.length === 2);
+  let list = $state();
+  // Every document has a tab, so it can be closed there; a lone empty tab needs none.
+  const lone = $derived(!two && pane.tabs.length < 2 && pane.selected?.doc.origin === 'blank');
+  // With more tabs than fit, the one in front is in sight.
+  $effect(() => { if (pane.selected && !lone) list.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
   // Undefined when nothing is dragged over this strip; null is its end.
   const before = $derived(wb.dropTarget?.pane === pane ? wb.dropTarget.before : undefined);
 </script>
 
-<nav class="p-tabs" hidden={pane.tabs.length < 2 && !two}>
+<nav class="p-tabs" hidden={lone}>
+  <div class="tab-list" bind:this={list} onwheel={(event) => { list.scrollLeft += event.deltaX || event.deltaY; }}>
   {#each pane.tabs as tab (tab.tabId)}
     <div class="tab" class:active={tab === pane.selected} class:drop-before={tab === before} data-tab={tab.tabId} title={tab.doc.path ?? titleOf(tab.doc)} role="tab" tabindex="-1" aria-selected={tab === pane.selected}
       onpointerdown={(event) => startDrag(event, wb, { tab, title: titleOf(tab.doc) })}
@@ -25,6 +31,7 @@
       <button class="tab-close" title="{t('Cerrar pestaña')} · Ctrl+W" onclick={(event) => { event.stopPropagation(); wb.act(wb.closeTab(tab)); }}><Icon name="close" size={11} /></button>
     </div>
   {/each}
+  </div>
   <button class="tab-new" class:drop-before={before === null} title="{t('Nueva pestaña')} · Ctrl+T" onclick={() => wb.newTab()}><Icon name="plus" size={13} /></button>
   <span class="spacer"></span>
   <button class="p-all-tabs tab-new" title="{t('Todas las pestañas')} · Ctrl+Shift+\" aria-label={t('Todas las pestañas')} onclick={() => { wb.picker = 'tabs'; }}><Icon name="list" size={13} /></button>

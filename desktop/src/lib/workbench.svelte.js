@@ -324,11 +324,8 @@ export class Workbench {
       this.focusedPane = 0;
       return;
     }
-    if (!pane.tabs.length) {
-      // The only window keeps an empty page; any other closes, as its last tab is gone.
-      pane.tabs.push(this.welcomeTab());
-      this.act(this.invoke('close_extra_window', { windowLabel: this.windowLabel }));
-    }
+    // The window and its folder stay, with an empty tab.
+    if (!pane.tabs.length) pane.tabs.push(this.blankTab());
     // The user may have gone to another tab while this one was saving; that choice stays.
     if (pane.selected === tab) pane.selected = pane.tabs[Math.min(index, pane.tabs.length - 1)];
   }
@@ -370,8 +367,11 @@ export class Workbench {
       } finally {
         if (!moved) doc.release();
       }
+      const last = this.tabs.length === 1;
       this.#takeOut(tab);
       this.reportLayout();
+      // Its document went to another window: nothing is left to do here.
+      if (last) await this.#closeThisWindow();
       if (doc.path) await this.invoke('unwatch', { path: doc.path, windowLabel: this.windowLabel });
     });
   }
@@ -663,12 +663,18 @@ export class Workbench {
     return { stopped, discards };
   }
 
-  /** Closes a tab after saving or asking. The last one of a pane closes the pane. */
+  #closeThisWindow() { return this.invoke('close_window', { windowLabel: this.windowLabel }); }
+
+  /**
+   * Closes a tab after saving or asking. The last one of a pane closes the pane; the last document
+   * of the window leaves an empty tab, and closing that one closes the window.
+   */
   closeTab(tab = this.tab) { return this.#operate(() => this.#closeTab(tab)); }
 
   async #closeTab(tab) {
     // Frozen: already closing, or the window is closing.
     if (tab.doc.frozen) return false;
+    if (this.tabs.length === 1 && tab.doc.origin === 'blank') { await this.#closeThisWindow(); return true; }
     // What is saved or asked about is on screen; closing any other tab leaves the shown one alone.
     if (tab.doc.dirty) this.select(tab);
     // From Ctrl+W on, the text is what gets saved or thrown away; nothing typed after it is lost.

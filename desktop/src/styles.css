@@ -201,8 +201,10 @@ html { overflow: hidden; }
 
 /* ------------------------------------------------------------ tabs */
 
-#app .p-tabs { display: flex; align-items: stretch; gap: 1px; height: 34px; padding: 0 8px; background: var(--hover); border-bottom: 1px solid var(--hairline); overflow-x: auto; flex: none; }
-.tab { user-select: none; display: flex; align-items: center; gap: 6px; min-width: 110px; max-width: 220px; flex: 1 1 160px; padding: 0 6px 0 12px; font-size: 12px; color: var(--muted); cursor: default; border-radius: 8px 8px 0 0; margin-top: 4px; }
+#app .p-tabs { display: flex; align-items: stretch; gap: 1px; height: 34px; padding: 0 8px; background: var(--hover); border-bottom: 1px solid var(--hairline); flex: none; }
+/* No scroll bar, which would cover the tabs: the wheel moves them. */
+.tab-list { display: flex; gap: 1px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tab { user-select: none; display: flex; align-items: center; gap: 6px; min-width: 110px; width: 220px; flex: 0 1 auto; padding: 0 6px 0 12px; font-size: 12px; color: var(--muted); cursor: default; border-radius: 8px 8px 0 0; margin-top: 4px; }
 .tab:hover { background: color-mix(in srgb, var(--paper) 50%, transparent); }
 .tab.active { background: var(--paper); color: var(--text); font-weight: 500; }
 .tab-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -210,7 +212,7 @@ html { overflow: hidden; }
 .tab-close { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; color: var(--faint); opacity: 0; flex: none; }
 .tab:hover .tab-close, .tab.active .tab-close { opacity: 1; }
 .tab-close:hover { background: var(--hover); color: var(--text); }
-.tab-new { width: 28px; display: grid; place-items: center; color: var(--muted); border-radius: 7px; margin: 4px 0 0 2px; }
+.tab-new { width: 28px; flex: none; display: grid; place-items: center; color: var(--muted); border-radius: 7px; margin: 4px 0 0 2px; }
 .tab-new:hover { background: color-mix(in srgb, var(--paper) 50%, transparent); color: var(--text); }
 
 /* ------------------------------------------------------------ toolbar */

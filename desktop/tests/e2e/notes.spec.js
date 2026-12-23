@@ -133,6 +133,7 @@ test('3.4 an earlier version is compared and put back, and that can be undone', 
   const kept = await page.evaluate(() => window.mdlite.platform.core.versions.get('/ws/a.md').map((v) => v.text));
   expect(kept[0]).toBe('one\ntwo\nthree\n');
   await page.keyboard.press(`${mod}+3`);
+  await expect(page.locator('.cm-content')).toBeFocused();
   await page.keyboard.press(`${mod}+z`);
   await expect.poll(() => app.docText()).toBe('one\ntwo\nthree\n');
 });

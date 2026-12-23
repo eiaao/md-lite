@@ -180,16 +180,27 @@ describe('1.1 windows', () => {
     await until(() => second.workbench.tab.doc.text === 'outside', 'the new text');
   });
 
-  it('a window whose last tab leaves or closes goes too; the only window keeps an empty page', async () => {
+  it('a window whose last tab goes to another closes; closing the last document keeps the window and its folder', async () => {
     const { platform, workbench } = await setup();
     const second = await secondWindow(platform);
     const a = await openFile(second.workbench, '/docs/a.md');
     await second.workbench.moveToWindow(a, { toLabel: 'doc-memory' });
     await until(() => second.platform.state.closed, 'the empty window to close');
     expect(workbench.tab.tabId).toBe(a.tabId);
+    await workbench.openFolder('/docs');
+    workbench.tab.doc.edited('edited');
     await workbench.closeTab();
-    expect(names(workbench.pane)).toEqual(['welcome']);
+    expect(platform.file('/docs/a.md').text).toBe('edited');
+    expect(names(workbench.pane)).toEqual(['blank']);
+    expect(workbench.workspace).toBe('/docs');
     expect(platform.state.closed).toBe(false);
+    // The empty tab takes the next file; closing it on its own closes the window, which opens there again.
+    await openFile(workbench, '/docs/b.md');
+    expect(names(workbench.pane)).toEqual(['b.md']);
+    await workbench.closeTab();
+    await workbench.closeTab();
+    await until(() => platform.state.closed, 'the window to close');
+    expect(platform.session().snapshot.workspace).toBe('/docs');
   });
 
   it('a file open in another window is shown there', async () => {

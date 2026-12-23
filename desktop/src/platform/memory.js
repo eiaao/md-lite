@@ -328,7 +328,7 @@ export function createMemoryPlatform({ windowLabel = 'doc-memory', files = {}, p
     set_title({ title }) { document.title = title; },
     focus_window({ windowLabel: label, tabId, line }) { state.focused = label; if (tabId) core.windows.get(label)?.emit('show-tab', { tabId, line: line ?? null }); },
     open_window({ snapshot }) { openWindow({ session: snapshot }); },
-    close_extra_window() { if (core.windows.size > 1) requestClose(); },
+    close_window() { requestClose(); },
     set_floating({ floating }) { state.floating = floating; },
     async move_tab({ toLabel, snapshot, payload }) {
       const id = String(core.ids++);

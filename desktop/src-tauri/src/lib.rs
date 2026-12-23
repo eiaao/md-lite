@@ -64,7 +64,7 @@ pub fn run() {
             commands::set_title,
             commands::focus_window,
             commands::open_window,
-            commands::close_extra_window,
+            commands::close_window,
             commands::set_floating,
             commands::move_tab,
             commands::adopt_reply,

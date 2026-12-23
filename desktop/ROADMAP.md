@@ -2,7 +2,7 @@
 
 目标：把 macOS 版（`Sources/MDLite`，Swift）的功能全部对齐到 `desktop/`（Tauri 2 + Svelte 5，Windows 为主，Linux 共用代码）。
 
-- 工作分支：`windows-sync`。基线 `main` 为 d3d1ff4。
+- 工作分支：`windows-sync`。基线 `main` 为 51837d0。
 - **行为以 Swift 源码为准**，README 顶部的中文说明是最快的概览。每期开始前，先从对应 Swift 文件列出行为清单，作为该期验收清单。
 - 代码注释里的 `contract.md` 指本文“接口约定”一章，章节号（§1–§8）一致。
 
@@ -41,7 +41,7 @@ npx playwright install chromium
 
 7f0ff84 时的结果：vitest 64、Playwright 40、cargo 65 全部通过（在 macOS 上运行；cargo 是 4dcfce3 的结果，之后 Rust 未改）。Windows 上同一提交：vitest 64、Playwright 40、cargo 57 全部通过；cargo 少的 8 个只在 Unix 上编译。
 
-第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。第 4 期：vitest 193、Playwright 109、cargo 108 全部通过。
+第 2 期完成时（Windows）：vitest 157、Playwright 76、cargo 78 全部通过。第 3 期第一批（3a）：vitest 167、Playwright 91、cargo 87 全部通过。第二批（3b）：vitest 182、Playwright 102、cargo 98 全部通过。第 4 期：vitest 193、Playwright 109、cargo 108 全部通过。同步 51837d0 后：vitest 193、Playwright 110、cargo 107 全部通过。
 
 ## 工作规则
 
@@ -94,7 +94,8 @@ npx playwright install chromium
 - 标签、左栏文件、从资源管理器拖入的文件：拖到正文左右 30% 在旁边打开，中间作为标签打开；拖到标签栏上插在该标签之前。已有两个窗格时不再分左右。松手前显示落点，Esc 取消。
 - 标签可以拖到另一个 MD Lite 窗口，加入那里的窗格；拖到窗口外的其他地方不做任何事。
 - 工具栏图钉让窗口置顶，不跨次保存（与 macOS 相同）。
-- 关闭窗口的最后一个标签：还有别的窗口时，窗口随之关闭；只剩这一个窗口时显示欢迎页。
+- 关闭窗口的最后一个文档：留下空白标签页，窗口和工作文件夹保留；再关闭这个空白标签页才关闭窗口（最后一个窗口关闭后应用退出）。最后一个标签移到别的窗口时，窗口随之关闭。
+- 只有一个文档时也显示标签栏；只有一个空白标签页时不显示。标签放不下时用滚轮横向移动，当前标签总在可见范围内。
 - 重启后恢复所有窗口、窗格、标签、选中项和焦点。窗口大小和位置不恢复。
 - 已在另一个窗口打开的文件，会切到那个窗口的那个标签。
 
@@ -339,7 +340,7 @@ npx playwright install chromium
 - `resolve_asset(docPath, src)`：前端原样传入引用，由 Rust 去掉 `?`、`#` 并解码一次，只处理图片。
 - 正文里的本地 Markdown 链接由前端解析（`src/lib/paths.js`）。
 - `open_external`、`reveal_in_folder`、`open_with_system`、`set_title`、`focus_window`（同时通过 `show-tab` 选中标签）、`app_version`。
-- `open_window(snapshot)`、`set_floating`、`close_extra_window`（不是唯一窗口时关闭）。
+- `open_window(snapshot)`、`set_floating`、`close_window`（与标题栏的 × 相同）。
 - `scan_folder(path, filter, names)`、`git_status(path)`、`git_lines(path, text, tail)`；`find_folder(path)` 返回实际路径和已打开它的窗口；`add_recent_folder`、`remove_recent_folder`、`clear_recent_folders`。
 - 笔记（`notes.rs`）：`search_files(files, query)`、`find_mentions(path, files, beside)` 返回 `{ path, line, text }`，`line` 从 0 开始；`first_file(paths)`、`create_note(path, text)`（不覆盖）、`duplicate_file`、`copy_file`、`save_image(docPath, extension, data)`（base64）、`add_image(docPath, image)`。
 - 版本历史（`history.rs`）：`file_versions(path)`、`version_text(path, time)`、`keep_version(path, text)`。`write_document` 和 `save_as` 自动保留被替换的文字；保留失败只写日志，不影响保存。
@@ -375,7 +376,6 @@ npx playwright install chromium
 - 标题文字恰好是 DOM 属性名时（例如 `Links`、`Images`、`Part`），净化会去掉它的 id，指向它的页内链接不跳转。第 0 期就有。
 - 阅读模式下，原始 HTML 块没有行号，里面的改动不显示 Git 标记。
 - 所有标签列表里，其他窗口的标签不显示未保存标记（布局快照里没有这个状态）。
-- 标签多到一行放不下时，标签栏会出现较粗的滚动条，遮住一部分标签。
 - 从浏览器直接拖网址进来不起作用：Tauri 的拖放只接受文件，网址在它那一层就被拒绝。用 Ctrl+L 或粘贴。
 - 大写锁定打开时，在编辑器里按 Ctrl+Shift+F 会打开查找，而不是专注模式。第 0 期就有。
 
