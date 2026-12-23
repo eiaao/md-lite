@@ -2,11 +2,11 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
-<key>CFBundleDisplayName</key><string>MD Lite Quick Look</string>
-<key>CFBundleExecutable</key><string>MDLiteQuickLook</string>
-<key>CFBundleIdentifier</key><string>io.github.eiaao.mdlite.quicklook</string>
+<key>CFBundleDisplayName</key><string>DocDazi Quick Look</string>
+<key>CFBundleExecutable</key><string>DocDaziQuickLook</string>
+<key>CFBundleIdentifier</key><string>io.github.eiaao.docdazi.quicklook</string>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-<key>CFBundleName</key><string>MDLiteQuickLook</string>
+<key>CFBundleName</key><string>DocDaziQuickLook</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
 <key>CFBundleShortVersionString</key><string>VERSION</string>
 <key>CFBundleVersion</key><string>BUILD</string>
